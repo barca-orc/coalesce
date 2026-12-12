@@ -26,8 +26,8 @@ It returns a posterior `CulpritBelief` and `LogOddsEvidence` suitable for `Engin
 
 ## Connector crates
 
-- **`GitHubConnector`** — `VcsPort`, `CiPort` (Actions), `CiLogPort`, `PullRequestPort` (stubs today; wire Octokit / `gh api` here).
-- **`DepotConnector`** — `CiPort` + `CiLogPort` for remote builds.
+- **`GitHubConnector`** — `VcsPort`, `PullRequestPort`, `NotifyPort`; REST for tip, armed PRs, batch refs, merge, comments. Actions `CiPort` still TBD.
+- **`DepotConnector`** — dispatches `pr-checks.yml` via GitHub Actions API, polls run + per-job results, cancel, logs (`DEPOT_TOKEN` / `GITHUB_TOKEN`).
 - **`MemoryConnector`** — all of the above for tests and simulators.
 
 The runner binary should construct connectors from config and pass them to `CommandDispatcher` (extended in a follow-up to use `CiLogPort` on `RunCi` when attribution is enabled).

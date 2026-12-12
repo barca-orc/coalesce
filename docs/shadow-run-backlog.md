@@ -13,7 +13,7 @@ Progress: push **one item at a time** to `main`.
 | 7 | Blame → probe order | done |
 | 8 | 12-case tests assert decision | done |
 | 9 | GitHub connector | done (REST: tip, armed PRs, batch ref, merge, comment, changed files; Actions CI TBD) |
-| 10 | Depot connector | |
+| 10 | Depot connector | done (`pr-checks.yml` dispatch, poll, jobs, cancel, logs) |
 | 11 | `coalesce run` binary + state store | |
 | 12 | Replay scoreboard command | |
 | 13 | Tagged release builds + checksums | |

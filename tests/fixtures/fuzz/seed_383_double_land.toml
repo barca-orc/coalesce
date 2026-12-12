@@ -1,0 +1,81 @@
+[config]
+max_batch_size = 1
+max_parallel_batches = 2
+n = 4
+bad_prs = [4]
+
+[[adapter_step]]
+action = "enq"
+pr = 1
+[[adapter_step]]
+action = "enq"
+pr = 2
+[[adapter_step]]
+action = "rev"
+batch = 0
+[[adapter_step]]
+action = "ci"
+batch = 0
+[[adapter_step]]
+action = "enq"
+pr = 3
+[[adapter_step]]
+action = "merged"
+pr = 1
+[[adapter_step]]
+action = "enq"
+pr = 4
+[[adapter_step]]
+action = "rev"
+batch = 1
+[[adapter_step]]
+action = "ci"
+batch = 1
+[[adapter_step]]
+action = "rev"
+batch = 2
+[[adapter_step]]
+action = "rev"
+batch = 3
+[[adapter_step]]
+action = "ci"
+batch = 3
+[[adapter_step]]
+action = "merged"
+pr = 2
+[[adapter_step]]
+action = "rev"
+batch = 4
+[[adapter_step]]
+action = "ci"
+batch = 4
+[[adapter_step]]
+action = "ci"
+batch = 2
+[[adapter_step]]
+action = "rev"
+batch = 6
+[[adapter_step]]
+action = "rev"
+batch = 7
+[[adapter_step]]
+action = "rev"
+batch = 5
+[[adapter_step]]
+action = "ci"
+batch = 6
+[[adapter_step]]
+action = "ci"
+batch = 5
+[[adapter_step]]
+action = "ci"
+batch = 7
+[[adapter_step]]
+action = "rev"
+batch = 8
+[[adapter_step]]
+action = "ci"
+batch = 8
+[[adapter_step]]
+action = "merged"
+pr = 3

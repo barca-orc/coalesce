@@ -504,6 +504,7 @@ impl Engine {
 
     /// Emit at most one land command per batch; only the earliest passed batch in queue order.
     fn dispatch_lands(&mut self, commands: &mut Vec<EngineCommand>) {
+        self.close_terminal_passed_batches();
         let mut candidates: Vec<(usize, BatchId, Revision, Vec<PullRequestId>)> = self
             .inner
             .batches
@@ -513,6 +514,9 @@ impl Engine {
                 let BatchStatus::Passed { revision } = &b.status else {
                     return None;
                 };
+                if self.passed_batch_members_terminal(&b.pull_requests) {
+                    return None;
+                }
                 let key = Self::batch_land_order_key(b, &self.inner.queue);
                 Some((key, b.id, revision.clone(), b.pull_requests.clone()))
             })
@@ -555,6 +559,37 @@ impl Engine {
             pull_requests,
         });
         self.refresh_land_merge_pending();
+    }
+
+    fn passed_batch_members_terminal(&self, pull_requests: &[PullRequestId]) -> bool {
+        pull_requests.iter().all(|pr| {
+            self.inner
+                .queue
+                .iter()
+                .find(|q| q.pr == *pr)
+                .is_some_and(|q| {
+                    matches!(
+                        q.status,
+                        QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                    )
+                })
+        })
+    }
+
+    fn close_terminal_passed_batches(&mut self) {
+        let done: Vec<BatchId> = self
+            .inner
+            .batches
+            .iter()
+            .filter(|b| matches!(b.status, BatchStatus::Passed { .. }))
+            .filter(|b| self.passed_batch_members_terminal(&b.pull_requests))
+            .map(|b| b.id)
+            .collect();
+        for batch in &mut self.inner.batches {
+            if done.contains(&batch.id) {
+                batch.land_dispatched = true;
+            }
+        }
     }
 
     fn refresh_land_merge_pending(&mut self) {
@@ -606,6 +641,9 @@ impl Engine {
             let BatchStatus::Passed { .. } = batch.status else {
                 continue;
             };
+            if self.passed_batch_members_terminal(&batch.pull_requests) {
+                continue;
+            }
             let key = Self::batch_land_order_key(batch, &self.inner.queue);
             if key < our_key {
                 return false;
@@ -1495,6 +1533,9 @@ impl Engine {
                 }
                 for segment in &defer {
                     for pr in segment {
+                        if self.active_batch_for_pr(*pr).is_some() {
+                            continue;
+                        }
                         if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
                             if matches!(
                                 item.status,
@@ -1602,13 +1643,43 @@ impl Engine {
     }
 
     fn bisect_testing_batch_count(&self) -> usize {
+        self.bisect_probe_batches_in_flight()
+    }
+
+    /// Bisect probes occupying parallel bisect capacity (forming through CI).
+    fn bisect_probe_batches_in_flight(&self) -> usize {
         self.inner
             .batches
             .iter()
             .filter(|b| {
-                matches!(b.status, BatchStatus::Testing { .. }) && b.is_bisect_probe
+                b.is_bisect_probe
+                    && matches!(
+                        b.status,
+                        BatchStatus::Forming | BatchStatus::Testing { .. }
+                    )
             })
             .count()
+    }
+
+    fn pr_may_enter_bisect_probe(&self, pr: PullRequestId) -> bool {
+        if self.pr_is_terminal(pr) {
+            return false;
+        }
+        if self.inner.land_merge_pending.contains(&pr) {
+            return false;
+        }
+        if let Some(batch_id) = self.active_batch_for_pr(pr) {
+            let on_probe = self
+                .inner
+                .batches
+                .iter()
+                .find(|b| b.id == batch_id)
+                .is_some_and(|b| b.is_bisect_probe);
+            if !on_probe {
+                return false;
+            }
+        }
+        true
     }
 
     fn batch_land_order_key(batch: &Batch, queue: &[QueueItem]) -> usize {
@@ -1843,7 +1914,15 @@ impl Engine {
         pull_requests: Vec<PullRequestId>,
         commands: &mut Vec<EngineCommand>,
     ) {
+        let original = pull_requests.clone();
+        let pull_requests: Vec<PullRequestId> = pull_requests
+            .into_iter()
+            .filter(|pr| self.pr_may_enter_bisect_probe(*pr))
+            .collect();
         if pull_requests.is_empty() {
+            if !original.is_empty() {
+                self.inner.bisect_segments.push_back(original);
+            }
             return;
         }
         if self.inner.bisect.has_cached_pass(&pull_requests) {
@@ -2017,6 +2096,7 @@ impl Engine {
         item.status = QueueItemStatus::Merged;
         self.refresh_dependency_status();
         self.finish_landed_batch_if_complete(pr);
+        self.close_terminal_passed_batches();
         self.refresh_land_merge_pending();
         Ok(())
     }

@@ -4,7 +4,7 @@
 
 use crate::{
     BatchId, BatchStatus, CiFailureKind, Engine, EngineCommand, EngineConfig, EngineEvent,
-    PullRequestId, QueueItemStatus, Revision,
+    EngineSnapshot, PullRequestId, QueueItemStatus, Revision,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -241,6 +241,7 @@ struct FuzzRun {
     ci_finished: BTreeSet<u32>,
     landed_batches: BTreeSet<u32>,
     merged: BTreeSet<u64>,
+    land_cmd: BTreeSet<u64>,
     land_pending: BTreeSet<u64>,
     violations: Vec<String>,
     steps: usize,
@@ -273,6 +274,7 @@ impl FuzzRun {
             ci_finished: BTreeSet::new(),
             landed_batches: BTreeSet::new(),
             merged: BTreeSet::new(),
+            land_cmd: BTreeSet::new(),
             land_pending: BTreeSet::new(),
             violations: Vec::new(),
             steps: 0,
@@ -490,6 +492,24 @@ impl FuzzRun {
                 _ => {}
             }
         }
+        for q in &snap.queue {
+            if let QueueItemStatus::ReadyToLand { batch } = &q.status {
+                let dispatched = snap
+                    .batches
+                    .iter()
+                    .find(|b| b.id == *batch)
+                    .is_some_and(|b| b.land_dispatched);
+                if dispatched {
+                    if !self.todo.iter().any(|t| {
+                        matches!(t, Todo::Merged(p) if *p == q.pr.0)
+                    }) {
+                        self.push_todo_unique(Todo::Merged(q.pr.0));
+                    }
+                } else {
+                    self.push_todo_unique(Todo::Flush);
+                }
+            }
+        }
         let open = snap.queue.iter().any(|q| {
             matches!(
                 q.status,
@@ -500,7 +520,7 @@ impl FuzzRun {
             )
         });
         if open && self.flushes < self.max_flushes && !land_in_flight(&self.land_pending) {
-            self.todo.push(Todo::Flush);
+            self.push_todo_unique(Todo::Flush);
         }
     }
 
@@ -629,6 +649,10 @@ impl FuzzRun {
                     }
                 }
                 for p in &pull_requests {
+                    if !self.land_cmd.insert(p.0) {
+                        self.violations
+                            .push(format!("PR {} landed twice", p.0));
+                    }
                     if self.land_pending.contains(&p.0) {
                         continue;
                     }
@@ -640,18 +664,110 @@ impl FuzzRun {
         }
     }
 
-    fn run_to_end(mut self) -> Vec<String> {
-        while self.pump() {}
-        if self.params.profile == FuzzProfile::Extended {
-            for _ in 0..5_000 {
-                self.schedule_adapter_drain();
-                if !self.pump_deterministic() && self.todo.is_empty() {
+    fn drain_to_quiescent(&mut self, max_rounds: usize) {
+        self.flushes = 0;
+        self.max_flushes = self.max_flushes.max(40);
+        let mut idle = 0usize;
+        for _ in 0..max_rounds {
+            self.schedule_adapter_drain();
+            if self.pump_deterministic() {
+                idle = 0;
+                continue;
+            }
+            if self.todo.is_empty() {
+                idle += 1;
+                if idle >= 3 {
                     break;
                 }
+                self.schedule_adapter_drain();
+            } else {
+                idle = 0;
             }
         }
+    }
+
+    fn finish_run(&mut self) {
+        while self.pump() {}
+        let rounds = if self.params.profile == FuzzProfile::Extended {
+            5_000
+        } else {
+            2_000
+        };
+        self.drain_to_quiescent(rounds);
+    }
+
+    fn run_to_end(mut self) -> Vec<String> {
+        self.finish_run();
         self.finalize_violations()
     }
+
+    fn into_snapshot(mut self) -> EngineSnapshot {
+        self.finish_run();
+        self.engine.snapshot().clone()
+    }
+}
+
+/// Deterministic adapter-event order (independent of fuzz RNG); used for seed-383-style regressions.
+#[derive(Clone, Debug)]
+pub enum FuzzReplayStep {
+    Enq(u64),
+    Rev(u32),
+    Ci(u32),
+    Merged(u64),
+    Flush,
+}
+
+impl From<FuzzReplayStep> for Todo {
+    fn from(s: FuzzReplayStep) -> Self {
+        match s {
+            FuzzReplayStep::Enq(p) => Todo::Enq(p),
+            FuzzReplayStep::Rev(b) => Todo::Rev(b),
+            FuzzReplayStep::Ci(b) => Todo::Ci(b),
+            FuzzReplayStep::Merged(p) => Todo::Merged(p),
+            FuzzReplayStep::Flush => Todo::Flush,
+        }
+    }
+}
+
+impl FuzzRun {
+    fn from_replay(cfg: EngineConfig, n: u64, bad: BTreeSet<u64>, todo: Vec<Todo>) -> Self {
+        Self {
+            engine: Engine::new(cfg.clone()),
+            params: FuzzParams {
+                n,
+                cfg,
+                bad,
+                enqueue_opts: BTreeMap::new(),
+                profile: FuzzProfile::Core,
+            },
+            rng: Rng(0),
+            todo,
+            tree: BTreeMap::new(),
+            started: BTreeSet::new(),
+            ci_run: BTreeSet::new(),
+            ci_finished: BTreeSet::new(),
+            landed_batches: BTreeSet::new(),
+            merged: BTreeSet::new(),
+            land_cmd: BTreeSet::new(),
+            land_pending: BTreeSet::new(),
+            violations: Vec::new(),
+            steps: 0,
+            flushes: 0,
+            max_steps: 4_000,
+            max_flushes: 20,
+            event_log: Vec::new(),
+        }
+    }
+}
+
+pub fn run_core_replay(
+    cfg: EngineConfig,
+    n: u64,
+    bad: BTreeSet<u64>,
+    steps: &[FuzzReplayStep],
+) -> Vec<String> {
+    let todo: Vec<Todo> = steps.iter().cloned().map(Todo::from).collect();
+    FuzzRun::from_replay(cfg, n, bad, todo).run_to_end()
 }
 
 pub fn run_fuzz_profile(seed: u64, nbad_pct: usize, profile: FuzzProfile) -> Vec<String> {
@@ -660,6 +776,11 @@ pub fn run_fuzz_profile(seed: u64, nbad_pct: usize, profile: FuzzProfile) -> Vec
 
 pub fn run_fuzz(seed: u64, nbad_pct: usize) -> Vec<String> {
     run_fuzz_profile(seed, nbad_pct, FuzzProfile::Core)
+}
+
+/// Final engine snapshot after a core fuzz run (debugging stalled lands).
+pub fn fuzz_core_final_snapshot(seed: u64, nbad_pct: usize) -> EngineSnapshot {
+    FuzzRun::new(seed, nbad_pct, FuzzProfile::Core).into_snapshot()
 }
 
 pub fn run_fuzz_extended(seed: u64, nbad_pct: usize) -> Vec<String> {

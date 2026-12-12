@@ -10,6 +10,20 @@ fn critical_violations(v: Vec<String>) -> Vec<String> {
 }
 
 #[test]
+fn fuzz_no_duplicate_pr_land_across_batches() {
+    for seed in 1..=500u64 {
+        for pct in [0usize, 25] {
+            let v = critical_violations(run_fuzz(seed, pct));
+            assert!(
+                !v.iter().any(|x| x.contains("landed twice")),
+                "seed {seed} bad%={pct}: {:?}",
+                v.iter().take(5).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
 fn fuzz_regression_seeds_clean() {
     for seed in [3u64, 10, 11, 30, 118, 383, 485, 745] {
         for pct in [0usize, 25] {

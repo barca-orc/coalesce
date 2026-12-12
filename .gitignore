@@ -10,3 +10,6 @@ __pycache__/
 node_modules/
 .env
 .env.*dist/
+config/coalesce.depot.json
+.coalesce/
+dist/

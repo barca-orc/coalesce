@@ -18,8 +18,9 @@ case "$MODE" in
 esac
 
 DEPOT_ARGS=()
-if [[ -f "$ROOT/config/coalesce.depot.json" ]]; then
-  DEPOT_ARGS=(--depot-config "$ROOT/config/coalesce.depot.json")
+if [[ -n "${DEPOT_PROJECT_ID:-}" ]] || [[ -f "$ROOT/config/coalesce.depot.json" ]]; then
+  CFG="$("$ROOT/scripts/ensure-depot-config.sh")"
+  DEPOT_ARGS=(--depot-config "$CFG")
 fi
 
 mkdir -p "$STATE"

@@ -21,12 +21,11 @@ Then: **Actions → CI → Run workflow** → `coalesce_queue` = `dry_run`, then
 
 ```bash
 export GITHUB_TOKEN=ghp_...   # repo scope: contents, PRs, statuses, actions
-export DEPOT_TOKEN=...       # optional until Depot is linked
+export DEPOT_TOKEN=...        # from Depot org token (apps configured)
+export DEPOT_PROJECT_ID=... # Depot project that owns barca-orc/coalesce
+export GITHUB_TOKEN=...       # fine-grained or classic PAT on barca-orc/coalesce
 
-cargo build --release -p coalesce-runner
-cp config/coalesce.depot.json.example config/coalesce.depot.json
-# edit project_id
-
+./scripts/depot-smoke-local.sh
 ./scripts/run-queue-local.sh dry_run
 ./scripts/run-queue-local.sh shadow
 ./scripts/run-queue-local.sh live

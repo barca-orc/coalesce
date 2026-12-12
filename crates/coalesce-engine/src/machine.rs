@@ -22,7 +22,8 @@ impl From<&QueueItemStatus> for ItemState {
         match status {
             QueueItemStatus::Pending
             | QueueItemStatus::BisectHeld
-            | QueueItemStatus::WaitingForPrerequisites => ItemState::Pending,
+            | QueueItemStatus::WaitingForPrerequisites
+            | QueueItemStatus::WaitingForDependencies => ItemState::Pending,
             QueueItemStatus::InBatch { .. } => ItemState::InBatch,
             QueueItemStatus::ReadyToMerge => ItemState::ReadyToMerge,
             QueueItemStatus::Merged => ItemState::Merged,

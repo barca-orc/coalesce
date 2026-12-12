@@ -55,6 +55,7 @@ fn main() {
                     priority: 0,
                     integration_deferred: false,
                     prerequisites_met: true,
+                    depends_on: vec![],
                 })
                 .expect("simulate enqueue");
             println!(

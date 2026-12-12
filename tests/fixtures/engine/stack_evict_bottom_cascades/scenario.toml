@@ -1,0 +1,19 @@
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+
+[[step]]
+enqueue = { pr = 1 }
+
+[[step]]
+enqueue = { pr = 2, depends_on = [1] }
+
+[[step]]
+flush_batch_formation = true
+
+[[step]]
+dequeue = { pr = 1, reason = "stack base removed" }
+
+[expect]
+pr_1 = "evicted"
+pr_2 = "evicted"

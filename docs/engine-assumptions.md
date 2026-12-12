@@ -50,6 +50,14 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Engine impact:** `Enqueue { priority }` (default `0`).
 
+## A9 — Stacked PRs (`depends_on`)
+
+**Assumption:** A PR may declare `depends_on` other queued PRs (Zuul-style). Dependents batch only after dependencies are merged or in the same forming batch. Evicting a dependency evicts the whole dependent chain.
+
+**Reality:** Cross-repo dependencies may enqueue out of order; cycles should be refused at enqueue time.
+
+**Engine impact:** `QueueItem.depends_on`, `WaitingForDependencies`, cycle validation on `Enqueue`.
+
 ## A11 — Integration-only in merge queue
 
 **Assumption:** `integration_deferred` on enqueue records that PR-level CI was skipped; the engine does not block enqueue — integration is expected on batch CI only.

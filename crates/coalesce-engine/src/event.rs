@@ -13,6 +13,8 @@ pub enum EngineEvent {
         integration_deferred: bool,
         #[serde(default = "default_true")]
         prerequisites_met: bool,
+        #[serde(default)]
+        depends_on: Vec<PullRequestId>,
     },
     /// PR became eligible after checks / approval (catalog #1).
     PrerequisitesMet {

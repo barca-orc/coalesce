@@ -4,6 +4,7 @@
 //! parsers that build test dependency graphs live in `coalesce-parser-*` crates.
 //! The runner wires ports into [`Engine::step`].
 
+mod deps;
 mod error;
 mod event;
 mod ids;

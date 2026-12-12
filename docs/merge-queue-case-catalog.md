@@ -51,9 +51,9 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 | 16 | Batch size cap respected | ✅ | `batch_size_three_drains_four`, `batch_size_five_drains_seven` |
 | 17 | Below minimum batch size: wait for timeout then go | ✅ | `FormationDeadlineElapsed`, `formation_timeout_partial_batch` |
 | 18 | Dynamic batch window (Zuul / Mergify) | 📋 | Config + metrics |
-| 19 | Stacked PRs stay together; reject bottom rejects stack | 📋 | `Depends-On` graph |
-| 20 | Cross-PR / cross-repo `Depends-On` | 📋 | Zuul-style |
-| 21 | Circular dependencies: land together or refuse | 📋 | Graph validation |
+| 19 | Stacked PRs stay together; reject bottom rejects stack | ✅ | `depends_on` on `Enqueue`; cascade eviction |
+| 20 | Cross-PR / cross-repo `Depends-On` | ✅ | `WaitingForDependencies` until dep enqueued |
+| 21 | Circular dependencies: land together or refuse | ✅ | Reject enqueue with cycle error |
 | 22 | Textual conflict inside batch tree: who is dropped? | ✅ | `BatchTreeConflict` (adapter picks `drop_pr`; fixture drops tail) |
 | 23 | Duplicate change: second PR empty after first applied | 📋 | VCS diff at batch build |
 | 24 | Oversized / high-risk PR tested alone | 📋 | `max_batch_size=1` override per PR |

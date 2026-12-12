@@ -2,7 +2,7 @@
 
 Rolling status for [`merge-queue-case-catalog.md`](merge-queue-case-catalog.md). Update when adding fixtures or adapters.
 
-**Totals** (update after changes): engine ✅ **32** · partial 🔶 **7** · remaining 📋/🔌/🧪/🖥️ **29**
+**Totals** (update after changes): engine ✅ **35** · partial 🔶 **7** · remaining 📋/🔌/🧪/🖥️ **26**
 
 | ID | Status | Engine fixture / artifact |
 |----|--------|---------------------------|
@@ -24,9 +24,9 @@ Rolling status for [`merge-queue-case-catalog.md`](merge-queue-case-catalog.md).
 | 16 | ✅ | `batch_size_three_drains_four`, `batch_size_five_drains_seven` |
 | 17 | ✅ | `formation_timeout_partial_batch`, `formation_flush_partial_batch` |
 | 18 | 📋 | — |
-| 19 | 📋 | — |
-| 20 | 📋 | — |
-| 21 | 📋 | — |
+| 19 | ✅ | `stacked_prs_batch_together`, `stack_evict_bottom_cascades` |
+| 20 | ✅ | `cross_pr_dep_waits_enqueue` |
+| 21 | ✅ | unit test `circular_dep_enqueue_rejected` |
 | 22 | ✅ | `batch_tree_conflict_drops_pr` |
 | 23 | 📋 | — |
 | 24 | 📋 | — |
@@ -77,7 +77,7 @@ Rolling status for [`merge-queue-case-catalog.md`](merge-queue-case-catalog.md).
 
 ## Work queue (suggested order)
 
-1. **Engine** — 37 (real n-way attribution), 19–21 stacks/deps, 45 pending-failure-depth, 43 bisect cache
+1. **Engine** — 37 (real n-way attribution), 45 pending-failure-depth, 43 bisect cache
 2. **Parser zip** — monorepo cases 01–12 under `tests/fixtures/monorepo/`
 3. **Effects** — 5, 8, 55, 56 strategies, 50 notify payload
 4. **Sim host** — 64–68, 34, 54

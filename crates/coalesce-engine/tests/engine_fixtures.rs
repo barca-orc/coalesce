@@ -157,6 +157,7 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                 priority: 0,
                 integration_deferred: false,
                 prerequisites_met: true,
+                depends_on: vec![],
             },
             toml::Value::Table(t) => EngineEvent::Enqueue {
                 pr: PullRequestId(t.get("pr").and_then(|p| p.as_integer()).unwrap() as u64),
@@ -169,6 +170,15 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                     .get("prerequisites_met")
                     .and_then(|b| b.as_bool())
                     .unwrap_or(true),
+                depends_on: t
+                    .get("depends_on")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|n| PullRequestId(n.as_integer().unwrap() as u64))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             },
             _ => panic!("invalid enqueue step"),
         };
@@ -288,6 +298,7 @@ fn status_name(status: &QueueItemStatus) -> &'static str {
     match status {
         QueueItemStatus::Pending | QueueItemStatus::BisectHeld => "pending",
         QueueItemStatus::WaitingForPrerequisites => "waiting_for_prerequisites",
+        QueueItemStatus::WaitingForDependencies => "waiting_for_dependencies",
         QueueItemStatus::InBatch { .. } => "in_batch",
         QueueItemStatus::ReadyToMerge => "ready_to_merge",
         QueueItemStatus::Merged => "merged",

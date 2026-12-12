@@ -7,6 +7,8 @@ pub enum QueueItemStatus {
     Pending,
     /// Armed but PR-level checks / approval not satisfied (catalog #1).
     WaitingForPrerequisites,
+    /// `depends_on` PRs are not enqueued, ordered ahead, or merged yet (catalog #19–20).
+    WaitingForDependencies,
     /// Waiting for a bisect probe ahead of this PR (not eligible for normal formation).
     BisectHeld,
     /// Part of a batch currently building or under CI.
@@ -29,6 +31,9 @@ pub struct QueueItem {
     /// PR-level CI was skipped; integration runs only in merge queue (A1 waived).
     #[serde(default)]
     pub integration_deferred: bool,
+    /// Zuul-style `Depends-On` edges: this PR must land after these PRs (catalog #19–20).
+    #[serde(default)]
+    pub depends_on: Vec<PullRequestId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

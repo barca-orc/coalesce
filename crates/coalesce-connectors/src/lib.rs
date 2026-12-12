@@ -13,7 +13,8 @@ pub use depot::{DepotConfig, DepotConnector, JobStatus};
 pub use failure_observation::{observed_from_depot_jobs, ObservedCiFailure};
 pub use github::{GitHubArmedPullRequest, GitHubConfig, GitHubConnector};
 pub use host_view::{
-    ci_run_hints_from_journal_lines, host_reconcile_view_from_github,
-    host_reconcile_view_with_depot, CiRunJournalHint,
+    ci_run_hints_from_journal_lines, ci_run_id_from_depot_host, depot_batch_runs_for_snapshot,
+    depot_run_id_for_batch, host_reconcile_view_from_github, host_reconcile_view_with_depot,
+    CiRunJournalHint,
 };
 pub use memory::MemoryConnector;

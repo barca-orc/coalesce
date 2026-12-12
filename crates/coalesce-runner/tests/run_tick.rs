@@ -33,6 +33,7 @@ fn run_tick_cold_start_persists_snapshot() {
                 failure_workspace: None,
             },
             None,
+            None,
         ))
         .unwrap();
     let _ = out.command_count;
@@ -86,6 +87,7 @@ fn failure_fixture_produces_decision_on_ci_failed_reconcile() {
                 reason: "tests failed".into(),
                 kind: CiFailureKind::Unknown,
             },
+            depot_run_id: None,
         }],
         merged_pull_requests: vec![],
     };
@@ -99,6 +101,7 @@ fn failure_fixture_produces_decision_on_ci_failed_reconcile() {
                 failure_fixture: Some(fixture.as_path()),
                 failure_workspace: None,
             },
+            None,
             None,
         ))
         .unwrap();

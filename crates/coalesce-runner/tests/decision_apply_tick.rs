@@ -56,6 +56,7 @@ fn decision_from_journal_applies_on_following_tick() {
                 failure_workspace: None,
             },
             None,
+            None,
         ))
         .unwrap();
 

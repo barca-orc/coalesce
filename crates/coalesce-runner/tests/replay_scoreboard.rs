@@ -46,6 +46,7 @@ fn replay_counts_classify_and_decide_journal_lines() {
                 reason: "flake".into(),
                 kind: CiFailureKind::Unknown,
             },
+            depot_run_id: None,
         }],
         merged_pull_requests: vec![],
     };
@@ -59,6 +60,7 @@ fn replay_counts_classify_and_decide_journal_lines() {
                 failure_fixture: Some(fixture.as_path()),
                 failure_workspace: None,
             },
+            None,
             None,
         ))
         .unwrap();

@@ -34,6 +34,10 @@ impl DepotCiClient {
         })
     }
 
+    pub fn config(&self) -> &DepotConfig {
+        &self.config
+    }
+
     fn rpc_url(&self, method: &str) -> String {
         format!(
             "{}/depot.ci.v1.CIService/{}",
@@ -99,6 +103,23 @@ impl DepotCiClient {
     pub async fn run_status(&self, run_id: &str) -> Result<RunStatusResponse, EffectsError> {
         self.post_rpc("GetRunStatus", json!({ "runId": run_id }))
             .await
+    }
+
+    pub async fn list_runs(
+        &self,
+        repo: &str,
+        sha_prefix: Option<&str>,
+        statuses: &[&str],
+    ) -> Result<ListRunsResponse, EffectsError> {
+        let mut body = json!({
+            "repo": repo,
+            "pageSize": 50,
+            "status": statuses,
+        });
+        if let Some(sha) = sha_prefix.filter(|s| !s.is_empty()) {
+            body["sha"] = json!(sha);
+        }
+        self.post_rpc("ListRuns", body).await
     }
 
     pub async fn cancel_run(&self, run_id: &str) -> Result<(), EffectsError> {
@@ -178,6 +199,28 @@ pub fn ci_run_id(run_id: &str) -> String {
 
 pub fn parse_ci_run_id(run: &str) -> Option<&str> {
     run.strip_prefix("depot-run-")
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ListRunsResponse {
+    #[serde(default)]
+    pub runs: Vec<ListRunsRow>,
+    #[serde(rename = "nextPageToken", default)]
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ListRunsRow {
+    #[serde(rename = "runId")]
+    pub run_id: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub r#ref: String,
+    #[serde(default)]
+    pub sha: String,
+    #[serde(default)]
+    pub status: String,
 }
 
 pub fn map_terminal_run_status(resp: &RunStatusResponse) -> Option<Result<(), String>> {

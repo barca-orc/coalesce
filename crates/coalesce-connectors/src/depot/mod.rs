@@ -3,11 +3,14 @@
 mod client;
 mod config;
 
-pub use client::{map_terminal_run_status, parse_ci_run_id, JobStatus, RunStatusResponse};
+pub use client::{
+    ci_run_id, ListRunsResponse, ListRunsRow, map_terminal_run_status, parse_ci_run_id, JobStatus,
+    RunStatusResponse,
+};
 pub use config::DepotConfig;
 
 use async_trait::async_trait;
-use client::{ci_run_id, DepotCiClient};
+use client::DepotCiClient;
 use coalesce_effects::{
     BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, RawCiLog,
 };
@@ -33,6 +36,18 @@ impl DepotConnector {
 
     pub async fn client_run_status(&self, run_id: &str) -> Result<RunStatusResponse, EffectsError> {
         self.client.run_status(run_id).await
+    }
+
+    pub async fn list_runs_for_repo(
+        &self,
+        sha_prefix: Option<&str>,
+    ) -> Result<ListRunsResponse, EffectsError> {
+        const STATUSES: &[&str] = &[
+            "queued", "running", "finished", "failed", "cancelled",
+        ];
+        self.client
+            .list_runs(&self.client.config().repo_slug(), sha_prefix, STATUSES)
+            .await
     }
 
     pub async fn per_job_results(&self, run: &CiRunId) -> Result<Vec<client::JobStatus>, EffectsError> {

@@ -30,7 +30,8 @@ pub async fn sync_host(
 ) -> Result<(), HostSyncError> {
     let text = std::fs::read_to_string(github_config)?;
     let cfg: GitHubConfig = serde_json::from_str(&text)?;
-    let github = GitHubConnector::new(cfg).map_err(|e| HostSyncError::Connector(e.to_string()))?;
+    let github =
+        GitHubConnector::new(cfg.clone()).map_err(|e| HostSyncError::Connector(e.to_string()))?;
 
     let depot = if let Some(path) = depot_config {
         let depot_text = std::fs::read_to_string(path)?;
@@ -52,12 +53,13 @@ pub async fn sync_host(
         .map(|l| l.detail.clone())
         .collect();
 
-    let view = if depot.is_some() {
+    let view = if let Some(depot) = depot.as_ref() {
         host_reconcile_view_with_depot(
             &github,
+            &cfg,
             snapshot.as_ref(),
             &ci_details,
-            depot.as_ref(),
+            depot,
         )
         .await
     } else {

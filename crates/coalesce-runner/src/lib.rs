@@ -3,6 +3,7 @@
 pub mod command_exec;
 pub mod decision_apply;
 pub mod failure_case;
+pub mod failure_observe;
 pub mod failure_pipeline;
 pub mod host_sync;
 pub mod replay;

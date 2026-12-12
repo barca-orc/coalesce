@@ -50,6 +50,7 @@ fn snapshot_restart_reconciles_mid_bisect_ci_failure() {
                 reason: "bisect path".into(),
                 kind: coalesce_engine::CiFailureKind::Unknown,
             },
+            depot_run_id: None,
         }],
         merged_pull_requests: vec![],
     };

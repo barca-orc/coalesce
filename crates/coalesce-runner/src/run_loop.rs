@@ -4,7 +4,9 @@ use crate::command_exec::{drain_command_queue, CommandExecError, HostDispatcher}
 use crate::decision_apply::{
     engine_events_from_decision, pending_decisions_from_journal,
 };
+use crate::failure_observe::failure_pipeline_from_depot_run;
 use crate::failure_pipeline::{journal_failure_pipeline, run_failure_pipeline, FailurePipelineError};
+use coalesce_connectors::ci_run_id_from_depot_host;
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use coalesce_blame::BatchOutcomeDecision;
 use coalesce_effects::CommandDispatcher;
@@ -43,6 +45,21 @@ pub struct HostRuntime {
     dispatcher: HostDispatcher,
 }
 
+/// GitHub + Depot read-only (host sync + failure classification in dry-run).
+pub struct HostObserve {
+    pub github: coalesce_connectors::GitHubConnector,
+    pub depot: coalesce_connectors::DepotConnector,
+}
+
+impl HostObserve {
+    pub fn new(
+        github: coalesce_connectors::GitHubConnector,
+        depot: coalesce_connectors::DepotConnector,
+    ) -> Self {
+        Self { github, depot }
+    }
+}
+
 impl HostRuntime {
     pub fn new(
         github: coalesce_connectors::GitHubConnector,
@@ -71,6 +88,7 @@ pub async fn run_tick(
     host: &coalesce_engine::reconcile::HostReconcileView,
     opts: &RunOptions<'_>,
     runtime: Option<&HostRuntime>,
+    observe: Option<&HostObserve>,
 ) -> Result<RunTickOutput, RunLoopError> {
     let mut engine = Engine::new(EngineConfig::default());
     let prior = store.restore_engine(&mut engine)?;
@@ -123,6 +141,35 @@ pub async fn run_tick(
                 let pipeline = run_failure_pipeline(fixture)?;
                 journal_failure_pipeline(store, *batch, &pipeline, reason)?;
                 decisions.push(pipeline.decision);
+            } else if let (Some(ws), Some(obs)) = (opts.failure_workspace, observe) {
+                if let Some(run_key) = ci_run_id_from_depot_host(host, *batch) {
+                    if let Some(depot_id) = run_key.strip_prefix("depot-run-") {
+                        match failure_pipeline_from_depot_run(
+                            &obs.github,
+                            &obs.depot,
+                            &engine,
+                            *batch,
+                            depot_id,
+                            ws,
+                        )
+                        .await
+                        {
+                            Ok(pipeline) => {
+                                journal_failure_pipeline(store, *batch, &pipeline, reason)?;
+                                decisions.push(pipeline.decision);
+                            }
+                            Err(e) => {
+                                store.append_journal(&JournalLine {
+                                    kind: "failure_observe_error".into(),
+                                    detail: serde_json::json!({
+                                        "batch": batch.0,
+                                        "error": e.to_string(),
+                                    }),
+                                })?;
+                            }
+                        }
+                    }
+                }
             }
         }
         let step = engine.step(event.clone())?;

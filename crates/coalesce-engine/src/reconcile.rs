@@ -68,6 +68,9 @@ pub struct HostBatchRun {
     pub revision: Option<Revision>,
     #[serde(default)]
     pub suite: HostSuiteState,
+    /// Depot `runId` when the host polled CI for this batch (shadow sync).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depot_run_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -338,6 +341,7 @@ mod tests {
                 pull_requests: vec![PullRequestId(1)],
                 revision: Some(Revision("r0".into())),
                 suite: HostSuiteState::Passed,
+                depot_run_id: None,
             }],
             merged_pull_requests: vec![],
         };
@@ -377,6 +381,7 @@ mod tests {
                     reason: "pytest failed".into(),
                     kind: CiFailureKind::Unknown,
                 },
+                depot_run_id: None,
             }],
             merged_pull_requests: vec![],
         };

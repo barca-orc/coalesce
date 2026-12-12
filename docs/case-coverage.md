@@ -2,7 +2,7 @@
 
 Rolling status for [`merge-queue-case-catalog.md`](merge-queue-case-catalog.md). Update when adding fixtures or adapters.
 
-**Totals** (update after changes): engine ✅ **54** · partial 🔶 **0** (engine scope) · remaining 🔌/🧪/🖥️ **14**
+**Totals** (update after changes): engine ✅ **55** · partial 🔶 **0** (engine scope) · remaining 🔌/🧪/🖥️ **13**
 
 Engine-owned catalog rows are **done** (fixture or unit test). Remaining rows need **effects**, **parser zip**, or **sim host** (not the pure engine).
 
@@ -48,7 +48,7 @@ Engine-owned catalog rows are **done** (fixture or unit test). Remaining rows ne
 | 38 | ✅ | `two_culprits_bisect_evicts_both` |
 | 39 | ✅ | `retry_flake_transient` |
 | 40 | 🧪 | zip 06 |
-| 41 | 🧪 | zip 09 |
+| 41 | ✅🧪 | `base_branch_red_halts_queue`; zip 09 blame |
 | 42 | ✅ | `Transient` kind |
 | 43 | ✅ | `bisect_half_then_isolate`, `bisect_pass_cache_skips_duplicate_probe_start` |
 | 44 | ✅ | `bisect_parallel_separate_capacity` |

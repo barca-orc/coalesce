@@ -103,6 +103,9 @@ pub struct EngineSnapshot {
     pub land_freeze_merge_priority_gte: Option<u32>,
     pub ci_available: bool,
     pub queue_halted: bool,
+    /// When true, batch CI failures must not evict queued PRs (catalog #41).
+    #[serde(default)]
+    pub target_branch_red: bool,
     pub target_head_revision: crate::ids::Revision,
     pub last_tested_target_revision: Option<crate::ids::Revision>,
     next_batch_id: u32,
@@ -123,6 +126,7 @@ impl Default for EngineSnapshot {
             land_freeze_merge_priority_gte: None,
             ci_available: true,
             queue_halted: false,
+            target_branch_red: false,
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
             next_batch_id: 0,
@@ -291,6 +295,12 @@ impl Engine {
                     self.evict_all_on_force_push(&mut commands)?;
                 } else {
                     self.invalidate_testing_batches();
+                }
+            }
+            EngineEvent::TargetBranchHealth { red } => {
+                self.inner.target_branch_red = red;
+                if !red {
+                    self.inner.queue_halted = false;
                 }
             }
         }
@@ -742,6 +752,10 @@ impl Engine {
 
     /// Stale speculative CI when `develop` moves (A7).
     fn invalidate_testing_batches(&mut self) {
+        self.invalidate_testing_batches_for_reason("target branch advanced");
+    }
+
+    fn invalidate_testing_batches_for_reason(&mut self, reason: &str) {
         let testing_ids: Vec<BatchId> = self
             .inner
             .batches
@@ -754,7 +768,7 @@ impl Engine {
             let prs = self.batch_pull_requests(batch_id);
             if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
                 batch.status = BatchStatus::Failed {
-                    reason: "target branch advanced".into(),
+                    reason: reason.to_owned(),
                 };
             }
             for p in prs {
@@ -1194,6 +1208,16 @@ impl Engine {
                 ),
             )?;
             self.on_successor_batch_finished(&self.batch_pull_requests(batch), commands)?;
+            return Ok(());
+        }
+
+        if kind == CiFailureKind::BrokenBase || self.inner.target_branch_red {
+            self.abort_batch_stale(
+                batch,
+                "target branch red; not blaming queued pull requests",
+            )?;
+            self.inner.ci_attempts.remove(&batch);
+            self.inner.queue_halted = true;
             return Ok(());
         }
 

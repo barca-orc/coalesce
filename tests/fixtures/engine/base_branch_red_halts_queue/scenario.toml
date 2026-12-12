@@ -1,0 +1,24 @@
+# Catalog #41 — default branch already red; MQ must not evict innocent PRs (zip 09).
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "red-tip+p1+p2" }
+
+[[step]]
+target_branch_health = { red = true }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "main is red", kind = "unknown" }
+
+[expect]
+queue_halted = true
+pr_1 = "pending"
+pr_2 = "pending"

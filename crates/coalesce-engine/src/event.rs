@@ -94,6 +94,11 @@ pub enum EngineEvent {
         #[serde(default)]
         force: bool,
     },
+    /// Host reports default-branch health (catalog #41 — zip 09 red base).
+    TargetBranchHealth {
+        #[serde(default)]
+        red: bool,
+    },
     /// Clear halt after repeated batch failures (catalog #48).
     ResumeQueue,
     /// When true, batches may test but must not merge (catalog #61–62, #63).

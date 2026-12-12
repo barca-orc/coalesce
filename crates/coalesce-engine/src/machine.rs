@@ -61,6 +61,8 @@ pub enum CiFailureKind {
     Interaction,
     /// Infra flake; may retry before treating as hard failure.
     Transient,
+    /// Tip/base branch already failing; do not blame queued PRs (catalog #41).
+    BrokenBase,
     #[default]
     Unknown,
 }

@@ -62,6 +62,7 @@ fn parse_failure_kind(value: &str) -> CiFailureKind {
     match value {
         "interaction" => CiFailureKind::Interaction,
         "transient" => CiFailureKind::Transient,
+        "broken_base" | "broken-base" => CiFailureKind::BrokenBase,
         "unknown" => CiFailureKind::Unknown,
         other => panic!("unknown ci failure kind: {other}"),
     }
@@ -462,6 +463,21 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                 t.get("before").and_then(|p| p.as_integer()).unwrap() as u64,
             ),
         };
+    }
+    if let Some(v) = table.get("target_branch_health") {
+        let red = match v {
+            toml::Value::Boolean(b) => *b,
+            toml::Value::Table(t) => t
+                .get("red")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(true),
+            _ => true,
+        };
+        return EngineEvent::TargetBranchHealth { red };
+    }
+    if let Some(v) = table.get("resume_queue") {
+        let _ = v;
+        return EngineEvent::ResumeQueue;
     }
     if let Some(v) = table.get("target_branch_advanced") {
         let t = v.as_table();

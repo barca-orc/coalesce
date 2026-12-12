@@ -264,3 +264,27 @@ fn fuzz_smoke_sample() {
             .collect::<Vec<_>>()
     );
 }
+
+/// Goal gate: ≥80% of seeds 1..3000 at bad% 0 and 25 pass critical checks.
+#[test]
+fn fuzz_hardening_gate_3000() {
+    const MIN_PASS_RATE: f64 = 0.80;
+    let total = 3000usize * 2;
+    let mut failing = 0usize;
+    for seed in 1..=3000u64 {
+        for pct in [0usize, 25] {
+            if !critical_violations(&run_fuzz(seed, pct)).is_empty() {
+                failing += 1;
+            }
+        }
+    }
+    let pass_rate = (total - failing) as f64 / total as f64;
+    assert!(
+        pass_rate >= MIN_PASS_RATE,
+        "fuzz hardening {:.1}% pass ({}/{} fail); need ≥{:.0}%",
+        pass_rate * 100.0,
+        failing,
+        total,
+        MIN_PASS_RATE * 100.0
+    );
+}

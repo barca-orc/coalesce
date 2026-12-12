@@ -17,6 +17,10 @@ thiserror = { workspace = true }
 name = "fuzz"
 path = "examples/fuzz.rs"
 
+[[example]]
+name = "find_fuzz_fail"
+path = "examples/find_fuzz_fail.rs"
+
 [dev-dependencies]
 serde_json = { workspace = true }
 toml = "0.8"

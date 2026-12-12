@@ -1,6 +1,12 @@
 # Extended random-order fuzz — evidence status
 
-**Do not treat extended fuzz as the same bar as core fuzz.** Core profile (`FuzzProfile::Core`, `fuzz_hardening_gate_3000`) asserts **zero** violations on 3k×2 seeds. Extended profile interleaves control-plane events; CI gate is **≥85%** pass on seeds 1..1000 × bad% 0/25 (`fuzz_extended_event_gate_1000`). Residual failures are still triaged (harness vs engine).
+**Do not treat extended fuzz as the same bar as core fuzz.** Core profile (`FuzzProfile::Core`, `fuzz_hardening_gate_3000`) asserts **zero** violations on 3k×2 seeds. Extended profile interleaves control-plane events; CI gate is **≥90%** pass on seeds 1..1000 × bad% 0/25 (`fuzz_extended_event_gate_1000`). Residual failures are still triaged (harness vs engine).
+
+Measure locally:
+
+```bash
+cargo run -p coalesce-engine --release --example find_fuzz_fail -- extended 1 1000
+```
 
 ## What extended fuzz is
 
@@ -28,9 +34,9 @@ A production host that never schedules impossible adapter work would not exhibit
 cargo run -p coalesce-engine --release --example fuzz_stall_probe -- 745 0
 ```
 
-## Residual extended failures (~15%)
+## Residual extended failures (~5%)
 
-After drain-priority fixes (unfreeze land / restore CI before flush), extended eviction policy (`TargetAdv`, `Dequeue`), cascade-eviction filtering, and **PendingFailure** front-drain, pass rate on seeds 1..1000 × bad% 0/25 is roughly **~88%** (≈242 failing runs per 2000; re-measure with `find_fuzz_fail extended 1 1000 | rg '^seed' | wc -l`). CI gate remains **≥85%**. Remaining failures still include roughly:
+After land-order fix for misordered dependency waiters, stale-`Enq` drain unblocking, timeout eviction scoring, and reorder prioritization, pass rate on seeds 1..1000 × bad% 0/25 is roughly **~95%** (re-measure with `find_fuzz_fail`). CI gate is **≥90%**. Remaining failures still include roughly:
 
 | Symptom | Role |
 |---------|------|
@@ -48,6 +54,6 @@ After drain-priority fixes (unfreeze land / restore CI before flush), extended e
 | Test | Meaning |
 |------|---------|
 | `fuzz_hardening_gate_3000` | Core: **0** failures |
-| `fuzz_extended_event_gate_1000` | Extended: pass rate ≥ **85%** |
+| `fuzz_extended_event_gate_1000` | Extended: pass rate ≥ **90%** |
 | `fuzz_extended_regression_seeds_clean` | Seeds **485**, **745** extended must be clean |
 | `fuzz_extended_control_plane_event_coverage` | Extended generator emits required event kinds |

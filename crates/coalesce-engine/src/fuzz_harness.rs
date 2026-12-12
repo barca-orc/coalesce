@@ -79,8 +79,13 @@ fn todo_allowed_during_land(t: &Todo) -> bool {
     )
 }
 
-fn has_pending_enqueue(todo: &[Todo]) -> bool {
-    todo.iter().any(|t| matches!(t, Todo::Enq(_)))
+fn has_pending_enqueue(todo: &[Todo], snap: &crate::EngineSnapshot) -> bool {
+    todo.iter().any(|t| {
+        let Todo::Enq(p) = t else {
+            return false;
+        };
+        !snap.queue.iter().any(|q| q.pr.0 == *p)
+    })
 }
 
 fn todo_drain_priority(t: &Todo) -> u8 {
@@ -384,7 +389,9 @@ impl FuzzRun {
 
     /// Orphan timeouts / impossible adapter work must not spin `pump` forever.
     fn drop_stale_todos(&mut self) {
+        let snap = self.engine.snapshot();
         self.todo.retain(|t| match t {
+            Todo::Enq(p) => !snap.queue.iter().any(|q| q.pr.0 == *p),
             Todo::Timeout(b) => self.ci_run.contains(b) && !self.ci_finished.contains(b),
             Todo::Rev(b) => self
                 .engine
@@ -398,7 +405,8 @@ impl FuzzRun {
     }
 
     fn record_no_elig_hint(&mut self) {
-        let enroll_gate = has_pending_enqueue(&self.todo);
+        let snap = self.engine.snapshot();
+        let enroll_gate = has_pending_enqueue(&self.todo, snap);
         let land = land_in_flight(&self.land_pending);
         let kinds: Vec<&str> = self
             .todo
@@ -494,7 +502,8 @@ impl FuzzRun {
         self.steps += 1;
         let first_enq = self.todo.iter().position(|t| matches!(t, Todo::Enq(_)));
         let first_merge = self.todo.iter().position(|t| matches!(t, Todo::Merged(_)));
-        let enroll_gate = has_pending_enqueue(&self.todo);
+        let snap = self.engine.snapshot();
+        let enroll_gate = has_pending_enqueue(&self.todo, snap);
         let elig: Vec<usize> = (0..self.todo.len())
             .filter(|i| {
                 let t = &self.todo[*i];
@@ -548,7 +557,9 @@ impl FuzzRun {
             return false;
         }
         self.steps += 1;
-        let enroll_gate = has_pending_enqueue(&self.todo);
+        self.drop_stale_todos();
+        let snap = self.engine.snapshot();
+        let enroll_gate = has_pending_enqueue(&self.todo, snap);
         let first_merge = self.todo.iter().position(|t| matches!(t, Todo::Merged(_)));
         let elig: Vec<usize> = (0..self.todo.len())
             .filter(|i| {
@@ -567,8 +578,8 @@ impl FuzzRun {
             })
             .collect();
         if elig.is_empty() {
-            self.drop_stale_todos();
-            return false;
+            self.schedule_adapter_drain();
+            return !self.todo.is_empty();
         }
         let idx = *elig
             .iter()
@@ -590,15 +601,43 @@ impl FuzzRun {
         let snap = self.engine.snapshot().clone();
         if self.params.profile == FuzzProfile::Extended {
             for (child_idx, q) in snap.queue.iter().enumerate() {
-                if !matches!(q.status, QueueItemStatus::WaitingForDependencies) {
+                if !matches!(
+                    q.status,
+                    QueueItemStatus::WaitingForDependencies
+                        | QueueItemStatus::WaitingForPrerequisites
+                ) {
                     continue;
                 }
                 for dep in &q.depends_on {
                     let Some(dep_idx) = snap.queue.iter().position(|x| x.pr == *dep) else {
                         continue;
                     };
+                    let dep_item = &snap.queue[dep_idx];
+                    if matches!(
+                        dep_item.status,
+                        QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                    ) {
+                        continue;
+                    }
                     if dep_idx > child_idx {
-                        self.push_todo_unique(Todo::Reorder {
+                        self.push_todo_front(Todo::Reorder {
+                            pr: dep.0,
+                            before: q.pr.0,
+                        });
+                    }
+                }
+            }
+            for q in &snap.queue {
+                if !matches!(q.status, QueueItemStatus::Pending) {
+                    continue;
+                }
+                for dep in &q.depends_on {
+                    let Some(dep_idx) = snap.queue.iter().position(|x| x.pr == *dep) else {
+                        continue;
+                    };
+                    let child_idx = snap.queue.iter().position(|x| x.pr == q.pr).unwrap();
+                    if dep_idx > child_idx {
+                        self.push_todo_front(Todo::Reorder {
                             pr: dep.0,
                             before: q.pr.0,
                         });
@@ -748,7 +787,10 @@ impl FuzzRun {
     fn apply_todo(&mut self, t: Todo) -> bool {
         if matches!(
             t,
-            Todo::ForcePush | Todo::TargetHealth(true) | Todo::TargetAdv
+            Todo::ForcePush
+                | Todo::TargetHealth(true)
+                | Todo::TargetAdv
+                | Todo::Timeout(_)
         ) {
             self.innocents_may_evict = true;
         }
@@ -904,6 +946,8 @@ impl FuzzRun {
     }
 
     fn drain_to_quiescent(&mut self, max_rounds: usize) -> bool {
+        self.drop_stale_todos();
+        self.schedule_adapter_drain();
         self.flushes = 0;
         self.max_flushes = self.max_flushes.max(40);
         let mut idle = 0usize;

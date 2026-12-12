@@ -625,6 +625,32 @@ impl Engine {
             .collect();
     }
 
+    /// Dependency waiter enqueued ahead of its dependency must not block unrelated lands.
+    fn dependency_waiter_not_blocking_land(
+        item: &QueueItem,
+        queue: &[QueueItem],
+        land_min_index: usize,
+    ) -> bool {
+        if !matches!(
+            item.status,
+            QueueItemStatus::WaitingForDependencies | QueueItemStatus::WaitingForPrerequisites
+        ) {
+            return false;
+        }
+        if item.depends_on.is_empty() {
+            return false;
+        }
+        item.depends_on.iter().all(|dep| {
+            let Some(dep_idx) = queue.iter().position(|q| q.pr == *dep) else {
+                return true;
+            };
+            match queue[dep_idx].status {
+                QueueItemStatus::Merged | QueueItemStatus::Evicted { .. } => true,
+                _ => dep_idx >= land_min_index,
+            }
+        })
+    }
+
     /// True when every earlier queue position is terminal and this batch is the earliest passed waiter.
     fn batch_may_land(&self, batch_id: BatchId, pull_requests: &[PullRequestId]) -> bool {
         let Some(min_index) = pull_requests
@@ -637,6 +663,9 @@ impl Engine {
         for (idx, item) in self.inner.queue.iter().enumerate() {
             if idx >= min_index {
                 break;
+            }
+            if Self::dependency_waiter_not_blocking_land(item, &self.inner.queue, min_index) {
+                continue;
             }
             if !matches!(
                 item.status,

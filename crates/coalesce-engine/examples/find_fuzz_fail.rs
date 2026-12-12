@@ -1,69 +1,47 @@
-use coalesce_engine::fuzz_harness::{
-    fuzz_core_final_snapshot, fuzz_extended_final_snapshot, run_fuzz, run_fuzz_extended,
-};
+//! List extended fuzz violations for a seed range.
+//!
+//! `cargo run -p coalesce-engine --release --example find_fuzz_fail -- extended 1 100`
+
+use coalesce_engine::fuzz_harness::run_fuzz_extended;
+use std::collections::BTreeMap;
 
 fn main() {
-    let extended = std::env::args().nth(1).as_deref() == Some("extended");
-    let from: u64 = std::env::args()
-        .nth(if extended { 2 } else { 1 })
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(1);
-    let to: u64 = std::env::args()
-        .nth(if extended { 3 } else { 2 })
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(3000);
-    let run = |seed: u64, pct: usize| {
-        if extended {
-            run_fuzz_extended(seed, pct)
-        } else {
-            run_fuzz(seed, pct)
-        }
-    };
+    let args: Vec<String> = std::env::args().collect();
+    let profile = args.get(1).map(String::as_str).unwrap_or("extended");
+    let start: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let end: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(50);
+    if profile != "extended" {
+        eprintln!("only extended profile is supported");
+        std::process::exit(1);
+    }
     let mut failing = 0usize;
-    let total = ((to - from + 1) as usize) * 2;
-    for seed in from..=to {
+    let mut buckets: BTreeMap<String, usize> = BTreeMap::new();
+    for seed in start..=end {
         for pct in [0usize, 25] {
-            let v = run(seed, pct);
-            if !v.is_empty() {
-                failing += 1;
-                eprintln!("seed {seed} bad%={pct}: {v:?}");
-                let snap = if extended {
-                    fuzz_extended_final_snapshot(seed, pct)
-                } else {
-                    fuzz_core_final_snapshot(seed, pct)
-                };
-                for q in &snap.queue {
-                    eprintln!("  pr {} {:?}", q.pr.0, q.status);
-                }
-                eprintln!(
-                    "  land_merge_pending: {:?}",
-                    snap.land_merge_pending
-                        .iter()
-                        .map(|p| p.0)
-                        .collect::<Vec<_>>()
-                );
-                eprintln!(
-                    "  bisect session: {:?} segs={:?} foreign={:?}",
-                    snap.bisect.session.as_ref().map(|s| &s.original_prs),
-                    snap.bisect_segments,
-                    snap.foreign_bisect_segments
-                );
-                for b in &snap.batches {
-                    if b.is_bisect_probe
-                        && matches!(
-                            b.status,
-                            coalesce_engine::BatchStatus::Forming
-                                | coalesce_engine::BatchStatus::Testing { .. }
-                        )
-                    {
-                        eprintln!("  active probe batch {} {:?}", b.id.0, b.status);
-                    }
-                }
+            let v = run_fuzz_extended(seed, pct);
+            if v.is_empty() {
+                continue;
             }
+            failing += 1;
+            let key = v
+                .first()
+                .cloned()
+                .unwrap_or_default()
+                .chars()
+                .take(96)
+                .collect();
+            *buckets.entry(key).or_default() += 1;
+            println!("seed {seed} bad%={pct}: {}", v.first().unwrap_or(&String::new()));
         }
     }
-    if extended {
-        let pass = (total - failing) as f64 / total as f64 * 100.0;
-        eprintln!("extended: {pass:.1}% pass ({failing}/{total} fail)");
+    let total = ((end - start + 1) * 2) as usize;
+    eprintln!(
+        "fail {}/{} pass {:.2}%",
+        failing,
+        total,
+        (total - failing) as f64 / total as f64 * 100.0
+    );
+    for (k, c) in buckets.iter().rev() {
+        eprintln!("{c:4} {k}");
     }
 }

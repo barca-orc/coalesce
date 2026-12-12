@@ -1,7 +1,7 @@
 //! Turn blame [`BatchOutcomeDecision`] into [`EngineEvent`]s (shadow-run operator path).
 
 use coalesce_blame::BatchOutcomeDecision;
-use coalesce_engine::{BatchId, EngineEvent, PullRequestId};
+use coalesce_engine::{BatchId, CiFailureKind, EngineEvent, EngineSnapshot, PullRequestId};
 use crate::state_store::JournalLine;
 use std::collections::HashSet;
 
@@ -12,10 +12,11 @@ pub struct PendingDecision {
     pub decision: BatchOutcomeDecision,
 }
 
-/// Events the host should replay after blame decides reject (and optional retry hint).
+/// Events the host should replay after blame decides reject / flake retry.
 pub fn engine_events_from_decision(
     batch: BatchId,
     decision: &BatchOutcomeDecision,
+    snapshot: &EngineSnapshot,
 ) -> Vec<EngineEvent> {
     let mut events = Vec::new();
     for pr in &decision.reject {
@@ -23,6 +24,20 @@ pub fn engine_events_from_decision(
             pr: PullRequestId(*pr),
             reason: format!("batch {} blame rejected pull request", batch.0),
         });
+    }
+    if decision.retry && decision.reject.is_empty() {
+        let still_testing = snapshot.batches.iter().any(|b| {
+            b.id == batch && matches!(b.status, coalesce_engine::BatchStatus::Testing { .. })
+        });
+        if still_testing {
+            events.push(EngineEvent::BatchCiFailed {
+                batch,
+                reason: "blame classified flake; operator retry".into(),
+                kind: CiFailureKind::Transient,
+                culprit_belief: None,
+                failure_evidence: None,
+            });
+        }
     }
     events
 }
@@ -90,11 +105,51 @@ mod tests {
             land: vec![101],
             retry: false,
         };
-        let ev = engine_events_from_decision(BatchId(0), &d);
+        let snap = coalesce_engine::Engine::new(coalesce_engine::EngineConfig::default())
+            .snapshot()
+            .clone();
+        let ev = engine_events_from_decision(BatchId(0), &d, &snap);
         assert_eq!(ev.len(), 1);
         assert!(matches!(
             ev[0],
             EngineEvent::Dequeue { pr, .. } if pr.0 == 102
+        ));
+    }
+
+    #[test]
+    fn flake_retry_emits_transient_failure_while_testing() {
+        let mut engine = coalesce_engine::Engine::new(coalesce_engine::EngineConfig::default());
+        engine
+            .step(EngineEvent::Enqueue {
+                pr: PullRequestId(1),
+                priority: 0,
+                integration_deferred: false,
+                prerequisites_met: true,
+                depends_on: vec![],
+                lane: String::new(),
+                arm_generation: 0,
+                max_batch_size_override: None,
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: coalesce_engine::Revision("r".into()),
+            })
+            .unwrap();
+        let d = BatchOutcomeDecision {
+            reject: vec![],
+            land: vec![1],
+            retry: true,
+        };
+        let ev = engine_events_from_decision(BatchId(0), &d, engine.snapshot());
+        assert_eq!(ev.len(), 1);
+        assert!(matches!(
+            ev[0],
+            EngineEvent::BatchCiFailed {
+                kind: CiFailureKind::Transient,
+                ..
+            }
         ));
     }
 

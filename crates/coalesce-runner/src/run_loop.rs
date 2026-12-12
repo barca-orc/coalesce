@@ -80,7 +80,9 @@ pub async fn run_tick(
     let journal = store.read_journal()?;
     for pending in pending_decisions_from_journal(&journal) {
         decisions.push(pending.decision.clone());
-        for event in engine_events_from_decision(pending.batch, &pending.decision) {
+        for event in
+            engine_events_from_decision(pending.batch, &pending.decision, engine.snapshot())
+        {
             let step = engine.step(event)?;
             if let Some(rt) = runtime {
                 command_count += drain_command_queue(

@@ -6,7 +6,7 @@ use crate::failure_pipeline::{
 };
 use crate::run_loop::RunOptions;
 use crate::state_store::{JournalLine, StateStore};
-use coalesce_connectors::{DepotConnector, GitHubConnector};
+use coalesce_connectors::{DepotConnector, GitHubConnector, MemoryConnector};
 use coalesce_effects::{CiLogPort, CiPort, CiRunId, CommandDispatcher, EffectsError};
 use coalesce_engine::{Engine, EngineCommand, EngineEvent};
 use std::collections::VecDeque;
@@ -201,6 +201,52 @@ pub async fn drain_command_queue(
                     }
                 }
             }
+            let step = engine.step(event)?;
+            for next in step.commands {
+                pending.push_back(next);
+            }
+        }
+    }
+    Ok(executed)
+}
+
+pub type MemoryDispatcher =
+    CommandDispatcher<MemoryConnector, MemoryConnector, MemoryConnector>;
+
+/// Memory ports for integration tests (shadow-run #14); uses generic dispatcher for all commands.
+pub async fn drain_memory_command_queue(
+    engine: &mut Engine,
+    store: &StateStore,
+    memory: &MemoryConnector,
+    opts: &RunOptions<'_>,
+    initial: Vec<EngineCommand>,
+) -> Result<usize, CommandExecError> {
+    let dispatcher = CommandDispatcher::new(
+        memory.clone(),
+        memory.clone(),
+        memory.clone(),
+    );
+    let mut pending: VecDeque<EngineCommand> = initial.into();
+    let mut executed = 0usize;
+
+    while let Some(cmd) = pending.pop_front() {
+        if opts.dry_run {
+            journal_command(store, "command_skipped_dry_run", &cmd)?;
+            continue;
+        }
+        if let EngineCommand::RunCi { batch, .. } = &cmd {
+            store.append_journal(&JournalLine {
+                kind: "ci_run_started".into(),
+                detail: serde_json::json!({
+                    "batch": batch.0,
+                    "run": format!("memory-run-{}", batch.0),
+                }),
+            })?;
+        }
+        journal_command(store, "command_dispatched", &cmd)?;
+        let events = dispatcher.dispatch(cmd).await?;
+        executed += 1;
+        for event in events {
             let step = engine.step(event)?;
             for next in step.commands {
                 pending.push_back(next);

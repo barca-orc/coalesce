@@ -1,0 +1,9 @@
+{
+  "owner": "YOUR_ORG",
+  "repo": "YOUR_REPO",
+  "target_branch": "main",
+  "armed_label": null,
+  "armed_auto_merge": true,
+  "batch_ref_prefix": "coalesce/batch-",
+  "ci_workflow": null
+}

@@ -32,7 +32,9 @@ It returns a posterior `CulpritBelief` and `LogOddsEvidence` suitable for `Engin
 
 `coalesce sync-host` also sets **`merged_pull_requests`** by probing GitHub for PRs in `land_merge_pending` / `ReadyToLand` that are already merged into the target branch.
 
-`coalesce sync-host --depot-config …` loads the engine snapshot and, for each forming/testing batch, calls Depot **`ListRuns`** (match `refs/heads/<batch_ref_prefix><id>` or commit SHA) then **`GetRunStatus`** to populate `host.json` `batch_runs[].suite` and `depot_run_id`. Reconcile can then emit `BatchCiPassed` / `BatchCiFailed` from live CI.
+`coalesce sync-host --depot-config …` loads the engine snapshot and, for each forming/testing batch, resolves the Depot run from the journal `ci_run_started` hint when present, otherwise **`ListRuns`** filtered by batch revision SHA and matches **`refs/heads/<batch_ref_prefix><id>` + exact SHA** (no substring ref matching). Then **`GetRunStatus`** fills `host.json` `batch_runs[].suite` and `depot_run_id`.
+
+**Live API proof (checklist A1):** on a throwaway branch, `coalesce depot-smoke --depot-config .coalesce/depot.json --git-ref refs/heads/…` dispatches `pr-checks.yml`, polls, prints jobs and a log head. Requires `DEPOT_TOKEN` or config token. See [`production-readiness.md`](production-readiness.md).
 
 `coalesce run` auto-syncs host when both configs are set. It constructs a `CommandDispatcher` when `--dry-run=false`: reconcile events still drive the engine; emitted commands run as StartBatch → Depot CI → land (merge includes tested `sha`). Use `--sync-host` and omit `--host` to read `.coalesce/host.json`. Production failures: pass `--failure-workspace` (repo checkout at batch revision) so Depot job rows + logs build a live `BatchBlameCase` via GitHub changed-files.
 

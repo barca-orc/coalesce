@@ -65,6 +65,18 @@ enum Commands {
         #[arg(long)]
         depot_config: Option<PathBuf>,
     },
+    /// Live Depot smoke test: dispatch workflow on a ref, poll, jobs, log snippet (checklist A1).
+    DepotSmoke {
+        #[arg(long)]
+        depot_config: PathBuf,
+        /// Git ref passed to `DispatchWorkflow` (e.g. `refs/heads/smoke/depot`).
+        #[arg(long)]
+        git_ref: String,
+        #[arg(long, default_value_t = 0)]
+        batch_id: u32,
+        #[arg(long, default_value_t = 900)]
+        timeout_secs: u64,
+    },
 }
 
 fn main() {
@@ -189,6 +201,21 @@ fn main() {
             ))
             .expect("sync host");
             println!("wrote {}", store.host_path().display());
+        }
+        Commands::DepotSmoke {
+            depot_config,
+            git_ref,
+            batch_id,
+            timeout_secs,
+        } => {
+            let rt = tokio::runtime::Runtime::new().expect("tokio");
+            rt.block_on(coalesce_runner::depot_smoke::run_depot_smoke(
+                &depot_config,
+                &git_ref,
+                batch_id,
+                std::time::Duration::from_secs(timeout_secs),
+            ))
+            .expect("depot smoke");
         }
     }
 }

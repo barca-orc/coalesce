@@ -77,23 +77,20 @@ fn batch_branch_ref(batch_ref_prefix: &str, batch_id: u32) -> String {
     format!("refs/heads/{batch_ref_prefix}{batch_id}")
 }
 
-fn pick_run_for_batch<'a>(
+/// Match a Depot run only when batch branch ref and commit SHA both match exactly.
+pub(crate) fn pick_run_for_batch<'a>(
     batch_id: u32,
     batch_ref_prefix: &str,
-    revision: Option<&Revision>,
+    revision: &Revision,
     rows: &'a [ListRunsRow],
 ) -> Option<&'a ListRunsRow> {
     let want_ref = batch_branch_ref(batch_ref_prefix, batch_id);
-    let rev = revision.map(|r| r.0.as_str());
+    let sha = revision.0.as_str();
+    if sha.is_empty() {
+        return None;
+    }
     rows.iter()
-        .find(|row| row.r#ref == want_ref)
-        .or_else(|| {
-            rev.and_then(|sha| {
-                rows.iter()
-                    .find(|row| row.sha == sha || row.sha.starts_with(sha) || sha.starts_with(&row.sha))
-            })
-        })
-        .or_else(|| rows.iter().find(|row| row.r#ref.contains(&format!("{batch_ref_prefix}{batch_id}"))))
+        .find(|row| row.r#ref == want_ref && row.sha == sha)
 }
 
 async fn resolve_depot_run_id(
@@ -108,9 +105,16 @@ async fn resolve_depot_run_id(
             return Ok(Some(id.to_string()));
         }
     }
-    let sha_prefix = revision.map(|r| r.0.as_str());
-    let listed = depot.list_runs_for_repo(sha_prefix).await?;
-    Ok(pick_run_for_batch(batch_id, batch_ref_prefix, revision, &listed.runs).map(|r| r.run_id.clone()))
+    let Some(revision) = revision else {
+        return Ok(None);
+    };
+    let listed = depot
+        .list_runs_for_repo(Some(revision.0.as_str()))
+        .await?;
+    Ok(
+        pick_run_for_batch(batch_id, batch_ref_prefix, revision, &listed.runs)
+            .map(|r| r.run_id.clone()),
+    )
 }
 
 /// Poll Depot for each in-flight engine batch (batch branch + revision SHA).
@@ -191,4 +195,54 @@ pub fn depot_run_id_for_batch(host: &HostReconcileView, batch: BatchId) -> Optio
 /// Normalize to engine [`CiRunId`] storage form (`depot-run-…`).
 pub fn ci_run_id_from_depot_host(host: &HostReconcileView, batch: BatchId) -> Option<String> {
     depot_run_id_for_batch(host, batch).map(|id| ci_run_id(&id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(run_id: &str, r#ref: &str, sha: &str) -> ListRunsRow {
+        ListRunsRow {
+            run_id: run_id.into(),
+            repo: "acme/api".into(),
+            r#ref: r#ref.into(),
+            sha: sha.into(),
+            status: "finished".into(),
+        }
+    }
+
+    #[test]
+    fn pick_run_requires_exact_ref_and_sha() {
+        let rows = vec![row(
+            "run_a",
+            "refs/heads/coalesce/batch-0",
+            "abc123deadbeef",
+        )];
+        let rev = Revision("abc123deadbeef".into());
+        assert_eq!(
+            pick_run_for_batch(0, "coalesce/batch-", &rev, &rows)
+                .map(|r| r.run_id.as_str()),
+            Some("run_a")
+        );
+        let wrong_sha = Revision("00000000000000".into());
+        assert!(pick_run_for_batch(0, "coalesce/batch-", &wrong_sha, &rows).is_none());
+    }
+
+    #[test]
+    fn batch_one_does_not_match_batch_twelve_ref() {
+        let rows = vec![row(
+            "run_12",
+            "refs/heads/coalesce/batch-12",
+            "sha_twelve_only",
+        )];
+        let rev = Revision("sha_twelve_only".into());
+        assert!(pick_run_for_batch(1, "coalesce/batch-", &rev, &rows).is_none());
+    }
+
+    #[test]
+    fn empty_sha_never_matches() {
+        let rows = vec![row("run_x", "refs/heads/coalesce/batch-0", "abc")];
+        let rev = Revision(String::new());
+        assert!(pick_run_for_batch(0, "coalesce/batch-", &rev, &rows).is_none());
+    }
 }

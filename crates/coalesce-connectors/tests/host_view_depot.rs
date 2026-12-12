@@ -67,3 +67,56 @@ async fn batch_run_suite_from_list_runs_by_batch_branch_ref() {
     assert_eq!(runs[0].depot_run_id.as_deref(), Some("run_batch_0"));
     assert_eq!(runs[0].suite, HostSuiteState::Passed);
 }
+
+#[tokio::test]
+async fn list_runs_does_not_cross_match_batch_id_in_ref() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/depot.ci.v1.CIService/ListRuns"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "runs": [{
+                "runId": "run_batch_12",
+                "repo": "acme/api",
+                "ref": "refs/heads/coalesce/batch-12",
+                "sha": "same_sha_on_both",
+                "status": "finished"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let mut depot_cfg = DepotConfig::new("proj", "acme", "api").with_token("tok");
+    depot_cfg.api_base = server.uri();
+    let depot = DepotConnector::new(depot_cfg).expect("depot");
+
+    let mut engine = Engine::new(EngineConfig::default());
+    engine
+        .step(EngineEvent::Enqueue {
+            pr: PullRequestId(1),
+            priority: 0,
+            integration_deferred: false,
+            prerequisites_met: true,
+            depends_on: vec![],
+            lane: String::new(),
+            arm_generation: 0,
+            max_batch_size_override: None,
+        })
+        .unwrap();
+    engine
+        .step(EngineEvent::BatchRevisionReady {
+            batch: BatchId(0),
+            revision: Revision("same_sha_on_both".into()),
+        })
+        .unwrap();
+
+    let runs = depot_batch_runs_for_snapshot(
+        engine.snapshot(),
+        "coalesce/batch-",
+        &[],
+        &depot,
+    )
+    .await
+    .expect("batch runs");
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].depot_run_id.is_none());
+}

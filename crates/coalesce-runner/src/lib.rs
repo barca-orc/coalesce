@@ -2,6 +2,7 @@
 
 pub mod adapter_gate;
 pub mod command_exec;
+pub mod depot_smoke;
 pub mod decision_apply;
 pub mod failure_attribution;
 pub mod failure_case;

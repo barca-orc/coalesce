@@ -12,6 +12,10 @@ coalesce-attribution = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 
+[[example]]
+name = "fuzz"
+path = "examples/fuzz.rs"
+
 [dev-dependencies]
 serde_json = { workspace = true }
 toml = "0.8"

@@ -241,8 +241,19 @@ impl Engine {
                 }
             }
             EngineEvent::BatchRevisionReady { batch, revision } => {
-                self.set_batch_testing(batch, revision.clone())?;
-                commands.push(EngineCommand::RunCi { batch, revision });
+                if self.inner.batches.iter().any(|b| {
+                    b.id == batch && matches!(b.status, BatchStatus::Forming)
+                }) {
+                    if self.batch_merge_stack_has_evicted(batch) {
+                        self.abort_batch_stale(
+                            batch,
+                            "revision ready but merge stack contains evicted pull request",
+                        )?;
+                    } else {
+                        self.set_batch_testing(batch, revision.clone())?;
+                        commands.push(EngineCommand::RunCi { batch, revision });
+                    }
+                }
             }
             EngineEvent::BatchCiPassed { batch } => {
                 self.batch_passed(batch, &mut commands)?;
@@ -285,6 +296,7 @@ impl Engine {
         if run_maybe_start_batch {
             self.maybe_start_batch(&mut commands);
         }
+        self.drain_ready_to_merge_probes(&mut commands);
         self.dispatch_lands(&mut commands);
 
         Ok(StepResult {
@@ -483,8 +495,7 @@ impl Engine {
                 let BatchStatus::Passed { revision } = &b.status else {
                     return None;
                 };
-                let key =
-                    Self::earliest_queue_index(&b.queue_scope_prs(), &self.inner.queue);
+                let key = Self::batch_land_order_key(b, &self.inner.queue);
                 Some((key, b.id, revision.clone(), b.pull_requests.clone()))
             })
             .collect();
@@ -492,6 +503,9 @@ impl Engine {
         let Some((_, batch_id, revision, pull_requests)) = candidates.into_iter().next() else {
             return;
         };
+        if !self.batch_merge_stack_is_clean(batch_id) {
+            return;
+        }
         if !self.batch_may_land(batch_id, pull_requests.as_slice()) {
             return;
         }
@@ -552,7 +566,7 @@ impl Engine {
             let BatchStatus::Passed { .. } = batch.status else {
                 continue;
             };
-            let key = Self::earliest_queue_index(&batch.queue_scope_prs(), &self.inner.queue);
+            let key = Self::batch_land_order_key(batch, &self.inner.queue);
             if key < our_key {
                 return false;
             }
@@ -835,6 +849,15 @@ impl Engine {
         batch: BatchId,
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
+        if !self.inner.batches.iter().any(|b| {
+            b.id == batch && matches!(b.status, BatchStatus::Testing { .. })
+        }) {
+            return Ok(());
+        }
+        if self.batch_merge_stack_has_evicted(batch) {
+            self.abort_batch_stale(batch, "ci passed but merge stack contains evicted pull request")?;
+            return Ok(());
+        }
         let (prs, is_probe, batch_id) = {
             let b = self
                 .inner
@@ -1141,6 +1164,20 @@ impl Engine {
             kind = CiFailureKind::Unknown;
         }
 
+        if !self.inner.batches.iter().any(|b| {
+            b.id == batch && matches!(b.status, BatchStatus::Testing { .. })
+        }) {
+            return Ok(());
+        }
+
+        if self.batch_merge_stack_has_evicted(batch) {
+            self.abort_batch_stale(
+                batch,
+                &format!("ci failed with evicted pull request in merge stack: {reason}"),
+            )?;
+            return Ok(());
+        }
+
         let prs: Vec<_> = {
             let b = self
                 .inner
@@ -1153,6 +1190,10 @@ impl Engine {
             };
             b.pull_requests.clone()
         };
+        let prs = self.active_batch_members(&prs);
+        if prs.is_empty() {
+            return Ok(());
+        }
         self.inner.ci_attempts.remove(&batch);
 
         let is_probe = self
@@ -1377,6 +1418,44 @@ impl Engine {
             .count()
     }
 
+    fn batch_land_order_key(batch: &Batch, queue: &[QueueItem]) -> usize {
+        Self::earliest_queue_index(&batch.pull_requests, queue)
+    }
+
+    fn pr_is_terminal(&self, pr: PullRequestId) -> bool {
+        self.inner
+            .queue
+            .iter()
+            .find(|q| q.pr == pr)
+            .is_some_and(|q| {
+                matches!(
+                    q.status,
+                    QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                )
+            })
+    }
+
+    fn batch_merge_stack_is_clean(&self, batch_id: BatchId) -> bool {
+        !self.batch_merge_stack_has_evicted(batch_id)
+    }
+
+    fn batch_merge_stack_has_evicted(&self, batch_id: BatchId) -> bool {
+        self.batch_merge_stack(batch_id).iter().any(|pr| {
+            self.inner
+                .queue
+                .iter()
+                .find(|q| q.pr == *pr)
+                .is_some_and(|q| matches!(q.status, QueueItemStatus::Evicted { .. }))
+        })
+    }
+
+    fn active_batch_members(&self, prs: &[PullRequestId]) -> Vec<PullRequestId> {
+        prs.iter()
+            .copied()
+            .filter(|pr| !self.pr_is_terminal(*pr))
+            .collect()
+    }
+
     fn earliest_queue_index(prs: &[PullRequestId], queue: &[QueueItem]) -> usize {
         prs.iter()
             .filter_map(|pr| queue.iter().position(|q| q.pr == *pr))
@@ -1403,6 +1482,27 @@ impl Engine {
     }
 
     /// Passed/testing batches that included `pr` in tree or membership are no longer valid.
+    fn abort_batch_stale(&mut self, batch_id: BatchId, reason: &str) -> Result<(), EngineError> {
+        let members = self.batch_pull_requests(batch_id);
+        if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
+            batch.status = BatchStatus::Failed {
+                reason: reason.to_owned(),
+            };
+            batch.land_dispatched = false;
+        }
+        for p in members {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == p) {
+                if !matches!(
+                    item.status,
+                    QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                ) {
+                    item.status = QueueItemStatus::Pending;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn invalidate_batches_referencing_pr(&mut self, pr: PullRequestId) {
         let stale: Vec<BatchId> = self
             .inner
@@ -1413,7 +1513,9 @@ impl Engine {
                     && Self::batch_references_pr(b, pr)
                     && matches!(
                         b.status,
-                        BatchStatus::Testing { .. } | BatchStatus::Passed { .. }
+                        BatchStatus::Forming { .. }
+                            | BatchStatus::Testing { .. }
+                            | BatchStatus::Passed { .. }
                     )
             })
             .map(|b| b.id)
@@ -1553,6 +1655,23 @@ impl Engine {
         self.continue_bisect_queue(commands);
         self.maybe_launch_nway_full_retest(commands);
         Ok(())
+    }
+
+    /// Innocent bisect probes re-enter normal batch formation (no bare merge).
+    fn drain_ready_to_merge_probes(&mut self, commands: &mut Vec<EngineCommand>) {
+        if self.inner.bisect.session.is_some() || !self.inner.bisect_segments.is_empty() {
+            return;
+        }
+        let mut promoted = false;
+        for item in &mut self.inner.queue {
+            if item.status == QueueItemStatus::ReadyToMerge {
+                item.status = QueueItemStatus::Pending;
+                promoted = true;
+            }
+        }
+        if promoted {
+            self.maybe_start_batch(commands);
+        }
     }
 
     fn mark_merged(&mut self, pr: PullRequestId) -> Result<(), EngineError> {
@@ -1767,7 +1886,10 @@ impl Engine {
                 .queue
                 .iter()
                 .find(|q| {
-                    q.status == QueueItemStatus::Pending
+                    matches!(
+                        q.status,
+                        QueueItemStatus::Pending | QueueItemStatus::ReadyToMerge
+                    )
                         && q.lane == lane
                         && q.max_batch_size_override != Some(1)
                         && batch_dependencies_satisfied(q.pr, &batch_prs, &self.inner.queue)
@@ -1850,7 +1972,10 @@ impl Engine {
         }
         for pr in pull_requests {
             if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
-                if matches!(item.status, QueueItemStatus::Pending) {
+                if matches!(
+                    item.status,
+                    QueueItemStatus::Pending | QueueItemStatus::ReadyToMerge
+                ) {
                     item.status = QueueItemStatus::InBatch { batch: batch_id };
                 }
             }
@@ -1886,8 +2011,10 @@ impl Engine {
             .queue
             .iter()
             .filter(|q| {
-                q.status == QueueItemStatus::Pending
-                    && batch_dependencies_satisfied(q.pr, &[], &self.inner.queue)
+                matches!(
+                    q.status,
+                    QueueItemStatus::Pending | QueueItemStatus::ReadyToMerge
+                ) && batch_dependencies_satisfied(q.pr, &[], &self.inner.queue)
             })
             .map(|q| q.pr)
             .take(1)

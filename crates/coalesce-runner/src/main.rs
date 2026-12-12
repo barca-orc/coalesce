@@ -1,0 +1,72 @@
+//! CLI entrypoint. Production deployments will run this (or embed the engine) behind
+//! a webhook receiver.
+
+use clap::{Parser, Subcommand};
+use coalesce_engine::{Engine, EngineConfig, EngineEvent, PullRequestId};
+use coalesce_parser::{ParserRegistry, WorkspaceRoot};
+use coalesce_parser_python::PythonParser;
+use coalesce_parser_rust::RustParser;
+use coalesce_parser_typescript::TypeScriptParser;
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "coalesce", about = "Open-source merge queue engine")]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Show workspace info and which language parsers would activate.
+    Doctor {
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+    },
+    /// Dry-run: enqueue a PR id and print the engine snapshot (no effects).
+    SimulateEnqueue {
+        #[arg(long)]
+        pr: u64,
+    },
+}
+
+fn main() {
+    tracing_subscriber::fmt::init();
+    let cli = Cli::parse();
+    match cli.command {
+        Commands::Doctor { workspace } => {
+            let registry = default_registry();
+            let root = WorkspaceRoot(workspace.canonicalize().unwrap_or(workspace));
+            let langs = registry.detect_languages(&root);
+            println!("languages: {:?}", langs);
+            match registry.build_graph(&root) {
+                Ok(graph) => println!(
+                    "graph targets: {}",
+                    serde_json::to_string_pretty(&graph.targets).unwrap_or_default()
+                ),
+                Err(e) => eprintln!("graph error: {e}"),
+            }
+        }
+        Commands::SimulateEnqueue { pr } => {
+            let mut engine = Engine::new(EngineConfig::default());
+            let result = engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(pr),
+                })
+                .expect("simulate enqueue");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&result.snapshot).unwrap()
+            );
+            println!("commands: {:?}", result.commands);
+        }
+    }
+}
+
+fn default_registry() -> ParserRegistry {
+    let mut registry = ParserRegistry::new();
+    registry.register(Box::new(RustParser));
+    registry.register(Box::new(PythonParser));
+    registry.register(Box::new(TypeScriptParser));
+    registry
+}

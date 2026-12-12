@@ -1,0 +1,11 @@
+[package]
+name = "coalesce-parser-typescript"
+description = "TypeScript/JavaScript (pnpm/npm) parser stub for coalesce dependency graphs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+coalesce-parser = { workspace = true }

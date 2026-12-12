@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/coalesce-engine",
+    "crates/coalesce-effects",
+    "crates/coalesce-parser",
+    "crates/coalesce-parser-rust",
+    "crates/coalesce-parser-python",
+    "crates/coalesce-parser-typescript",
+    "crates/coalesce-runner",
+]
+default-members = ["crates/coalesce-runner"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/ExSidius/coalesce"
+rust-version = "1.83"
+
+[workspace.dependencies]
+coalesce-engine = { path = "crates/coalesce-engine" }
+coalesce-effects = { path = "crates/coalesce-effects" }
+coalesce-parser = { path = "crates/coalesce-parser" }
+coalesce-parser-rust = { path = "crates/coalesce-parser-rust" }
+coalesce-parser-python = { path = "crates/coalesce-parser-python" }
+coalesce-parser-typescript = { path = "crates/coalesce-parser-typescript" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

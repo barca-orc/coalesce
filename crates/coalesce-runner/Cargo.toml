@@ -1,0 +1,24 @@
+[package]
+name = "coalesce-runner"
+description = "Wires the merge-queue engine, effect ports, and parsers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "coalesce"
+path = "src/main.rs"
+
+[dependencies]
+coalesce-engine = { workspace = true }
+coalesce-effects = { workspace = true }
+coalesce-parser = { workspace = true }
+coalesce-parser-python = { workspace = true }
+coalesce-parser-rust = { workspace = true }
+coalesce-parser-typescript = { workspace = true }
+clap = { version = "4", features = ["derive"] }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

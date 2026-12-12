@@ -1,4 +1,5 @@
 use crate::ids::{BatchId, PullRequestId, Revision};
+use crate::machine::CiFailureKind;
 use serde::{Deserialize, Serialize};
 
 /// Inputs to the engine. Effect adapters translate webhooks / polls into these.
@@ -7,6 +8,8 @@ pub enum EngineEvent {
     Enqueue {
         pr: PullRequestId,
     },
+    /// Start CI on the current forming batch even if below `max_batch_size`.
+    FlushBatchFormation,
     Dequeue {
         pr: PullRequestId,
         reason: String,
@@ -22,6 +25,8 @@ pub enum EngineEvent {
     BatchCiFailed {
         batch: BatchId,
         reason: String,
+        #[serde(default)]
+        kind: CiFailureKind,
     },
     MergeSucceeded {
         pr: PullRequestId,

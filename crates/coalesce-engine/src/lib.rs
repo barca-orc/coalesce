@@ -7,11 +7,16 @@
 mod error;
 mod event;
 mod ids;
+mod machine;
 mod queue;
 mod state;
 
 pub use error::EngineError;
 pub use event::EngineEvent;
 pub use ids::{BatchId, PullRequestId, Revision};
+pub use machine::{
+    resolve_batch_failure, BatchFailurePolicy, BatchFailureResolution, BatchState, CiFailureKind,
+    ItemState, Transition,
+};
 pub use queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
-pub use state::{Engine, EngineCommand, EngineConfig, EngineSnapshot};
+pub use state::{Engine, EngineCommand, EngineConfig, EngineSnapshot, StepResult};

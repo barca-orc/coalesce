@@ -1,6 +1,7 @@
 use crate::error::EngineError;
 use crate::event::EngineEvent;
 use crate::ids::{BatchId, PullRequestId};
+use crate::machine::{resolve_batch_failure, BatchFailurePolicy, CiFailureKind};
 use crate::queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,7 @@ pub struct EngineConfig {
     pub max_batch_size: usize,
     /// Maximum batches testing concurrently (placeholder for parallel CI).
     pub max_parallel_batches: usize,
+    pub batch_failure_policy: BatchFailurePolicy,
 }
 
 impl Default for EngineConfig {
@@ -37,6 +39,7 @@ impl Default for EngineConfig {
         Self {
             max_batch_size: 5,
             max_parallel_batches: 1,
+            batch_failure_policy: BatchFailurePolicy::EvictAll,
         }
     }
 }
@@ -84,7 +87,9 @@ impl Engine {
 
         match event {
             EngineEvent::Enqueue { pr } => self.enqueue(pr)?,
+            EngineEvent::FlushBatchFormation => self.flush_batch_formation(&mut commands)?,
             EngineEvent::Dequeue { pr, reason } => {
+                self.detach_from_forming_batch(pr);
                 self.evict(pr, reason.clone())?;
                 commands.push(EngineCommand::NotifyEvicted { pr, reason });
             }
@@ -93,8 +98,12 @@ impl Engine {
                 commands.push(EngineCommand::RunCi { batch, revision });
             }
             EngineEvent::BatchCiPassed { batch } => self.batch_passed(batch)?,
-            EngineEvent::BatchCiFailed { batch, reason } => {
-                self.batch_failed(batch, reason)?;
+            EngineEvent::BatchCiFailed {
+                batch,
+                reason,
+                kind,
+            } => {
+                self.batch_failed(batch, reason, kind, &mut commands)?;
             }
             EngineEvent::MergeSucceeded { pr } => self.mark_merged(pr)?,
             EngineEvent::MergeFailed { pr, reason } => {
@@ -122,6 +131,18 @@ impl Engine {
             status: QueueItemStatus::Pending,
         });
         Ok(())
+    }
+
+    /// Remove a PR from an open forming batch (e.g. manual dequeue before `StartBatch`).
+    fn detach_from_forming_batch(&mut self, pr: PullRequestId) {
+        for batch in &mut self.inner.batches {
+            if batch.status == BatchStatus::Forming {
+                batch.pull_requests.retain(|p| *p != pr);
+            }
+        }
+        self.inner
+            .batches
+            .retain(|b| !(b.status == BatchStatus::Forming && b.pull_requests.is_empty()));
     }
 
     fn evict(&mut self, pr: PullRequestId, reason: String) -> Result<(), EngineError> {
@@ -169,7 +190,13 @@ impl Engine {
         Ok(())
     }
 
-    fn batch_failed(&mut self, batch: BatchId, reason: String) -> Result<(), EngineError> {
+    fn batch_failed(
+        &mut self,
+        batch: BatchId,
+        reason: String,
+        kind: CiFailureKind,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
         let prs: Vec<_> = {
             let b = self
                 .inner
@@ -182,9 +209,24 @@ impl Engine {
             };
             b.pull_requests.clone()
         };
-        for pr in prs {
-            let _ = self.evict(pr, reason.clone());
+
+        let resolution =
+            resolve_batch_failure(&prs, &reason, kind, self.inner.config.batch_failure_policy);
+
+        if let Some(head) = resolution.favor_head {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == head) {
+                item.status = QueueItemStatus::Pending;
+            }
         }
+
+        for (pr, eviction_reason) in resolution.evictions {
+            self.evict(pr, eviction_reason.clone())?;
+            commands.push(EngineCommand::NotifyEvicted {
+                pr,
+                reason: eviction_reason,
+            });
+        }
+
         Ok(())
     }
 
@@ -199,14 +241,103 @@ impl Engine {
         Ok(())
     }
 
+    fn flush_batch_formation(
+        &mut self,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        self.fill_forming_batch();
+        if let Some(batch_id) = self.forming_batch_id() {
+            let pull_requests = self.batch_pull_requests(batch_id);
+            if !pull_requests.is_empty() {
+                self.emit_start_batch(batch_id, pull_requests, commands);
+            }
+        }
+        Ok(())
+    }
+
+    fn forming_batch_id(&self) -> Option<BatchId> {
+        self.inner
+            .batches
+            .iter()
+            .find(|b| b.status == BatchStatus::Forming)
+            .map(|b| b.id)
+    }
+
+    fn batch_pull_requests(&self, batch: BatchId) -> Vec<PullRequestId> {
+        self.inner
+            .batches
+            .iter()
+            .find(|b| b.id == batch)
+            .map(|b| b.pull_requests.clone())
+            .unwrap_or_default()
+    }
+
+    /// Pull waiting PRs into the forming batch up to `max_batch_size`.
+    fn fill_forming_batch(&mut self) {
+        let Some(batch_id) = self.forming_batch_id() else {
+            return;
+        };
+        let capacity = self.inner.config.max_batch_size;
+        loop {
+            let current_len = self
+                .inner
+                .batches
+                .iter()
+                .find(|b| b.id == batch_id)
+                .map(|b| b.pull_requests.len())
+                .unwrap_or(0);
+            if current_len >= capacity {
+                break;
+            }
+            let Some(pr) = self
+                .inner
+                .queue
+                .iter()
+                .find(|q| q.status == QueueItemStatus::Pending)
+                .map(|q| q.pr)
+            else {
+                break;
+            };
+            if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
+                batch.pull_requests.push(pr);
+            }
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                item.status = QueueItemStatus::InBatch { batch: batch_id };
+            }
+        }
+    }
+
+    fn emit_start_batch(
+        &mut self,
+        batch_id: BatchId,
+        pull_requests: Vec<PullRequestId>,
+        commands: &mut Vec<EngineCommand>,
+    ) {
+        commands.push(EngineCommand::StartBatch {
+            batch: batch_id,
+            pull_requests,
+        });
+    }
+
     fn maybe_start_batch(&mut self, commands: &mut Vec<EngineCommand>) {
-        let active = self
+        if self.forming_batch_id().is_some() {
+            self.fill_forming_batch();
+            if let Some(batch_id) = self.forming_batch_id() {
+                let pull_requests = self.batch_pull_requests(batch_id);
+                if pull_requests.len() >= self.inner.config.max_batch_size {
+                    self.emit_start_batch(batch_id, pull_requests, commands);
+                }
+            }
+            return;
+        }
+
+        let testing = self
             .inner
             .batches
             .iter()
-            .filter(|b| matches!(b.status, BatchStatus::Forming | BatchStatus::Testing { .. }))
+            .filter(|b| matches!(b.status, BatchStatus::Testing { .. }))
             .count();
-        if active >= self.inner.config.max_parallel_batches {
+        if testing >= self.inner.config.max_parallel_batches {
             return;
         }
 
@@ -216,7 +347,7 @@ impl Engine {
             .iter()
             .filter(|q| q.status == QueueItemStatus::Pending)
             .map(|q| q.pr)
-            .take(self.inner.config.max_batch_size)
+            .take(1)
             .collect();
 
         if pending.is_empty() {
@@ -225,23 +356,25 @@ impl Engine {
 
         let batch_id = BatchId(self.inner.next_batch_id);
         self.inner.next_batch_id += 1;
+        let pr = pending[0];
 
-        for pr in &pending {
-            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
-                item.status = QueueItemStatus::InBatch { batch: batch_id };
-            }
+        if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+            item.status = QueueItemStatus::InBatch { batch: batch_id };
         }
 
         self.inner.batches.push(Batch {
             id: batch_id,
-            pull_requests: pending.clone(),
+            pull_requests: vec![pr],
             status: BatchStatus::Forming,
         });
 
-        commands.push(EngineCommand::StartBatch {
-            batch: batch_id,
-            pull_requests: pending,
-        });
+        self.fill_forming_batch();
+        if let Some(batch_id) = self.forming_batch_id() {
+            let pull_requests = self.batch_pull_requests(batch_id);
+            if pull_requests.len() >= self.inner.config.max_batch_size {
+                self.emit_start_batch(batch_id, pull_requests, commands);
+            }
+        }
 
         for pr in self
             .inner
@@ -264,8 +397,9 @@ mod tests {
     #[test]
     fn enqueue_starts_batch_and_emits_start_command() {
         let mut engine = Engine::new(EngineConfig {
-            max_batch_size: 2,
+            max_batch_size: 1,
             max_parallel_batches: 1,
+            batch_failure_policy: BatchFailurePolicy::EvictAll,
         });
 
         let result = engine
@@ -287,7 +421,10 @@ mod tests {
 
     #[test]
     fn batch_pass_then_ci_ready_merges() {
-        let mut engine = Engine::new(EngineConfig::default());
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
         engine
             .step(EngineEvent::Enqueue {
                 pr: PullRequestId(42),

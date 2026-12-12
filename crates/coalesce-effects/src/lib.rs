@@ -59,10 +59,18 @@ where
                     Ok(match status {
                         CiStatus::Passed => vec![EngineEvent::BatchCiPassed { batch }],
                         CiStatus::Failed { reason } => {
-                            vec![EngineEvent::BatchCiFailed { batch, reason }]
+                            vec![EngineEvent::BatchCiFailed {
+                                batch,
+                                reason,
+                                kind: coalesce_engine::CiFailureKind::Unknown,
+                            }]
                         }
                         CiStatus::Cancelled { reason } => {
-                            vec![EngineEvent::BatchCiFailed { batch, reason }]
+                            vec![EngineEvent::BatchCiFailed {
+                                batch,
+                                reason,
+                                kind: coalesce_engine::CiFailureKind::Unknown,
+                            }]
                         }
                     })
                 }

@@ -8,6 +8,4 @@ mod language;
 
 pub use error::ParseError;
 pub use graph::{DependencyGraph, TargetId, TargetKind};
-pub use language::{
-    path_is_file, ChangedFiles, LanguageParser, ParserRegistry, WorkspaceRoot,
-};
+pub use language::{path_is_file, ChangedFiles, LanguageParser, ParserRegistry, WorkspaceRoot};

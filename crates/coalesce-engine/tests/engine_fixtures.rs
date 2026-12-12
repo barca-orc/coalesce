@@ -1,0 +1,215 @@
+//! Fixture-driven engine scenarios (`tests/fixtures/engine/*`).
+
+use coalesce_engine::{
+    BatchFailurePolicy, CiFailureKind, Engine, EngineConfig, EngineEvent, PullRequestId,
+    QueueItemStatus, Revision,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn fixtures_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/engine")
+}
+
+fn discover_scenarios() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    collect_scenarios(&fixtures_root(), &mut paths);
+    paths.sort();
+    paths
+}
+
+fn collect_scenarios(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries =
+        fs::read_dir(dir).unwrap_or_else(|_| panic!("read fixtures dir {}", dir.display()));
+    for entry in entries {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        if path.is_dir() {
+            collect_scenarios(&path, out);
+        } else if path.file_name().and_then(|n| n.to_str()) == Some("scenario.toml") {
+            out.push(path);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Scenario {
+    config: EngineConfig,
+    steps: Vec<EngineEvent>,
+    expect: Expectation,
+}
+
+#[derive(Debug)]
+struct Expectation {
+    pr_status: Vec<(u64, String)>,
+}
+
+fn parse_policy(value: &str) -> BatchFailurePolicy {
+    match value {
+        "favor_queue_head_on_interaction" => BatchFailurePolicy::FavorQueueHeadOnInteraction,
+        "evict_all" => BatchFailurePolicy::EvictAll,
+        other => panic!("unknown batch_failure_policy: {other}"),
+    }
+}
+
+fn parse_failure_kind(value: &str) -> CiFailureKind {
+    match value {
+        "interaction" => CiFailureKind::Interaction,
+        "unknown" => CiFailureKind::Unknown,
+        other => panic!("unknown ci failure kind: {other}"),
+    }
+}
+
+fn parse_scenario(path: &Path) -> Scenario {
+    let raw = fs::read_to_string(path).expect("read scenario");
+    let doc: toml::Table = raw.parse().expect("parse toml");
+
+    let config_table = doc.get("config").expect("config").as_table().unwrap();
+    let config = EngineConfig {
+        max_batch_size: config_table
+            .get("max_batch_size")
+            .and_then(|v| v.as_integer())
+            .expect("max_batch_size") as usize,
+        max_parallel_batches: config_table
+            .get("max_parallel_batches")
+            .and_then(|v| v.as_integer())
+            .expect("max_parallel_batches") as usize,
+        batch_failure_policy: parse_policy(
+            config_table
+                .get("batch_failure_policy")
+                .and_then(|v| v.as_str())
+                .unwrap_or("evict_all"),
+        ),
+    };
+
+    let mut steps = Vec::new();
+    if let Some(step_values) = doc.get("step").and_then(|v| v.as_array()) {
+        for step in step_values {
+            steps.push(parse_step(step.as_table().expect("step table")));
+        }
+    }
+
+    let expect_table = doc.get("expect").expect("expect").as_table().unwrap();
+    let mut pr_status = Vec::new();
+    for (key, value) in expect_table {
+        let pr = key
+            .strip_prefix("pr_")
+            .unwrap_or_else(|| panic!("expect key must be pr_<id>, got {key}"))
+            .parse::<u64>()
+            .expect("pr id");
+        pr_status.push((pr, value.as_str().expect("status string").to_owned()));
+    }
+
+    Scenario {
+        config,
+        steps,
+        expect: Expectation { pr_status },
+    }
+}
+
+fn parse_step(table: &toml::Table) -> EngineEvent {
+    if let Some(pr) = table.get("enqueue").and_then(|v| v.as_integer()) {
+        return EngineEvent::Enqueue {
+            pr: PullRequestId(pr as u64),
+        };
+    }
+    if table.contains_key("flush_batch_formation") {
+        return EngineEvent::FlushBatchFormation;
+    }
+    if let Some(v) = table.get("dequeue") {
+        let t = v.as_table().unwrap();
+        return EngineEvent::Dequeue {
+            pr: PullRequestId(t.get("pr").and_then(|p| p.as_integer()).unwrap() as u64),
+            reason: t.get("reason").and_then(|r| r.as_str()).unwrap().to_owned(),
+        };
+    }
+    if let Some(v) = table.get("batch_revision_ready") {
+        let t = v.as_table().unwrap();
+        return EngineEvent::BatchRevisionReady {
+            batch: coalesce_engine::BatchId(
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32
+            ),
+            revision: Revision(
+                t.get("revision")
+                    .and_then(|r| r.as_str())
+                    .unwrap()
+                    .to_owned(),
+            ),
+        };
+    }
+    if let Some(v) = table.get("batch_ci_failed") {
+        let t = v.as_table().unwrap();
+        return EngineEvent::BatchCiFailed {
+            batch: coalesce_engine::BatchId(
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32
+            ),
+            reason: t.get("reason").and_then(|r| r.as_str()).unwrap().to_owned(),
+            kind: t
+                .get("kind")
+                .and_then(|k| k.as_str())
+                .map(parse_failure_kind)
+                .unwrap_or(CiFailureKind::Unknown),
+        };
+    }
+    if let Some(v) = table.get("batch_ci_passed") {
+        let batch = match v {
+            toml::Value::Integer(batch) => *batch as u32,
+            toml::Value::Table(t) => t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+            _ => panic!("invalid batch_ci_passed step"),
+        };
+        return EngineEvent::BatchCiPassed {
+            batch: coalesce_engine::BatchId(batch),
+        };
+    }
+    if let Some(pr) = table.get("merge_succeeded").and_then(|v| v.as_integer()) {
+        return EngineEvent::MergeSucceeded {
+            pr: PullRequestId(pr as u64),
+        };
+    }
+    panic!("unsupported step: {table:?}");
+}
+
+fn status_name(status: &QueueItemStatus) -> &'static str {
+    match status {
+        QueueItemStatus::Pending => "pending",
+        QueueItemStatus::InBatch { .. } => "in_batch",
+        QueueItemStatus::ReadyToMerge => "ready_to_merge",
+        QueueItemStatus::Merged => "merged",
+        QueueItemStatus::Evicted { .. } => "evicted",
+    }
+}
+
+fn pr_status(snapshot: &coalesce_engine::EngineSnapshot, pr: u64) -> Option<&QueueItemStatus> {
+    snapshot
+        .queue
+        .iter()
+        .find(|q| q.pr == PullRequestId(pr))
+        .map(|q| &q.status)
+}
+
+fn run_scenario(path: &Path, scenario: Scenario) {
+    let mut engine = Engine::new(scenario.config);
+    for event in scenario.steps {
+        engine
+            .step(event)
+            .unwrap_or_else(|e| panic!("{path:?} step failed: {e:?}"));
+    }
+
+    let snapshot = engine.snapshot();
+    for (pr, expected) in scenario.expect.pr_status {
+        let status = pr_status(snapshot, pr).unwrap_or_else(|| panic!("{path:?} missing PR {pr}"));
+        assert_eq!(
+            status_name(status),
+            expected.as_str(),
+            "{path:?} PR {pr} status mismatch (full: {status:?})"
+        );
+    }
+}
+
+#[test]
+fn all_engine_fixtures() {
+    for path in discover_scenarios() {
+        eprintln!("fixture: {}", path.display());
+        run_scenario(&path, parse_scenario(&path));
+    }
+}

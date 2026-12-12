@@ -32,4 +32,10 @@ languages = ["rust"]
 # Optional scripted EngineEvent sequences and expected snapshots
 ```
 
-Add your cases here; we will wire a `coalesce-fixtures` test runner in a follow-up PR.
+Engine scenarios live under `engine/<name>/scenario.toml` and are executed by
+`coalesce-engine` integration tests (`tests/engine_fixtures.rs`).
+
+**Catalog:** prioritized cases and assumptions are in
+[`docs/engine-scenarios.md`](../../docs/engine-scenarios.md).
+
+Add parser / monorepo cases as siblings when ready.

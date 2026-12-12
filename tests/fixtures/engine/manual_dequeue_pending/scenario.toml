@@ -1,0 +1,12 @@
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+dequeue = { pr = 1, reason = "author removed label" }
+
+[expect]
+pr_1 = "evicted"

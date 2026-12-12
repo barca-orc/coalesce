@@ -1,0 +1,57 @@
+# Merge-queue engine — modeling assumptions
+
+These are **explicit** choices so we do not accidentally bake in false premises. Fixtures and policies should cite which assumptions they rely on.
+
+## A1 — Pre-queue CI (per-PR)
+
+**Assumption:** A PR is eligible for the merge queue only after it has passed **its own** required checks on its head commit (PR-level CI).
+
+**Reality:** Many teams run only lint/unit on PRs and defer integration/e2e to the queue. If we adopt A1 literally, the engine never sees PRs that failed pre-queue tests.
+
+**Engine impact:** None today — `Enqueue` does not model pre-queue gating. Callers should filter before enqueue, or we add a future `EnqueuePolicy` / `PrerequisiteChecks` port.
+
+## A2 — Batch CI is the integration gate
+
+**Assumption:** CI on the **speculative combined revision** (`develop + PR₁ + … + PRₙ`) is where cross-PR / integration failures appear.
+
+**Reality:** If integration tests only run post-merge, batch CI might be green while production breaks later.
+
+**Engine impact:** `BatchCiPassed` / `BatchCiFailed` are the only CI outcomes modeled. Richer check matrices belong in the CI adapter, not the engine.
+
+## A3 — Interaction failures vs single-PR faults
+
+**Assumption (fixture `two_pr_interaction`):** When a **multi-PR** batch fails with `CiFailureKind::Interaction`, each PR would have passed **solo** on the same base; the failure is due to **combining** changes.
+
+**Reality:** A batch can fail because the **tail** PR is simply broken on any base. Treating every multi-PR failure as “interaction” and evicting the tail can **wrongly** drop a fixable PR or **wrongly** keep a bad head PR.
+
+**Engine impact:** `BatchFailurePolicy::FavorQueueHeadOnInteraction` **only** applies when the effect/CI layer sets `kind: Interaction`. Other failures should use `Unknown` + a different policy (e.g. `EvictAll` or future bisection).
+
+## A4 — Queue order on interaction split
+
+**Assumption:** On interaction split, the **front** PR in the batch (lowest queue index among batch members) is merged first; **all other** batch members are **evicted** without a solo retest.
+
+**Reality:** Alternative policies: bisect the batch, retest tail solo, or reopen evicted PRs for manual re-queue.
+
+**Engine impact:** Implemented as `FavorQueueHeadOnInteraction`. Head returns to `Pending` and gets a **solo** batch; tail → `Evicted`.
+
+## A5 — Batch formation
+
+**Assumption:** While a batch is `Forming`, newly enqueued PRs join it until `max_batch_size` is reached, then `StartBatch` fires. Partial batches need an explicit `FlushBatchFormation` event (or future timeout policy).
+
+**Reality:** Some queues use time windows or strict “one PR at a time” formation.
+
+**Engine impact:** Documented on `EngineEvent::FlushBatchFormation`.
+
+## A6 — FIFO queue
+
+**Assumption:** `Pending` items are batched in strict queue order.
+
+**Reality:** Priority labels, hotfix lanes, and manual reordering exist.
+
+**Engine impact:** No priority field yet; order is `Vec` insertion order.
+
+## A7 — Target branch moves
+
+**Assumption:** Not fully specified. In-flight batches should be invalidated when `develop` advances (`TargetBranchAdvanced`).
+
+**Engine impact:** Event exists; invalidation logic is TODO until a fixture defines expected behavior.

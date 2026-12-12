@@ -1,6 +1,6 @@
 # Dogfooding: merge queue on this repo
 
-Coalesce runs against **ExSidius/coalesce** via GitHub Actions (no Depot required).
+Coalesce runs against **barca/coalesce** (after [org transfer](org-migration-barca.md)). Use **GitHub Actions** for batch CI and/or **Depot** when `config/coalesce.depot.json` is present.
 
 ## Arm a PR
 

@@ -1,0 +1,6 @@
+{
+  "project_id": "YOUR_DEPOT_PROJECT_ID",
+  "owner": "barca",
+  "repo": "coalesce",
+  "workflow_path": ".depot/workflows/pr-checks.yml"
+}

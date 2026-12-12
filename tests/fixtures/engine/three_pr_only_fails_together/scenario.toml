@@ -1,4 +1,4 @@
-# Catalog #37 — gap: binary bisect cannot prove a triple interaction; innocents may merge
+# Catalog #37 — n-way: all bisect probes pass but combined batch fails; full retest then evict all
 [config]
 max_batch_size = 3
 max_parallel_batches = 1
@@ -26,21 +26,18 @@ batch_revision_ready = { batch = 1, revision = "probe-1" }
 batch_ci_passed = { batch = 1 }
 
 [[step]]
-batch_revision_ready = { batch = 2, revision = "probe-2-3" }
+batch_revision_ready = { batch = 2, revision = "probe-2+3" }
 
 [[step]]
 batch_ci_passed = { batch = 2 }
 
 [[step]]
-merge_succeeded = 1
+batch_revision_ready = { batch = 3, revision = "full-nway-retest" }
 
 [[step]]
-merge_succeeded = 2
-
-[[step]]
-merge_succeeded = 3
+batch_ci_failed = { batch = 3, reason = "still needs all three", kind = "unknown" }
 
 [expect]
-pr_1 = "merged"
-pr_2 = "merged"
-pr_3 = "merged"
+pr_1 = "evicted"
+pr_2 = "evicted"
+pr_3 = "evicted"

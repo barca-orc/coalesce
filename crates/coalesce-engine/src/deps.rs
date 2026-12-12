@@ -106,10 +106,7 @@ pub fn batch_dependencies_satisfied(
     let Some(item) = queue.iter().find(|q| q.pr == pr) else {
         return false;
     };
-    if !matches!(
-        item.status,
-        QueueItemStatus::Pending | QueueItemStatus::BisectHeld
-    ) {
+    if item.status != QueueItemStatus::Pending {
         return false;
     }
     for dep in &item.depends_on {

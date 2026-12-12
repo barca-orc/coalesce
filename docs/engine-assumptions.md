@@ -90,6 +90,24 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Engine impact:** `EngineConfig::max_ci_attempts` (default `1` = no retry unless configured).
 
+## A11 — N-way interaction after bisect
+
+**Assumption:** If every bisect probe passes but the original 3+ PR batch failed, no solo culprit exists. The engine runs one **full batch retest**; if that still fails, **evict all** PRs from the session.
+
+**Engine impact:** `BisectSession`, `maybe_launch_nway_full_retest`, `three_pr_only_fails_together` fixture.
+
+## A12 — Pending failure depth
+
+**Assumption:** When `pending_failure_depth > 0`, unknown multi-PR failures enter `PendingFailure` until `N` successor batches finish testing, then bisect proceeds. Successor batches that include held PRs can clear the hold (optimistic evidence).
+
+**Engine impact:** `EngineConfig::pending_failure_depth`, `PendingFailure` queue status.
+
+## A13 — Bisect pass cache
+
+**Assumption:** A PR subset that already passed CI during bisect need not be started again if the scheduler revisits the same subset.
+
+**Engine impact:** `BisectState::pass_cache`, short-circuit in `start_probe_batch`.
+
 ## A10 — Dequeue while in batch
 
 **Forming:** PR is removed from the forming batch (`detach_from_forming_batch`); empty forming batches are dropped.

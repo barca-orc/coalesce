@@ -94,6 +94,10 @@ fn parse_scenario(path: &Path) -> Scenario {
             .get("max_consecutive_batch_failures")
             .and_then(|v| v.as_integer())
             .unwrap_or(0) as u32,
+        pending_failure_depth: config_table
+            .get("pending_failure_depth")
+            .and_then(|v| v.as_integer())
+            .unwrap_or(0) as u32,
     };
 
     let mut steps = Vec::new();
@@ -299,6 +303,7 @@ fn status_name(status: &QueueItemStatus) -> &'static str {
         QueueItemStatus::Pending | QueueItemStatus::BisectHeld => "pending",
         QueueItemStatus::WaitingForPrerequisites => "waiting_for_prerequisites",
         QueueItemStatus::WaitingForDependencies => "waiting_for_dependencies",
+        QueueItemStatus::PendingFailure { .. } => "pending_failure",
         QueueItemStatus::InBatch { .. } => "in_batch",
         QueueItemStatus::ReadyToMerge => "ready_to_merge",
         QueueItemStatus::Merged => "merged",

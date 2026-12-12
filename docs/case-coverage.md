@@ -2,7 +2,7 @@
 
 Rolling status for [`merge-queue-case-catalog.md`](merge-queue-case-catalog.md). Update when adding fixtures or adapters.
 
-**Totals** (update after changes): engine ✅ **35** · partial 🔶 **7** · remaining 📋/🔌/🧪/🖥️ **26**
+**Totals** (update after changes): engine ✅ **38** · partial 🔶 **6** · remaining 📋/🔌/🧪/🖥️ **24**
 
 | ID | Status | Engine fixture / artifact |
 |----|--------|---------------------------|
@@ -42,15 +42,15 @@ Rolling status for [`merge-queue-case-catalog.md`](merge-queue-case-catalog.md).
 | 34 | 🖥️ | — |
 | 35 | ✅🧪 | `solo_batch_ci_fail` + zip 03, 05 |
 | 36 | ✅🧪 | `two_pr_interaction` + zip 01, 02, 04, 07 |
-| 37 | 🔶 | `three_pr_only_fails_together` (documents bisect limit) |
+| 37 | ✅ | `three_pr_only_fails_together` (n-way full retest → evict all) |
 | 38 | ✅ | `two_culprits_bisect_evicts_both` |
 | 39 | ✅ | `retry_flake_transient` |
 | 40 | 🧪 | zip 06 |
 | 41 | 🧪 | zip 09 |
 | 42 | ✅ | `Transient` kind |
-| 43 | 📋 | — |
+| 43 | ✅ | `bisect_pass_cache` + unit test `bisect_pass_cache_skips_duplicate_probe_start` |
 | 44 | 📋 | — |
-| 45 | 📋 | — |
+| 45 | ✅ | `pending_failure_depth_delays_bisect` |
 | 46 | ✅ | `innocents_requeue_without_rearm`, `bisect_unknown_finds_bad_pr` |
 | 47 | 📋 | — |
 | 48 | ✅ | `queue_halt_after_failures` |
@@ -77,7 +77,7 @@ Rolling status for [`merge-queue-case-catalog.md`](merge-queue-case-catalog.md).
 
 ## Work queue (suggested order)
 
-1. **Engine** — 37 (real n-way attribution), 45 pending-failure-depth, 43 bisect cache
+1. **Engine** — 44 bisect capacity, 18 dynamic batch window, 13 multi-lane
 2. **Parser zip** — monorepo cases 01–12 under `tests/fixtures/monorepo/`
 3. **Effects** — 5, 8, 55, 56 strategies, 50 notify payload
 4. **Sim host** — 64–68, 34, 54

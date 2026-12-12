@@ -1,4 +1,5 @@
 use crate::ids::{BatchId, PullRequestId, Revision};
+use crate::machine::CiFailureKind;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -11,6 +12,13 @@ pub enum QueueItemStatus {
     WaitingForDependencies,
     /// Waiting for a bisect probe ahead of this PR (not eligible for normal formation).
     BisectHeld,
+    /// Batch failed; waiting for successor tests before bisect/evict (`catalog #45`).
+    PendingFailure {
+        reason: String,
+        kind: CiFailureKind,
+        hold_successors: u32,
+        mates: Vec<PullRequestId>,
+    },
     /// Part of a batch currently building or under CI.
     InBatch { batch: BatchId },
     /// CI passed; host may merge (effect layer performs the merge).

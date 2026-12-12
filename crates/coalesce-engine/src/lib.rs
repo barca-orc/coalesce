@@ -4,6 +4,7 @@
 //! parsers that build test dependency graphs live in `coalesce-parser-*` crates.
 //! The runner wires ports into [`Engine::step`].
 
+mod bisect;
 mod deps;
 mod error;
 mod event;
@@ -12,6 +13,7 @@ mod machine;
 mod queue;
 mod state;
 
+pub use bisect::{BisectPassKey, BisectSession, BisectState};
 pub use error::EngineError;
 pub use event::EngineEvent;
 pub use ids::{BatchId, PullRequestId, Revision};

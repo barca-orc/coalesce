@@ -79,15 +79,15 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 |----|------|----------|-------|
 | 35 | One PR broken alone on current tip (stale base) | 🧪 | Zip 03, 05; solo fail ✅ `solo_batch_ci_fail` |
 | 36 | Two PRs pass alone, fail together | ✅🧪 | `two_pr_interaction`; zip 01, 02, 04, 07 |
-| 37 | Three+ PRs to reproduce failure | 🔶 | `three_pr_only_fails_together` — binary bisect can miss n-way |
+| 37 | Three+ PRs to reproduce failure | ✅ | `three_pr_only_fails_together` — full retest after probes pass, then evict |
 | 38 | Two independent culprits in one batch | ✅ | `two_culprits_bisect_evicts_both` |
 | 39 | Flaky test: nobody rejected | ✅ | `retry_flake_transient`; zip 08 |
 | 40 | Test pollution, no file link to culprit | 🧪 | Zip case 06 |
 | 41 | Base branch already red | 🧪 | Zip case 09 |
 | 42 | Infrastructure failure: retry, don’t blame | ✅ | `CiFailureKind::Transient` |
-| 43 | Bisection skips re-testing cached halves | 📋 | Trunk-style cache |
+| 43 | Bisection skips re-testing cached halves | ✅ | `BisectState.pass_cache` short-circuit |
 | 44 | Bisection on separate capacity | 📋 | Does not block `max_parallel_batches` |
-| 45 | Pending failure depth (hold culprit until behind finish) | 📋 | Trunk optimization |
+| 45 | Pending failure depth (hold culprit until behind finish) | ✅ | `pending_failure_depth`, `PendingFailure` status |
 | 46 | Good PRs from failed batch re-queued in order | ✅ | `innocents_requeue_without_rearm`, `bisect_unknown_finds_bad_pr` |
 | 47 | Re-arm unchanged after reject: block vs limit | 📋 | Adapter + `Enqueue` policy |
 | 48 | Repeated rejections halt queue (e.g. after 3) | 📋→✅ | `queue_halt_after_failures` fixture |

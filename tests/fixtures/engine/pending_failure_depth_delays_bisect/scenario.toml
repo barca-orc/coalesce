@@ -1,0 +1,50 @@
+# Catalog #45 — hold failed batch for one successor test, then bisect
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+batch_failure_policy = "standard"
+pending_failure_depth = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+enqueue = 3
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "pr1+pr2" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "combined red", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "pr3" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "probe-pr1" }
+
+[[step]]
+batch_ci_failed = { batch = 2, reason = "pr1 broken", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 3, revision = "probe-pr2" }
+
+[[step]]
+batch_ci_passed = { batch = 3 }
+
+[[step]]
+merge_succeeded = 2
+
+[[step]]
+merge_succeeded = 3
+
+[expect]
+pr_1 = "evicted"
+pr_2 = "merged"
+pr_3 = "merged"

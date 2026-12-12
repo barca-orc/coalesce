@@ -1,3 +1,4 @@
+use crate::bisect::{bisect_pass_key, BisectState};
 use crate::deps::{
     batch_dependencies_satisfied, dependencies_ready_for_pending, transitive_dependents,
     would_create_cycle,
@@ -10,7 +11,7 @@ use crate::machine::{
 };
 use crate::queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 /// Commands for the effect layer to execute after an engine step.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -43,6 +44,8 @@ pub struct EngineConfig {
     pub max_ci_attempts: u32,
     /// Halt new batches after this many consecutive failure outcomes (0 = off, catalog #48).
     pub max_consecutive_batch_failures: u32,
+    /// Successor batches to wait on before bisecting a failed group (`catalog #45`, 0 = off).
+    pub pending_failure_depth: u32,
 }
 
 impl Default for EngineConfig {
@@ -53,6 +56,7 @@ impl Default for EngineConfig {
             batch_failure_policy: BatchFailurePolicy::default(),
             max_ci_attempts: 1,
             max_consecutive_batch_failures: 0,
+            pending_failure_depth: 0,
         }
     }
 }
@@ -64,6 +68,7 @@ pub struct EngineSnapshot {
     pub batches: Vec<Batch>,
     /// Segments waiting to be probed after the current bisect branch passes.
     pub bisect_segments: VecDeque<Vec<PullRequestId>>,
+    pub bisect: BisectState,
     ci_attempts: std::collections::BTreeMap<BatchId, u32>,
     consecutive_batch_failures: u32,
     pub land_frozen: bool,
@@ -79,6 +84,7 @@ impl Default for EngineSnapshot {
             queue: Vec::new(),
             batches: Vec::new(),
             bisect_segments: VecDeque::new(),
+            bisect: BisectState::default(),
             ci_attempts: std::collections::BTreeMap::new(),
             consecutive_batch_failures: 0,
             land_frozen: false,
@@ -250,6 +256,7 @@ impl Engine {
                     | QueueItemStatus::InBatch { .. }
                     | QueueItemStatus::ReadyToMerge
                     | QueueItemStatus::BisectHeld
+                    | QueueItemStatus::PendingFailure { .. }
             ) {
                 continue;
             }
@@ -443,14 +450,201 @@ impl Engine {
             b.pull_requests.clone()
         };
         self.inner.ci_attempts.remove(&batch);
-        for pr in prs {
-            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
-                item.status = QueueItemStatus::ReadyToMerge;
+        self.inner.bisect.record_pass(&prs);
+        self.clear_pending_failure_clearance(&prs);
+        for pr in &prs {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
+                if !matches!(
+                    item.status,
+                    QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                ) {
+                    item.status = QueueItemStatus::ReadyToMerge;
+                }
             }
         }
         self.record_batch_success();
+        self.on_successor_batch_finished(&prs, commands)?;
         self.continue_bisect_queue(commands);
+        self.maybe_launch_nway_full_retest(commands);
+        if self
+            .inner
+            .bisect
+            .session
+            .as_ref()
+            .is_some_and(|s| s.full_retest_launched)
+        {
+            let originals = self
+                .inner
+                .bisect
+                .session
+                .as_ref()
+                .map(|s| s.original_prs.clone())
+                .unwrap_or_default();
+            if originals.len() == prs.len()
+                && originals.iter().all(|pr| prs.contains(pr))
+            {
+                self.inner.bisect.clear_session();
+            }
+        }
         Ok(())
+    }
+
+    /// Successor evidence cleared pending-failure holds (`catalog #45`).
+    fn clear_pending_failure_clearance(&mut self, batch_prs: &[PullRequestId]) {
+        let batch_set: HashSet<PullRequestId> = batch_prs.iter().copied().collect();
+        let mut to_clear = Vec::new();
+        for item in &self.inner.queue {
+            if let QueueItemStatus::PendingFailure { mates, .. } = &item.status {
+                if batch_set.contains(&item.pr) && mates.iter().any(|m| batch_set.contains(m)) {
+                    to_clear.extend(mates.iter().copied());
+                }
+            }
+        }
+        to_clear.sort_by_key(|p| p.0);
+        to_clear.dedup();
+        for pr in to_clear {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                if matches!(
+                    item.status,
+                    QueueItemStatus::PendingFailure { .. }
+                ) {
+                    item.status = QueueItemStatus::Pending;
+                }
+            }
+        }
+    }
+
+    fn on_successor_batch_finished(
+        &mut self,
+        finished_prs: &[PullRequestId],
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        if self.inner.config.pending_failure_depth == 0 {
+            return Ok(());
+        }
+        if pending_failure_group_matches(finished_prs, &self.inner.queue) {
+            return Ok(());
+        }
+        let mut holds: Vec<(usize, u32)> = self
+            .inner
+            .queue
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, q)| match q.status {
+                QueueItemStatus::PendingFailure {
+                    hold_successors, ..
+                } if hold_successors > 0 => Some((idx, hold_successors)),
+                _ => None,
+            })
+            .collect();
+        if holds.is_empty() {
+            return Ok(());
+        }
+        for (_, hold) in &mut holds {
+            *hold -= 1;
+        }
+        for (idx, hold) in holds {
+            if let QueueItemStatus::PendingFailure {
+                ref mut hold_successors,
+                ..
+            } = self.inner.queue[idx].status
+            {
+                *hold_successors = hold;
+            }
+        }
+        self.try_release_pending_failure_groups(commands)
+    }
+
+    fn try_release_pending_failure_groups(
+        &mut self,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        let mut seen = HashSet::new();
+        let mut groups: Vec<(Vec<PullRequestId>, String, CiFailureKind)> = Vec::new();
+        for q in &self.inner.queue {
+            let QueueItemStatus::PendingFailure {
+                hold_successors: 0,
+                reason,
+                kind,
+                mates,
+            } = &q.status
+            else {
+                continue;
+            };
+            if !predecessors_resolved(mates, &self.inner.queue) {
+                continue;
+            }
+            let key = bisect_pass_key(mates);
+            if seen.insert(key) {
+                groups.push((mates.clone(), reason.clone(), *kind));
+            }
+        }
+        for (mates, reason, kind) in groups {
+            for pr in &mates {
+                if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
+                    item.status = QueueItemStatus::Pending;
+                }
+            }
+            self.apply_batch_failure_resolution(&mates, reason, kind, commands)?;
+        }
+        Ok(())
+    }
+
+    fn maybe_launch_nway_full_retest(&mut self, commands: &mut Vec<EngineCommand>) {
+        let Some(session) = self.inner.bisect.session.clone() else {
+            return;
+        };
+        if session.full_retest_launched || session.original_prs.len() < 3 {
+            return;
+        }
+        if !self.inner.bisect_segments.is_empty() {
+            return;
+        }
+        let all_ready = session.original_prs.iter().all(|pr| {
+            self.inner
+                .queue
+                .iter()
+                .find(|q| q.pr == *pr)
+                .is_some_and(|q| {
+                    matches!(
+                        q.status,
+                        QueueItemStatus::ReadyToMerge | QueueItemStatus::Merged
+                    )
+                })
+        });
+        if !all_ready {
+            return;
+        }
+        let any_evicted = session.original_prs.iter().any(|pr| {
+            self.inner
+                .queue
+                .iter()
+                .find(|q| q.pr == *pr)
+                .is_some_and(|q| matches!(q.status, QueueItemStatus::Evicted { .. }))
+        });
+        if any_evicted {
+            self.inner.bisect.clear_session();
+            return;
+        }
+        for pr in &session.original_prs {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
+                item.status = QueueItemStatus::Pending;
+            }
+        }
+        self.inner.bisect.session = Some(crate::bisect::BisectSession {
+            full_retest_launched: true,
+            ..session
+        });
+        self.start_probe_batch(
+            self.inner
+                .bisect
+                .session
+                .as_ref()
+                .unwrap()
+                .original_prs
+                .clone(),
+            commands,
+        );
     }
 
     fn batch_failed(
@@ -499,7 +693,77 @@ impl Engine {
         };
         self.inner.ci_attempts.remove(&batch);
 
-        match resolve_batch_failure(&prs, &reason, kind, self.inner.config.batch_failure_policy) {
+        if self.inner.bisect.session.as_ref().is_some_and(|session| {
+            session.full_retest_launched
+                && prs.len() == session.original_prs.len()
+                && prs
+                    .iter()
+                    .all(|pr| session.original_prs.contains(pr))
+        }) {
+            let eviction_reason = format!(
+                "n-way interaction: all bisect probes passed but combined batch still fails; {}",
+                reason
+            );
+            let victims = self
+                .inner
+                .bisect
+                .session
+                .as_ref()
+                .map(|s| s.original_prs.clone())
+                .unwrap_or(prs.clone());
+            self.inner.bisect.clear_session();
+            for pr in victims {
+                for (evicted_pr, cascade_reason) in self.evict(pr, eviction_reason.clone())? {
+                    commands.push(EngineCommand::NotifyEvicted {
+                        pr: evicted_pr,
+                        reason: cascade_reason,
+                    });
+                }
+            }
+            self.record_batch_failure_outcome(true);
+            self.on_successor_batch_finished(&prs, commands)?;
+            return Ok(());
+        }
+
+        if should_hold_pending_failure(&self.inner, &prs, kind) {
+            self.enter_pending_failure_hold(&prs, reason.clone(), kind);
+            self.on_successor_batch_finished(&prs, commands)?;
+            return Ok(());
+        }
+
+        self.apply_batch_failure_resolution(&prs, reason, kind, commands)?;
+        self.on_successor_batch_finished(&prs, commands)?;
+        Ok(())
+    }
+
+    fn enter_pending_failure_hold(
+        &mut self,
+        prs: &[PullRequestId],
+        reason: String,
+        kind: CiFailureKind,
+    ) {
+        let mates: Vec<_> = prs.to_vec();
+        let hold = self.inner.config.pending_failure_depth;
+        for pr in prs {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
+                item.status = QueueItemStatus::PendingFailure {
+                    reason: reason.clone(),
+                    kind,
+                    hold_successors: hold,
+                    mates: mates.clone(),
+                };
+            }
+        }
+    }
+
+    fn apply_batch_failure_resolution(
+        &mut self,
+        prs: &[PullRequestId],
+        reason: String,
+        kind: CiFailureKind,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        match resolve_batch_failure(prs, &reason, kind, self.inner.config.batch_failure_policy) {
             BatchFailureAction::Evict(evictions) => {
                 let any = !evictions.is_empty();
                 for (pr, eviction_reason) in evictions {
@@ -512,6 +776,7 @@ impl Engine {
                     }
                 }
                 self.record_batch_failure_outcome(any);
+                self.inner.bisect.clear_session();
                 self.continue_bisect_queue(commands);
             }
             BatchFailureAction::FavorHead { head, evictions } => {
@@ -529,8 +794,12 @@ impl Engine {
                     }
                 }
                 self.record_batch_failure_outcome(evicted_any);
+                self.inner.bisect.clear_session();
             }
             BatchFailureAction::Bisect { probe, defer } => {
+                self.inner
+                    .bisect
+                    .start_session(prs.to_vec(), reason, kind);
                 for segment in &defer {
                     for pr in segment {
                         if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
@@ -542,7 +811,6 @@ impl Engine {
                 self.start_probe_batch(probe, commands);
             }
         }
-
         Ok(())
     }
 
@@ -569,10 +837,14 @@ impl Engine {
         pull_requests: Vec<PullRequestId>,
         commands: &mut Vec<EngineCommand>,
     ) {
-        if pull_requests.is_empty()
-            || self.inner.queue_halted
-            || !self.inner.ci_available
-        {
+        if pull_requests.is_empty() {
+            return;
+        }
+        if self.inner.bisect.has_cached_pass(&pull_requests) {
+            let _ = self.apply_cached_probe_pass(pull_requests, commands);
+            return;
+        }
+        if self.inner.queue_halted || !self.inner.ci_available {
             if !pull_requests.is_empty()
                 && (self.inner.queue_halted || !self.inner.ci_available)
             {
@@ -605,6 +877,34 @@ impl Engine {
         });
 
         self.emit_start_batch(batch_id, pull_requests, commands);
+    }
+
+    fn apply_cached_probe_pass(
+        &mut self,
+        pull_requests: Vec<PullRequestId>,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        let batch_id = BatchId(self.inner.next_batch_id);
+        self.inner.next_batch_id += 1;
+        self.inner.batches.push(Batch {
+            id: batch_id,
+            pull_requests: pull_requests.clone(),
+            status: BatchStatus::Passed,
+            formation_closed: true,
+        });
+        for pr in &pull_requests {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
+                if !matches!(
+                    item.status,
+                    QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                ) {
+                    item.status = QueueItemStatus::ReadyToMerge;
+                }
+            }
+        }
+        self.continue_bisect_queue(commands);
+        self.maybe_launch_nway_full_retest(commands);
+        Ok(())
     }
 
     fn mark_merged(&mut self, pr: PullRequestId) -> Result<(), EngineError> {
@@ -718,10 +1018,8 @@ impl Engine {
                 .queue
                 .iter()
                 .find(|q| {
-                    matches!(
-                        q.status,
-                        QueueItemStatus::Pending | QueueItemStatus::BisectHeld
-                    ) && batch_dependencies_satisfied(q.pr, &batch_prs, &self.inner.queue)
+                    q.status == QueueItemStatus::Pending
+                        && batch_dependencies_satisfied(q.pr, &batch_prs, &self.inner.queue)
                 })
                 .map(|q| q.pr)
             else {
@@ -782,7 +1080,7 @@ impl Engine {
             .queue
             .iter()
             .filter(|q| {
-                matches!(q.status, QueueItemStatus::Pending | QueueItemStatus::BisectHeld)
+                q.status == QueueItemStatus::Pending
                     && batch_dependencies_satisfied(q.pr, &[], &self.inner.queue)
             })
             .map(|q| q.pr)
@@ -831,6 +1129,64 @@ impl Engine {
     }
 }
 
+fn pending_failure_group_matches(finished: &[PullRequestId], queue: &[QueueItem]) -> bool {
+    let mut finished: Vec<_> = finished.to_vec();
+    finished.sort_by_key(|p| p.0);
+    for item in queue {
+        let QueueItemStatus::PendingFailure { mates, .. } = &item.status else {
+            continue;
+        };
+        let mut mates_sorted: Vec<_> = mates.to_vec();
+        mates_sorted.sort_by_key(|p| p.0);
+        if mates_sorted == finished {
+            return true;
+        }
+    }
+    false
+}
+
+fn predecessors_resolved(mates: &[PullRequestId], queue: &[QueueItem]) -> bool {
+    let Some(earliest) = mates
+        .iter()
+        .filter_map(|pr| queue.iter().position(|q| q.pr == *pr))
+        .min()
+    else {
+        return false;
+    };
+    queue[..earliest].iter().all(|q| {
+        matches!(
+            q.status,
+            QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+        )
+    })
+}
+
+fn should_hold_pending_failure(
+    inner: &EngineSnapshot,
+    prs: &[PullRequestId],
+    kind: CiFailureKind,
+) -> bool {
+    if inner.config.pending_failure_depth == 0 || prs.len() <= 1 {
+        return false;
+    }
+    if !matches!(kind, CiFailureKind::Unknown) {
+        return false;
+    }
+    if prs.iter().any(|pr| {
+        inner
+            .queue
+            .iter()
+            .find(|q| q.pr == *pr)
+            .is_some_and(|q| matches!(q.status, QueueItemStatus::PendingFailure { .. }))
+    }) {
+        return false;
+    }
+    matches!(
+        resolve_batch_failure(prs, "", kind, inner.config.batch_failure_policy),
+        BatchFailureAction::Bisect { .. }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,6 +1200,7 @@ mod tests {
             batch_failure_policy: BatchFailurePolicy::EvictAll,
             max_ci_attempts: 1,
             max_consecutive_batch_failures: 0,
+            ..EngineConfig::default()
         });
 
         let result = engine
@@ -988,6 +1345,96 @@ mod tests {
         assert_eq!(
             err,
             EngineError::InvalidTransition("depends_on would create a cycle".into())
+        );
+    }
+
+    #[test]
+    fn pending_failure_then_bisect_isolates_bad_pr() {
+        let config = EngineConfig {
+            max_batch_size: 2,
+            max_parallel_batches: 1,
+            pending_failure_depth: 1,
+            ..EngineConfig::default()
+        };
+        let mut engine = Engine::new(config);
+        for pr in [1u64, 2, 3] {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(pr),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                })
+                .unwrap();
+        }
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: Revision("pr1+pr2".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiFailed {
+                batch: BatchId(0),
+                reason: "combined red".into(),
+                kind: CiFailureKind::Unknown,
+            })
+            .unwrap();
+        assert!(matches!(
+            engine.snapshot().queue[0].status,
+            QueueItemStatus::PendingFailure { hold_successors: 1, .. }
+        ));
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(1),
+                revision: Revision("pr3".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiPassed { batch: BatchId(1) })
+            .unwrap();
+        let batch_two_prs = engine
+            .snapshot()
+            .batches
+            .iter()
+            .find(|b| b.id == BatchId(2))
+            .map(|b| b.pull_requests.clone())
+            .unwrap_or_default();
+        assert_eq!(batch_two_prs, vec![PullRequestId(1)], "probe batch {:?}", batch_two_prs);
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(2),
+                revision: Revision("probe-pr1".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiFailed {
+                batch: BatchId(2),
+                reason: "pr1 broken".into(),
+                kind: CiFailureKind::Unknown,
+            })
+            .unwrap();
+        assert!(matches!(
+            engine.snapshot().queue[0].status,
+            QueueItemStatus::Evicted { .. }
+        ));
+    }
+
+    #[test]
+    fn bisect_pass_cache_skips_duplicate_probe_start() {
+        let mut engine = Engine::new(EngineConfig::default());
+        engine.inner.bisect.record_pass(&[PullRequestId(7), PullRequestId(8)]);
+        let mut commands = Vec::new();
+        engine.start_probe_batch(vec![PullRequestId(8), PullRequestId(7)], &mut commands);
+        assert!(
+            commands.is_empty(),
+            "cached passing probe should not emit StartBatch"
+        );
+        assert_eq!(
+            engine.snapshot().queue.len(),
+            0,
+            "no queue items required for cache short-circuit test"
         );
     }
 

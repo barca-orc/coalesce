@@ -1,0 +1,21 @@
+# Shadow-run backlog (ordered)
+
+Progress: push **one item at a time** to `main`.
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | Fix double landing (seed 383); regression pin | done @ pending push |
+| 2 | 3k gate zero failures; honest status docs | |
+| 3 | Widen random-order fuzz events | |
+| 4 | Reconcile entry point (host view → events) | |
+| 5 | Land-before-tree in types | |
+| 6 | Failure classifier (base / flake / real) | |
+| 7 | Blame → probe order | |
+| 8 | 12-case tests assert decision | |
+| 9 | GitHub connector | |
+| 10 | Depot connector | |
+| 11 | `coalesce run` binary + state store | |
+| 12 | Replay scoreboard command | |
+| 13 | Tagged release builds + checksums | |
+| 14 | E2E restart mid-bisect (memory connector) | |
+| 15 | Fixture echoing names decision | |

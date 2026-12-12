@@ -1862,6 +1862,13 @@ impl Engine {
             self.inner.bisect_segments.push_front(pull_requests);
             return;
         }
+        if pull_requests
+            .iter()
+            .any(|pr| self.active_batch_for_pr(*pr).is_some())
+        {
+            self.inner.bisect_segments.push_front(pull_requests);
+            return;
+        }
 
         let batch_id = BatchId(self.inner.next_batch_id);
         self.inner.next_batch_id += 1;
@@ -2286,6 +2293,31 @@ impl Engine {
         Some((base, vec![head_pr]))
     }
 
+    fn batch_is_active(&self, batch_id: BatchId) -> bool {
+        self.inner
+            .batches
+            .iter()
+            .find(|b| b.id == batch_id)
+            .is_some_and(|b| {
+                matches!(
+                    b.status,
+                    BatchStatus::Forming
+                        | BatchStatus::Testing { .. }
+                        | BatchStatus::Passed { .. }
+                )
+            })
+    }
+
+    /// Batch still owning this PR (forming, testing, passed, or awaiting land ack).
+    fn active_batch_for_pr(&self, pr: PullRequestId) -> Option<BatchId> {
+        let item = self.inner.queue.iter().find(|q| q.pr == pr)?;
+        match &item.status {
+            QueueItemStatus::InBatch { batch } if self.batch_is_active(*batch) => Some(*batch),
+            QueueItemStatus::ReadyToLand { batch } => Some(*batch),
+            _ => None,
+        }
+    }
+
     fn assign_pull_requests_to_batch(
         &mut self,
         batch_id: BatchId,
@@ -2295,6 +2327,11 @@ impl Engine {
             batch.pull_requests = pull_requests.to_vec();
         }
         for pr in pull_requests {
+            if let Some(live) = self.active_batch_for_pr(*pr) {
+                if live != batch_id {
+                    continue;
+                }
+            }
             if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
                 if matches!(item.status, QueueItemStatus::ReadyToLand { .. }) {
                     continue;
@@ -2310,17 +2347,19 @@ impl Engine {
     }
 
     fn may_join_batch_formation(&self, pr: PullRequestId) -> bool {
-        self.inner
-            .queue
-            .iter()
-            .find(|q| q.pr == pr)
-            .is_some_and(|q| {
-                !matches!(q.status, QueueItemStatus::ReadyToLand { .. })
-                    && matches!(
-                        q.status,
-                        QueueItemStatus::Pending | QueueItemStatus::ReadyToMerge
-                    )
-            })
+        self.active_batch_for_pr(pr).is_none()
+            && self
+                .inner
+                .queue
+                .iter()
+                .find(|q| q.pr == pr)
+                .is_some_and(|q| {
+                    !matches!(q.status, QueueItemStatus::ReadyToLand { .. })
+                        && matches!(
+                            q.status,
+                            QueueItemStatus::Pending | QueueItemStatus::ReadyToMerge
+                        )
+                })
     }
 
     fn maybe_start_batch(&mut self, commands: &mut Vec<EngineCommand>) {
@@ -2352,10 +2391,12 @@ impl Engine {
             .queue
             .iter()
             .filter(|q| {
-                matches!(
-                    q.status,
-                    QueueItemStatus::Pending | QueueItemStatus::ReadyToMerge
-                ) && batch_dependencies_satisfied(q.pr, &[], &self.inner.queue)
+                self.active_batch_for_pr(q.pr).is_none()
+                    && matches!(
+                        q.status,
+                        QueueItemStatus::Pending | QueueItemStatus::ReadyToMerge
+                    )
+                    && batch_dependencies_satisfied(q.pr, &[], &self.inner.queue)
             })
             .map(|q| q.pr)
             .take(1)

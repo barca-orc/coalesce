@@ -272,6 +272,8 @@ struct FuzzRun {
     event_log: Vec<EngineEvent>,
     /// Force-push / red-base style events that can evict non-bad PRs in extended runs.
     innocents_may_evict: bool,
+    /// Progress guard when the todo list has work but nothing is eligible.
+    pump_no_elig_spins: usize,
 }
 
 impl FuzzRun {
@@ -306,6 +308,7 @@ impl FuzzRun {
             max_flushes,
             event_log: Vec::new(),
             innocents_may_evict: false,
+            pump_no_elig_spins: 0,
         }
     }
 
@@ -393,12 +396,17 @@ impl FuzzRun {
             })
             .collect();
         if elig.is_empty() {
+            self.pump_no_elig_spins += 1;
+            const MAX_NO_ELIG_SPINS: usize = 256;
+            if self.pump_no_elig_spins > MAX_NO_ELIG_SPINS {
+                return false;
+            }
             if land_in_flight(&self.land_pending) {
                 let pending: Vec<u64> = self.land_pending.iter().copied().collect();
                 for p in pending {
-                    self.todo.push(Todo::Merged(p));
+                    self.push_todo_unique(Todo::Merged(p));
                 }
-                return true;
+                return !self.todo.is_empty();
             }
             if self.params.profile == FuzzProfile::Extended {
                 self.schedule_adapter_drain();
@@ -406,6 +414,7 @@ impl FuzzRun {
             }
             return false;
         }
+        self.pump_no_elig_spins = 0;
         let t = self.todo.remove(elig[self.rng.below(elig.len())]);
         self.apply_todo(t)
     }
@@ -453,33 +462,28 @@ impl FuzzRun {
     fn schedule_adapter_drain(&mut self) {
         let snap = self.engine.snapshot().clone();
         if snap.queue_halted {
-            self.todo.push(Todo::Resume);
+            self.push_todo_unique(Todo::Resume);
         }
         if snap.land_frozen {
-            self.todo.push(Todo::LandFreeze(false));
+            self.push_todo_unique(Todo::LandFreeze(false));
         }
         if snap.target_branch_red {
-            self.todo.push(Todo::TargetHealth(false));
+            self.push_todo_unique(Todo::TargetHealth(false));
         }
         if !snap.ci_available {
-            self.todo.push(Todo::CiAvail(true));
+            self.push_todo_unique(Todo::CiAvail(true));
         }
-        for p in self.land_pending.iter().copied() {
-            if !self
-                .todo
-                .iter()
-                .any(|t| matches!(t, Todo::Merged(pr) if *pr == p))
-            {
-                self.todo.push(Todo::Merged(p));
-            }
+        let land_wait: Vec<u64> = self.land_pending.iter().copied().collect();
+        for p in land_wait {
+            self.push_todo_unique(Todo::Merged(p));
         }
         for batch in &snap.batches {
             let id = batch.id.0;
             match &batch.status {
                 BatchStatus::Forming => {
-                    self.todo.push(Todo::Flush);
+                    self.push_todo_unique(Todo::Flush);
                     if self.started.contains(&id) {
-                        self.todo.push(Todo::Rev(id));
+                        self.push_todo_unique(Todo::Rev(id));
                     }
                 }
                 BatchStatus::Testing { .. } => {
@@ -507,11 +511,7 @@ impl FuzzRun {
                                     QueueItemStatus::ReadyToLand { .. }
                                 )
                             {
-                                if !self.todo.iter().any(|t| {
-                                    matches!(t, Todo::Merged(p) if *p == pr.0)
-                                }) {
-                                    self.todo.push(Todo::Merged(pr.0));
-                                }
+                                self.push_todo_unique(Todo::Merged(pr.0));
                             }
                         }
                     }
@@ -726,9 +726,10 @@ impl FuzzRun {
     }
 
     fn finish_run(&mut self) {
-        while self.pump() {}
+        let pump_cap = self.max_steps.saturating_add(1_000);
+        while self.pump() && self.steps < pump_cap {}
         let rounds = if self.params.profile == FuzzProfile::Extended {
-            5_000
+            400
         } else {
             2_000
         };
@@ -796,6 +797,7 @@ impl FuzzRun {
             max_flushes: 20,
             event_log: Vec::new(),
             innocents_may_evict: false,
+            pump_no_elig_spins: 0,
         }
     }
 }

@@ -157,7 +157,7 @@ fn fuzz_extended_event_gate_1000() {
 
 #[test]
 fn fuzz_extended_regression_seeds_clean() {
-    for seed in [485u64] {
+    for seed in [485u64, 745] {
         for pct in [0usize, 25] {
             let crit = critical_violations(run_fuzz_extended(seed, pct));
             assert!(

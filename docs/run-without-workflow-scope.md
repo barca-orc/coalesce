@@ -21,21 +21,22 @@ Then: **Actions → CI → Run workflow** → `coalesce_queue` = `dry_run`, then
 
 ```bash
 export GITHUB_TOKEN=ghp_...   # repo scope: contents, PRs, statuses, actions
+```
+
 ### Depot smoke (CLI — no `DEPOT_TOKEN` export)
 
 ```bash
-depot login   # once
+depot login   # once, in the barca-orc Depot org — see docs/depot-barca-org.md
 ./scripts/depot-smoke-local.sh
 ```
 
-Uses `depot ci run` against [`.depot/workflows/pr-checks.yml`](/Users/mukulram/recursia/coalesce/.depot/workflows/pr-checks.yml). If you see `permission_denied`, link **barca-orc/coalesce** to the Depot project in the Depot dashboard (GitHub app alone is not enough for the CI API).
+Uses `depot ci run` against [`.depot/workflows/pr-checks.yml`](../.depot/workflows/pr-checks.yml). If you see `permission_denied`, link **barca-orc/coalesce** to the Depot project in the Depot dashboard (GitHub app alone is not enough for the CI API).
 
 ### Full `coalesce run` (needs API token)
 
 ```bash
 export DEPOT_TOKEN=...   # same org token Depot shows for API/Actions
 export GITHUB_TOKEN=...
-./scripts/run-queue-local.sh dry_run
 ./scripts/run-queue-local.sh dry_run
 ./scripts/run-queue-local.sh shadow
 ./scripts/run-queue-local.sh live

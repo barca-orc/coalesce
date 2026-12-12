@@ -28,7 +28,7 @@ git fetch origin
 
 ## 3. Depot
 
-**Depot does not pick up a transferred repo automatically.** Use the **barca** Depot org—not Sciemo. See [`depot-barca-org.md`](depot-barca-org.md).
+**Depot does not pick up a transferred repo automatically.** Use the Depot org tied to **barca-orc** (see [`depot-barca-org.md`](depot-barca-org.md)).
 
 1. Ensure the [Depot GitHub App](https://github.com/apps/depot) is installed on the **barca-orc** org with access to **coalesce**.
 2. `depot login --org-id <BARCA_DEPOT_ORG_ID>` → `depot projects create coalesce` → link **barca-orc/coalesce** in the dashboard.

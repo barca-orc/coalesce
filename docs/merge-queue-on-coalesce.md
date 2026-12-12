@@ -32,7 +32,7 @@ PR CI should stay on Depot or GHA `ci.yml` so auto-merge prerequisites clear bef
 
 ## Repo settings (one-time)
 
-1. **Secrets:** `DEPOT_TOKEN`, `DEPOT_PROJECT_ID` (= `q3x3rgcgfn` or your project).
+1. **Secrets:** `DEPOT_TOKEN`, `DEPOT_PROJECT_ID` (from `depot projects list` or the Depot dashboard — see [`depot-barca-org.md`](depot-barca-org.md)).
 2. **Branch protection on `main`:** required check matches your PR CI (e.g. Depot **`test`** or GHA **`rust`**); allow **auto-merge**.
 3. **Push workflows:** `gh auth refresh -h github.com -s workflow` then `git push origin main` (see [`run-without-workflow-scope.md`](run-without-workflow-scope.md)).
 4. After shadow looks good: **Actions → Coalesce queue → Run workflow → `write_mode: live`**.

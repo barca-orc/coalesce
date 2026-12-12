@@ -92,6 +92,9 @@ pub struct EngineSnapshot {
     pub batches: Vec<Batch>,
     /// Segments waiting to be probed after the current bisect branch passes.
     pub bisect_segments: VecDeque<Vec<PullRequestId>>,
+    /// Bisect defer segments for batches unrelated to `bisect.session` (parallel batch failure).
+    #[serde(default)]
+    pub foreign_bisect_segments: VecDeque<Vec<PullRequestId>>,
     pub bisect: BisectState,
     ci_attempts: std::collections::BTreeMap<BatchId, u32>,
     consecutive_batch_failures: u32,
@@ -112,6 +115,7 @@ impl Default for EngineSnapshot {
             queue: Vec::new(),
             batches: Vec::new(),
             bisect_segments: VecDeque::new(),
+            foreign_bisect_segments: VecDeque::new(),
             bisect: BisectState::default(),
             ci_attempts: std::collections::BTreeMap::new(),
             consecutive_batch_failures: 0,
@@ -221,8 +225,7 @@ impl Engine {
                     None,
                     &mut commands,
                 )?;
-                run_maybe_start_batch =
-                    self.inner.bisect_segments.is_empty() && self.forming_batch_id().is_none();
+                run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::BatchTreeConflict {
                 batch,
@@ -273,8 +276,7 @@ impl Engine {
                     failure_evidence.as_ref(),
                     &mut commands,
                 )?;
-                run_maybe_start_batch =
-                    self.inner.bisect_segments.is_empty() && self.forming_batch_id().is_none();
+                run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::MergeSucceeded { pr } => {
                 self.mark_merged(pr)?;
@@ -951,6 +953,9 @@ impl Engine {
         if !replanned_bisect {
             self.continue_bisect_queue(commands);
         }
+        if is_probe && !self.bisect_probe_in_active_session(&prs) {
+            self.continue_foreign_bisect_queue(commands);
+        }
         self.maybe_launch_nway_full_retest(commands);
         if self
             .inner
@@ -1181,6 +1186,17 @@ impl Engine {
             return Ok(());
         }
 
+        if self.batch_failure_blocked_by_testing_parallel_base(batch) {
+            self.abort_batch_stale(
+                batch,
+                &format!(
+                    "ci failed while parallel speculative base still testing elsewhere: {reason}"
+                ),
+            )?;
+            self.on_successor_batch_finished(&self.batch_pull_requests(batch), commands)?;
+            return Ok(());
+        }
+
         let prs = self.active_batch_members(&self.batch_failure_attribution_prs(batch));
         let b = self
             .inner
@@ -1282,6 +1298,9 @@ impl Engine {
             commands,
         )?;
         self.on_successor_batch_finished(&prs, commands)?;
+        if is_probe && !self.bisect_probe_in_active_session(&prs) {
+            self.continue_foreign_bisect_queue(commands);
+        }
         Ok(())
     }
 
@@ -1383,18 +1402,21 @@ impl Engine {
                 for segment in &defer {
                     for pr in segment {
                         if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
-                            if batch_in_active_session {
-                                item.status = QueueItemStatus::BisectHeld;
-                            } else if !matches!(
+                            if matches!(
                                 item.status,
                                 QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
                             ) {
-                                item.status = QueueItemStatus::Pending;
+                                continue;
                             }
+                            item.status = QueueItemStatus::BisectHeld;
                         }
                     }
                     if batch_in_active_session {
                         self.inner.bisect_segments.push_back(segment.clone());
+                    } else {
+                        self.inner
+                            .foreign_bisect_segments
+                            .push_back(segment.clone());
                     }
                 }
                 self.start_probe_batch(probe, commands);
@@ -1434,6 +1456,45 @@ impl Engine {
             self.start_probe_batch(segment, commands);
             break;
         }
+    }
+
+    fn continue_foreign_bisect_queue(&mut self, commands: &mut Vec<EngineCommand>) {
+        while let Some(segment) = self.inner.foreign_bisect_segments.pop_front() {
+            if segment.is_empty() {
+                continue;
+            }
+            self.start_probe_batch(segment, commands);
+            break;
+        }
+    }
+
+    fn bisect_idle_for_formation(&self) -> bool {
+        self.inner.bisect_segments.is_empty()
+            && self.inner.foreign_bisect_segments.is_empty()
+            && self.forming_batch_id().is_none()
+    }
+
+    /// Parallel stack failure must not blame members while a speculative-base PR is still in CI.
+    fn batch_failure_blocked_by_testing_parallel_base(&self, batch_id: BatchId) -> bool {
+        let Some(batch) = self.inner.batches.iter().find(|b| b.id == batch_id) else {
+            return false;
+        };
+        batch.speculative_base.iter().any(|pr| {
+            !self.pr_is_terminal(*pr) && self.pr_is_member_of_testing_batch(*pr, Some(batch_id))
+        })
+    }
+
+    fn pr_is_member_of_testing_batch(
+        &self,
+        pr: PullRequestId,
+        except: Option<BatchId>,
+    ) -> bool {
+        self.inner.batches.iter().any(|b| {
+            except.is_none_or(|id| b.id != id)
+                && !b.is_bisect_probe
+                && b.pull_requests.contains(&pr)
+                && matches!(b.status, BatchStatus::Testing { .. })
+        })
     }
 
     fn normal_testing_batch_count(&self) -> usize {
@@ -1768,10 +1829,67 @@ impl Engine {
         Ok(())
     }
 
+    fn release_orphaned_foreign_bisect_holds(&mut self, commands: &mut Vec<EngineCommand>) {
+        if self.bisect_testing_batch_count() > 0
+            || !self.inner.foreign_bisect_segments.is_empty()
+        {
+            return;
+        }
+        let session_originals: HashSet<PullRequestId> = self
+            .inner
+            .bisect
+            .session
+            .as_ref()
+            .map(|s| s.original_prs.iter().copied().collect())
+            .unwrap_or_default();
+        let mut promoted = false;
+        for item in &mut self.inner.queue {
+            if matches!(item.status, QueueItemStatus::BisectHeld)
+                && !session_originals.contains(&item.pr)
+            {
+                item.status = QueueItemStatus::Pending;
+                promoted = true;
+            }
+        }
+        if promoted {
+            self.maybe_start_batch(commands);
+        }
+    }
+
+    fn session_bisect_in_flight(&self) -> bool {
+        let Some(session) = self.inner.bisect.session.as_ref() else {
+            return false;
+        };
+        let originals: HashSet<PullRequestId> =
+            session.original_prs.iter().copied().collect();
+        if !self.inner.bisect_segments.is_empty() {
+            return true;
+        }
+        if self.inner.queue.iter().any(|q| {
+            matches!(q.status, QueueItemStatus::BisectHeld) && originals.contains(&q.pr)
+        }) {
+            return true;
+        }
+        self.inner.batches.iter().any(|b| {
+            b.is_bisect_probe
+                && matches!(
+                    b.status,
+                    BatchStatus::Forming | BatchStatus::Testing { .. }
+                )
+                && b.pull_requests
+                    .iter()
+                    .any(|pr| originals.contains(pr))
+        })
+    }
+
     /// Innocent bisect probes re-enter normal batch formation (no bare merge).
     fn drain_ready_to_merge_probes(&mut self, commands: &mut Vec<EngineCommand>) {
-        if self.inner.bisect.session.is_some() || !self.inner.bisect_segments.is_empty() {
+        self.release_orphaned_foreign_bisect_holds(commands);
+        if self.bisect_testing_batch_count() > 0 || self.session_bisect_in_flight() {
             return;
+        }
+        if self.inner.bisect.session.is_some() {
+            self.inner.bisect.clear_session();
         }
         let mut promoted = false;
         for item in &mut self.inner.queue {
@@ -2845,6 +2963,82 @@ mod tests {
         assert!(matches!(
             after.batches.iter().find(|b| b.id == BatchId(1)).unwrap().status,
             BatchStatus::Failed { .. }
+        ));
+    }
+
+    #[test]
+    fn parallel_stack_failure_defers_until_base_batch_verdict() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            max_parallel_batches: 3,
+            ..EngineConfig::default()
+        });
+        for pr in 1..=3u64 {
+            enqueue_two_parallel(pr, &mut engine);
+        }
+        engine
+            .step(EngineEvent::MergeSucceeded {
+                pr: PullRequestId(1),
+            })
+            .unwrap();
+        enqueue_two_parallel(3, &mut engine);
+        for batch in 0..=2u32 {
+            engine
+                .step(EngineEvent::BatchRevisionReady {
+                    batch: BatchId(batch),
+                    revision: Revision(format!("r{batch}")),
+                })
+                .unwrap();
+        }
+        let snap = engine.snapshot();
+        let offender = snap
+            .batches
+            .iter()
+            .find(|b| {
+                b.pull_requests.contains(&PullRequestId(3))
+                    && b.speculative_base.contains(&PullRequestId(2))
+                    && matches!(b.status, BatchStatus::Testing { .. })
+            })
+            .expect("stack batch testing PR 3 on speculative base PR 2")
+            .id;
+        let base_batch = snap
+            .batches
+            .iter()
+            .find(|b| {
+                b.pull_requests == vec![PullRequestId(2)]
+                    && matches!(b.status, BatchStatus::Testing { .. })
+            })
+            .map(|b| b.id)
+            .expect("solo batch still testing bad PR 2");
+        engine
+            .step(EngineEvent::BatchCiFailed {
+                batch: offender,
+                reason: "red stack".into(),
+                kind: CiFailureKind::Unknown,
+                culprit_belief: None,
+                failure_evidence: None,
+            })
+            .unwrap();
+        let after = engine.snapshot();
+        assert!(
+            !matches!(
+                after.queue[2].status,
+                QueueItemStatus::Evicted { .. }
+            ),
+            "tail PR must not be evicted before base batch CI reports"
+        );
+        engine
+            .step(EngineEvent::BatchCiFailed {
+                batch: base_batch,
+                reason: "red".into(),
+                kind: CiFailureKind::Unknown,
+                culprit_belief: None,
+                failure_evidence: None,
+            })
+            .unwrap();
+        assert!(matches!(
+            engine.snapshot().queue[1].status,
+            QueueItemStatus::Evicted { .. }
         ));
     }
 }

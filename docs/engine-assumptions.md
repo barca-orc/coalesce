@@ -120,7 +120,7 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Reality:** Host VCS must merge/squash in a way that preserves the tested tree; adapters implement `LandSpec` / land port behavior.
 
-**Engine impact:** `land_dispatched` on batches (no duplicate land commands); land **ordering** uses each batch’s **member** PRs only (not `speculative_base`), so a later parallel batch does not block an earlier one; queue-order gating so a later parallel batch cannot land before an earlier one is ready; `max_parallel_batches > 1` sends cumulative merge stacks via `StartBatch` while **`Batch::speculative_base`** holds predecessor PRs (queue status stays on the earlier batch); eviction invalidates any batch whose merge stack referenced that PR; CI pass/fail on a stack containing an evicted PR aborts without blaming remaining members; bisect probe pass returns PRs to `Pending` for a normal solo batch; `ReadyToLand` items are not reset to `Pending` on new enqueues. Property checks: `coalesce-engine` fuzz simulator (`tests/fuzz_simulator.rs`, `examples/fuzz.rs`).
+**Engine impact:** `land_dispatched` on batches; land **ordering** uses batch **members** only; parallel trees via **`Batch::speculative_base`**; CI failure **defers blaming tail members** while a speculative-base PR is still **`Testing`** on its owner batch; unrelated parallel bisects use **`foreign_bisect_segments`**; eviction invalidates dependent stacks; CI on stacks with evicted PRs aborts; bisect idle drain respects **`session_bisect_in_flight`**. Fuzz: `tests/fuzz_simulator.rs` — smoke/regression require **zero** critical violations; only `land batch … != branch+landing` is simulator adapter noise (not `tree contains evicted PR`).
 
 ## A10 — Dequeue while in batch
 

@@ -215,7 +215,7 @@ pub fn run_fuzz(seed: u64, nbad_pct: usize) -> Vec<String> {
 
 #[test]
 fn fuzz_regression_seeds_clean() {
-    for seed in [3u64, 10, 11, 30, 118] {
+    for seed in [3u64, 10, 11, 30, 118, 745] {
         for pct in [0usize, 25] {
             let v = run_fuzz(seed, pct);
             let crit = critical_violations(&v);
@@ -228,9 +228,9 @@ fn fuzz_regression_seeds_clean() {
     }
 }
 
-/// Simulator-only noise (adapter may serialize land before the next `StartBatch`).
+/// Simulator-only noise: adapter may apply land before merge state reflects the next `StartBatch`.
 fn is_simulator_assumption(msg: &str) -> bool {
-    msg.contains("land batch") && msg.contains("tree")
+    msg.starts_with("land batch ") && msg.contains("!= branch+landing")
 }
 
 fn critical_violations(v: &[String]) -> Vec<&String> {
@@ -241,16 +241,26 @@ fn critical_violations(v: &[String]) -> Vec<&String> {
 
 #[test]
 fn fuzz_smoke_sample() {
-    let mut failing = 0usize;
+    let mut failures: Vec<(u64, usize, Vec<String>)> = Vec::new();
     for seed in 1..=200u64 {
         for pct in [0usize, 25] {
-            if !critical_violations(&run_fuzz(seed, pct)).is_empty() {
-                failing += 1;
+            let crit: Vec<String> = critical_violations(&run_fuzz(seed, pct))
+                .into_iter()
+                .map(|s| (*s).clone())
+                .collect();
+            if !crit.is_empty() {
+                failures.push((seed, pct, crit));
             }
         }
     }
     assert!(
-        failing < 40,
-        "too many critical failures in seeds 1..200 (got {failing}); inspect with `cargo run -p coalesce-engine --example fuzz`"
+        failures.is_empty(),
+        "{} critical fuzz runs in seeds 1..200; first: {:?}",
+        failures.len(),
+        failures
+            .iter()
+            .take(3)
+            .map(|(s, p, v)| (s, p, v.iter().take(2).collect::<Vec<_>>()))
+            .collect::<Vec<_>>()
     );
 }

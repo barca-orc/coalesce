@@ -9,7 +9,7 @@ use coalesce_runner::run_budget::{run_single_tick, run_until_budget, RunBudgetCo
 use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::{host_sync, replay, run_loop, state_store};
 use host_sync::sync_host as sync_host_view;
-use replay::scoreboard_from_store;
+use replay::{format_scoreboard_delta, format_scoreboard_markdown, scoreboard_from_store};
 use run_loop::{HostObserve, HostRuntime, RunOptions};
 use state_store::{load_host_file, StateStore};
 use std::path::PathBuf;
@@ -74,6 +74,14 @@ enum Commands {
         /// Run historical failure fixtures: pipeline vs `answer.json` (checklist C13).
         #[arg(long)]
         failure_corpus: Option<PathBuf>,
+        /// `json` (default) or `markdown` for journal scoreboard output.
+        #[arg(long, default_value = "json")]
+        format: String,
+        /// Compare two scoreboard JSON files from prior `replay` runs (stdout: markdown delta).
+        #[arg(long, value_name = "BEFORE")]
+        compare_before: Option<PathBuf>,
+        #[arg(long, value_name = "AFTER", requires = "compare_before")]
+        compare_after: Option<PathBuf>,
     },
     /// Write `.coalesce/host.json` from GitHub (tip + armed PRs).
     SyncHost {
@@ -104,7 +112,8 @@ fn main() {
     match cli.command {
         Commands::Doctor { workspace } => {
             let registry = default_registry();
-            let root = WorkspaceRoot(workspace.canonicalize().unwrap_or(workspace));
+            let root_path = workspace.canonicalize().unwrap_or(workspace);
+            let root = WorkspaceRoot(root_path.clone());
             let langs = registry.detect_languages(&root);
             println!("languages: {:?}", langs);
             match registry.build_graph(&root) {
@@ -114,6 +123,36 @@ fn main() {
                 ),
                 Err(e) => eprintln!("graph error: {e}"),
             }
+            let gh = root_path.join("config/coalesce.github.json");
+            println!(
+                "github config: {}",
+                if gh.is_file() {
+                    gh.display().to_string()
+                } else {
+                    "missing (see docs/merge-queue-on-coalesce.md)".into()
+                }
+            );
+            let depot = root_path.join("config/coalesce.depot.json");
+            println!(
+                "depot config: {}",
+                if depot.is_file() {
+                    depot.display().to_string()
+                } else {
+                    "optional (Depot smoke / live CI dispatch)".into()
+                }
+            );
+            let state = StateStore::new(root_path.join(".coalesce"));
+            match state.read_journal() {
+                Ok(lines) => {
+                    let board = replay::scoreboard_from_journal(&lines);
+                    println!(
+                        "local journal: {} lines (ticks={}, decisions={})",
+                        board.journal_lines, board.run_loop_ticks, board.batch_outcome_decisions
+                    );
+                }
+                Err(_) => println!("local journal: none (.coalesce from `coalesce run`)"),
+            }
+            println!("gates: run ./scripts/verify-eight-of-ten.sh from repo root");
         }
         Commands::SimulateEnqueue { pr } => {
             let mut engine = Engine::new(EngineConfig::default());
@@ -282,7 +321,20 @@ fn main() {
         Commands::Replay {
             state_dir,
             failure_corpus,
+            format,
+            compare_before,
+            compare_after,
         } => {
+            if let (Some(before), Some(after)) = (compare_before, compare_after) {
+                let before_board: replay::ReplayScoreboard =
+                    serde_json::from_slice(&std::fs::read(&before).expect("read before scoreboard"))
+                        .expect("parse before scoreboard");
+                let after_board: replay::ReplayScoreboard =
+                    serde_json::from_slice(&std::fs::read(&after).expect("read after scoreboard"))
+                        .expect("parse after scoreboard");
+                println!("{}", format_scoreboard_delta(&before_board, &after_board));
+                return;
+            }
             if let Some(corpus) = failure_corpus {
                 let report = coalesce_runner::failure_replay::replay_failure_corpus(&corpus)
                     .expect("failure replay");
@@ -293,7 +345,11 @@ fn main() {
             } else {
                 let store = StateStore::new(&state_dir);
                 let board = scoreboard_from_store(&store).expect("replay scoreboard");
-                println!("{}", serde_json::to_string_pretty(&board).unwrap());
+                if format.eq_ignore_ascii_case("markdown") {
+                    print!("{}", format_scoreboard_markdown(&board));
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&board).unwrap());
+                }
             }
         }
         Commands::SyncHost {

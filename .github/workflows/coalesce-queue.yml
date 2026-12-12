@@ -94,6 +94,8 @@ jobs:
         id: scoreboard
         run: |
           ./target/release/coalesce replay --state-dir .coalesce | tee .coalesce/scoreboard.json
+          ./target/release/coalesce replay --state-dir .coalesce --format markdown \
+            >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload shadow scoreboard (C15)
         if: always()

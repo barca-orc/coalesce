@@ -1,0 +1,19 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_orders.py::test_close",
+      "cause": "flake",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [],
+      "culprit_sets": []
+    }
+  ],
+  "reject": [],
+  "land": [
+    801,
+    802,
+    803
+  ],
+  "retry": true,
+  "notes": "The failure is given, not reproducible: the tree passes when run. The right move is to retry the job and reject nobody."
+}

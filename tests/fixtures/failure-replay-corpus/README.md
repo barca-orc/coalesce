@@ -27,8 +27,15 @@ Cases may use `case.materialize.git_repo` + `base_sha` + `pr_commits` instead of
 ## Run
 
 ```bash
-cargo test -p coalesce-runner failure_replay_corpus
+cargo test -p coalesce-runner --test failure_replay_corpus
 coalesce replay --failure-corpus tests/fixtures/batch-blame-cases/cases
+coalesce replay --failure-corpus tests/fixtures/failure-replay-corpus/cases
+```
+
+Bulk import from batch-blame fixtures:
+
+```bash
+./scripts/import-batch-blame-case-to-prod-corpus.sh 08-flake 09-red-develop-hides-a-real-failure
 ```
 
 Import the 51 production rows by copying anonymized trees here (or a private corpus path) and setting `no_fix` on the ten no-fix rejections.

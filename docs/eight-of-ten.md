@@ -19,8 +19,8 @@ CI [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs fmt, clippy, w
 | **Blame / flake / red-base** | 12-case decision gate + replay rules unit tests | `batch_blame_fixtures`, `replay_outcome` tests; live path uses `decide_with_replay_rules` + `RunTipChecks` |
 | **Connectors** | Wiremock contract + manual Depot smoke workflow | [depot-smoke.yml](../.github/workflows/depot-smoke.yml) after secrets set |
 | **Runner / loop** | Budget loop + mid-bisect restart + failure pipeline journal | `run_budget`, `mid_bisect_*`, `replay_scoreboard` tests |
-| **Historical proof (C13)** | Harness 12/12 green in CI; prod week optional uplift | `failure_replay_corpus` test; import prod trees to `tests/fixtures/failure-replay-corpus/cases` for 8→9 |
-| **Shadow / cutover** | Scoreboard artifact every queue run; shadow week documented | Queue workflow uploads `scoreboard.json`; compare artifacts across days |
+| **Historical proof (C13)** | Harness 12/12 green in CI; prod layout smoke under `failure-replay-corpus/cases` | `failure_replay_corpus` (batch-blame + prod corpus); `scripts/import-batch-blame-case-to-prod-corpus.sh` |
+| **Shadow / cutover** | Scoreboard artifact + markdown job summary every queue run | `coalesce replay --format markdown`; `scripts/compare-scoreboards.sh` for week-over-week |
 | **Dogfooding** | Green `CI` on `main`; queue cron + manual shadow/live | [merge-queue-on-coalesce.md](merge-queue-on-coalesce.md) |
 | **Releases** | `chore(release): vX.Y.Z` → tag → multi-arch assets | [release-tag.yml](../.github/workflows/release-tag.yml) on `ubuntu-latest` |
 | **DX** | One-page paths for local queue + Depot + no workflow scope | [run-without-workflow-scope.md](run-without-workflow-scope.md), [depot-barca-org.md](depot-barca-org.md) |

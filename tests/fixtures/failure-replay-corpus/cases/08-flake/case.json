@@ -1,0 +1,42 @@
+{
+  "id": "08-flake",
+  "language": "python",
+  "summary": "A test that no PR in the batch can reach failed once in the batch run and passes when run again.",
+  "arming_order": [
+    801,
+    802,
+    803
+  ],
+  "prs": [
+    {
+      "number": 801,
+      "title": "raise the base shipping cost",
+      "changed_files": [
+        "shop/shipping.py",
+        "tests/test_shipping.py"
+      ]
+    },
+    {
+      "number": 802,
+      "title": "add refunds",
+      "changed_files": [
+        "shop/refunds.py",
+        "tests/test_refunds.py"
+      ]
+    },
+    {
+      "number": 803,
+      "title": "readme",
+      "changed_files": [
+        "README.md"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_orders.py::test_close"
+    ],
+    "deterministic": false
+  }
+}

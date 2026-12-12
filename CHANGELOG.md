@@ -2,6 +2,8 @@
 
 ## 0.0.4 (2026-12-12)
 
+- Runner CLI: journal `coalesce replay --format markdown`, `--compare-before` / `--compare-after` scoreboard delta; richer shadow scoreboard tallies; `coalesce doctor` checks local config/journal; queue workflow appends markdown to `GITHUB_STEP_SUMMARY`.
+- C13 prod layout: `tests/fixtures/failure-replay-corpus/cases` smoke + `scripts/import-batch-blame-case-to-prod-corpus.sh` and `scripts/compare-scoreboards.sh`.
 - Replay: `decide_with_replay_rules` (single-PR no-defer, import-only reject guard, deferred bisect simulation), `observed_jobs.json` / `tip_jobs.json` overlays, git materialize (`materialize.git_repo` + SHAs), `no_fix` scoring without requiring `land`/`retry`.
 - Live path: `EngineCommand::RunTipChecks` + `TipValidationComplete` for solo unknown failures (`EngineConfig::solo_unknown_tip_validation`, default on for serial queues); Depot `trigger_tip_check`; single-PR attribution bundle.
 

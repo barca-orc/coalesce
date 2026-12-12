@@ -5,6 +5,11 @@ fn blame_fixtures_cases() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/batch-blame-cases/cases")
 }
 
+fn prod_replay_corpus_cases() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/failure-replay-corpus/cases")
+}
+
 #[test]
 fn twelve_blame_fixtures_match_answer_keys() {
     let report = replay_failure_corpus(&blame_fixtures_cases()).expect("replay");
@@ -27,4 +32,15 @@ fn twelve_blame_fixtures_match_answer_keys() {
         "no_fix cases must not reject: {:?}",
         no_fix_rows
     );
+}
+
+#[test]
+fn prod_failure_replay_corpus_layout_passes() {
+    let cases = prod_replay_corpus_cases();
+    if !cases.is_dir() {
+        return;
+    }
+    let report = replay_failure_corpus(&cases).expect("prod corpus replay");
+    assert_eq!(report.failed, 0, "prod corpus mismatches: {:?}", report);
+    assert_eq!(report.no_fix_violations, 0);
 }

@@ -20,7 +20,7 @@ See **[`engine-completion-rubric.md`](engine-completion-rubric.md)** for the 9/1
 | Red base (no wrongful evict) | `base_branch_red_*` fixtures |
 | Durability / replay | `all_engine_fixtures_replay_from_midpoint`, `durability_replay`, `fuzz_checkpoint_replay_matches_continuous` |
 | Core property fuzz | `fuzz_smoke_sample` (seeds 1..200), `fuzz_hardening_gate_3000` (**0** failures, seeds 1..3000 × bad% 0/25), `PR landed twice` harness check |
-| Extended event fuzz | `fuzz_extended_event_gate_1000` (≥**57%**, target **85%**) |
+| Extended event fuzz | `fuzz_extended_event_gate_1000` (≥**57%**, target **85%**); `fuzz_extended_control_plane_event_coverage` (timeout, target move, freeze, dequeue, reorder, red base, CI down) |
 | Host land-ack restart | `host_recovery::host_restart_replays_land_acks_after_snapshot` |
 | Adapter A14 (simulator) | `fuzz_harness` land-in-flight + tested/landing parity |
 

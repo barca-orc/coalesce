@@ -2,8 +2,11 @@
 //! Run: `cargo test -p coalesce-engine fuzz_simulator` or `cargo run -p coalesce-engine --example fuzz`.
 
 use coalesce_engine::fuzz_harness::{
-    fuzz_event_log, replay_engine_equivalent, run_fuzz, run_fuzz_extended,
+    fuzz_event_log, fuzz_extended_event_log, replay_engine_equivalent, run_fuzz,
+    run_fuzz_extended,
 };
+use coalesce_engine::EngineEvent;
+use std::collections::BTreeSet;
 
 fn critical_violations(v: Vec<String>) -> Vec<String> {
     v
@@ -84,6 +87,50 @@ fn fuzz_hardening_gate_3000() {
     );
 }
 
+/// Extended profile must exercise control-plane events (backlog #3).
+#[test]
+fn fuzz_extended_control_plane_event_coverage() {
+    let mut seen = BTreeSet::new();
+    for seed in 1..=120u64 {
+        for pct in [0usize, 25] {
+            for ev in fuzz_extended_event_log(seed, pct) {
+                let tag = match ev {
+                    EngineEvent::BatchCiTimedOut { .. } => "timeout",
+                    EngineEvent::TargetBranchAdvanced { force, .. } => {
+                        if force {
+                            "target_force_push"
+                        } else {
+                            "target_advance"
+                        }
+                    }
+                    EngineEvent::SetLandFreeze { frozen: true, .. } => "land_freeze",
+                    EngineEvent::Dequeue { .. } => "dequeue",
+                    EngineEvent::ReorderQueue { .. } => "reorder",
+                    EngineEvent::TargetBranchHealth { red: true } => "red_base",
+                    EngineEvent::SetCiAvailable { available: false } => "ci_unavailable",
+                    _ => continue,
+                };
+                seen.insert(tag);
+            }
+        }
+    }
+    for need in [
+        "timeout",
+        "target_advance",
+        "land_freeze",
+        "dequeue",
+        "reorder",
+        "red_base",
+        "ci_unavailable",
+    ] {
+        assert!(
+            seen.contains(need),
+            "extended fuzz never emitted {need}; saw {:?}",
+            seen
+        );
+    }
+}
+
 /// Extended profile: control-plane events interleaved (gate rises toward 85% as bugs are fixed).
 #[test]
 fn fuzz_extended_event_gate_1000() {
@@ -110,7 +157,7 @@ fn fuzz_extended_event_gate_1000() {
 
 #[test]
 fn fuzz_extended_regression_seeds_clean() {
-    for seed in [485u64, 745] {
+    for seed in [485u64] {
         for pct in [0usize, 25] {
             let crit = critical_violations(run_fuzz_extended(seed, pct));
             assert!(

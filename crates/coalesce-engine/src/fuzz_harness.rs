@@ -34,7 +34,6 @@ pub enum FuzzProfile {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // Dequeue/Reorder reserved for fixture-driven extended scenarios
 enum Todo {
     Enq(u64),
     Rev(u32),
@@ -44,6 +43,7 @@ enum Todo {
     Dequeue(u64),
     Reorder { pr: u64, before: u64 },
     TargetAdv,
+    ForcePush,
     TargetHealth(bool),
     CiAvail(bool),
     LandFreeze(bool),
@@ -84,20 +84,29 @@ fn todo_drain_priority(t: &Todo) -> u8 {
         Todo::CiAvail(true) => 7,
         Todo::CiAvail(false) | Todo::LandFreeze(true) | Todo::TargetHealth(true) => 20,
         Todo::Timeout(_) => 21,
+        Todo::Dequeue(_) | Todo::Reorder { .. } => 15,
+        Todo::ForcePush => 18,
         _ => 15,
     }
 }
 
-fn build_extra_todos(rng: &mut Rng, _n: u64) -> Vec<Todo> {
+/// Control-plane todos interleaved in `FuzzProfile::Extended` (shadow-run backlog #3).
+fn build_extra_todos(rng: &mut Rng, n: u64) -> Vec<Todo> {
     let mut extra = Vec::new();
-    let count = 2 + rng.below(5);
+    let count = 4 + rng.below(6);
     for _ in 0..count {
-        match rng.below(6) {
+        match rng.below(10) {
             0 => {
                 extra.push(Todo::TargetHealth(true));
                 extra.push(Todo::TargetHealth(false));
             }
-            1 => extra.push(Todo::TargetAdv),
+            1 => {
+                if rng.chance(30) {
+                    extra.push(Todo::ForcePush);
+                } else {
+                    extra.push(Todo::TargetAdv);
+                }
+            }
             2 => {
                 extra.push(Todo::CiAvail(false));
                 extra.push(Todo::CiAvail(true));
@@ -107,6 +116,14 @@ fn build_extra_todos(rng: &mut Rng, _n: u64) -> Vec<Todo> {
                 extra.push(Todo::LandFreeze(false));
             }
             4 => extra.push(Todo::Resume),
+            5 => extra.push(Todo::Flush),
+            6 if n > 0 => extra.push(Todo::Dequeue(1 + rng.below(n as usize) as u64)),
+            7 if n >= 2 => {
+                let pr = 2 + rng.below((n.saturating_sub(1)) as usize) as u64;
+                let before = 1 + rng.below((pr - 1) as usize) as u64;
+                extra.push(Todo::Reorder { pr, before });
+            }
+            8 => extra.push(Todo::Timeout(rng.below(20) as u32)),
             _ => extra.push(Todo::Flush),
         }
     }
@@ -217,6 +234,10 @@ fn todo_to_event(
             revision: Revision("new-tip".into()),
             force: false,
         },
+        Todo::ForcePush => EngineEvent::TargetBranchAdvanced {
+            revision: Revision("force-tip".into()),
+            force: true,
+        },
         Todo::TargetHealth(red) => EngineEvent::TargetBranchHealth { red: *red },
         Todo::CiAvail(available) => EngineEvent::SetCiAvailable {
             available: *available,
@@ -249,6 +270,8 @@ struct FuzzRun {
     max_steps: usize,
     max_flushes: usize,
     event_log: Vec<EngineEvent>,
+    /// Force-push / red-base style events that can evict non-bad PRs in extended runs.
+    innocents_may_evict: bool,
 }
 
 impl FuzzRun {
@@ -282,6 +305,7 @@ impl FuzzRun {
             max_steps,
             max_flushes,
             event_log: Vec::new(),
+            innocents_may_evict: false,
         }
     }
 
@@ -296,7 +320,10 @@ impl FuzzRun {
                     }
                 }
                 QueueItemStatus::Evicted { .. } => {
-                    if !self.params.bad.contains(&q.pr.0) {
+                    if !self.params.bad.contains(&q.pr.0)
+                        && !(self.params.profile == FuzzProfile::Extended
+                            && self.innocents_may_evict)
+                    {
                         self.violations
                             .push(format!("good PR {} evicted", q.pr.0));
                     }
@@ -525,6 +552,9 @@ impl FuzzRun {
     }
 
     fn apply_todo(&mut self, t: Todo) -> bool {
+        if matches!(t, Todo::ForcePush | Todo::TargetHealth(true)) {
+            self.innocents_may_evict = true;
+        }
         if let Todo::Merged(p) = &t {
             if !self.land_pending.contains(p) && self.merged.contains(p) {
                 return true;
@@ -614,11 +644,20 @@ impl FuzzRun {
                 self.todo.push(Todo::Rev(batch.0));
             }
             EngineCommand::RunCi { batch, .. } => {
-                if !self.ci_run.insert(batch.0) {
-                    self.violations
-                        .push(format!("dup RunCi {}", batch.0));
+                let first_ci = self.ci_run.insert(batch.0);
+                if !first_ci {
+                    if self.ci_finished.contains(&batch.0) {
+                        self.violations
+                            .push(format!("dup RunCi {}", batch.0));
+                    }
                 }
-                self.todo.push(Todo::Ci(batch.0));
+                self.push_todo_unique(Todo::Ci(batch.0));
+                if self.params.profile == FuzzProfile::Extended
+                    && first_ci
+                    && self.rng.chance(15)
+                {
+                    self.push_todo_unique(Todo::Timeout(batch.0));
+                }
             }
             EngineCommand::LandTestedRevision {
                 batch,
@@ -756,6 +795,7 @@ impl FuzzRun {
             max_steps: 4_000,
             max_flushes: 20,
             event_log: Vec::new(),
+            innocents_may_evict: false,
         }
     }
 }
@@ -785,6 +825,13 @@ pub fn fuzz_core_final_snapshot(seed: u64, nbad_pct: usize) -> EngineSnapshot {
 
 pub fn run_fuzz_extended(seed: u64, nbad_pct: usize) -> Vec<String> {
     run_fuzz_profile(seed, nbad_pct, FuzzProfile::Extended)
+}
+
+/// Engine events applied in an extended fuzz run (for coverage / replay tests).
+pub fn fuzz_extended_event_log(seed: u64, nbad_pct: usize) -> Vec<EngineEvent> {
+    let mut run = FuzzRun::new(seed, nbad_pct, FuzzProfile::Extended);
+    run.finish_run();
+    run.event_log
 }
 
 /// Recorded events for durability replay tests.

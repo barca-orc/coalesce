@@ -77,6 +77,19 @@ pub fn would_create_cycle(
     false
 }
 
+/// First dependency in `depends_on` that is already evicted (blocks the dependent forever).
+pub fn evicted_dependency(item: &QueueItem, queue: &[QueueItem]) -> Option<PullRequestId> {
+    item.depends_on.iter().find_map(|dep| {
+        queue
+            .iter()
+            .find(|q| q.pr == *dep)
+            .and_then(|d| match &d.status {
+                QueueItemStatus::Evicted { .. } => Some(*dep),
+                _ => None,
+            })
+    })
+}
+
 /// Whether `item` may sit in `Pending` (dependencies enqueued and ordered, or merged).
 pub fn dependencies_ready_for_pending(item: &QueueItem, queue: &[QueueItem]) -> bool {
     let item_index = queue.iter().position(|q| q.pr == item.pr);
@@ -160,6 +173,19 @@ mod tests {
             PullRequestId(3),
             &[PullRequestId(1)]
         ));
+    }
+
+    #[test]
+    fn evicted_dependency_detected() {
+        let mut one = item(1, &[]);
+        one.status = QueueItemStatus::Evicted {
+            reason: "red".into(),
+        };
+        let mut two = item(2, &[1]);
+        two.status = QueueItemStatus::WaitingForDependencies;
+        let queue = vec![two, one];
+        let waiter = &queue[0];
+        assert_eq!(evicted_dependency(waiter, &queue), Some(PullRequestId(1)));
     }
 
     #[test]

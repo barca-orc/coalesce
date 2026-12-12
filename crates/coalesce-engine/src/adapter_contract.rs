@@ -34,6 +34,18 @@ pub fn adapter_may_execute(
     Ok(())
 }
 
+/// A command that passed [`adapter_may_execute`] for a specific snapshot (A14).
+pub struct AdapterApprovedCommand {
+    pub command: EngineCommand,
+}
+
+impl AdapterApprovedCommand {
+    pub fn new(command: EngineCommand, snapshot: &EngineSnapshot) -> Result<Self, AdapterContractViolation> {
+        adapter_may_execute(&command, snapshot)?;
+        Ok(Self { command })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +87,17 @@ mod tests {
             adapter_may_execute(&cmd, &snap),
             Err(AdapterContractViolation::LandBeforeTree)
         );
+        assert!(AdapterApprovedCommand::new(cmd, &snap).is_err());
+    }
+
+    #[test]
+    fn approved_command_when_land_clear() {
+        let snap = Engine::new(EngineConfig::default()).snapshot().clone();
+        let cmd = EngineCommand::StartBatch {
+            batch: BatchId(0),
+            pull_requests: vec![PullRequestId(1)],
+            base_revision: snap.target_head_revision.clone(),
+        };
+        assert!(AdapterApprovedCommand::new(cmd, &snap).is_ok());
     }
 }

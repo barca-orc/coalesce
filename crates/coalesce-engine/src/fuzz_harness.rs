@@ -577,6 +577,24 @@ impl FuzzRun {
 
     fn schedule_adapter_drain(&mut self) {
         let snap = self.engine.snapshot().clone();
+        if self.params.profile == FuzzProfile::Extended {
+            for (child_idx, q) in snap.queue.iter().enumerate() {
+                if !matches!(q.status, QueueItemStatus::WaitingForDependencies) {
+                    continue;
+                }
+                for dep in &q.depends_on {
+                    let Some(dep_idx) = snap.queue.iter().position(|x| x.pr == *dep) else {
+                        continue;
+                    };
+                    if dep_idx > child_idx {
+                        self.push_todo_unique(Todo::Reorder {
+                            pr: dep.0,
+                            before: q.pr.0,
+                        });
+                    }
+                }
+            }
+        }
         if self.queue_has_pending_failure() {
             if snap.queue_halted {
                 self.push_todo_front(Todo::Resume);

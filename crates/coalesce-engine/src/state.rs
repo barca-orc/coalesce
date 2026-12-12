@@ -1,7 +1,8 @@
 use crate::attribution::{replan_after_probe_pass, resolve_batch_failure_with_attribution};
 use crate::bisect::{bisect_pass_key, BisectState};
 use crate::deps::{
-    batch_dependencies_satisfied, dependencies_ready_for_pending, transitive_dependents,
+    batch_dependencies_satisfied, dependencies_ready_for_pending, evicted_dependency,
+    transitive_dependents,
     would_create_cycle,
 };
 use crate::error::EngineError;
@@ -328,6 +329,7 @@ impl Engine {
         self.resume_primary_bisect_when_foreign_idle(&mut commands);
         self.dispatch_lands(&mut commands);
         self.refresh_land_merge_pending();
+        self.sweep_dependency_blocked_evictions(&mut commands)?;
 
         Ok(StepResult {
             snapshot: self.inner.clone(),
@@ -732,6 +734,43 @@ impl Engine {
                     pr: evicted_pr,
                     reason,
                 });
+            }
+        }
+        Ok(())
+    }
+
+    /// Evict queue items waiting on a dependency that is already `Evicted`.
+    fn sweep_dependency_blocked_evictions(
+        &mut self,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        loop {
+            let blocked: Vec<(PullRequestId, PullRequestId)> = self
+                .inner
+                .queue
+                .iter()
+                .filter_map(|q| {
+                    if !matches!(
+                        q.status,
+                        QueueItemStatus::WaitingForDependencies
+                            | QueueItemStatus::WaitingForPrerequisites
+                    ) {
+                        return None;
+                    }
+                    evicted_dependency(q, &self.inner.queue).map(|dep| (q.pr, dep))
+                })
+                .collect();
+            if blocked.is_empty() {
+                break;
+            }
+            for (pr, dep) in blocked {
+                let reason = format!("depends on evicted pull request {}", dep.0);
+                for (evicted_pr, eviction_reason) in self.evict(pr, reason)? {
+                    commands.push(EngineCommand::NotifyEvicted {
+                        pr: evicted_pr,
+                        reason: eviction_reason,
+                    });
+                }
             }
         }
         Ok(())

@@ -1,4 +1,5 @@
 /target/
+/fuzz
 **/*.rs.bk
 .DS_Store
 .idea/

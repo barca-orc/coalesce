@@ -1,5 +1,7 @@
+use coalesce_attribution::AttributionConfig;
 use coalesce_blame::{
-    blame_by_imports, materialize_batch_tree, BatchBlameAnswer, BatchBlameCase, FailureClass,
+    belief_from_import_implication, blame_by_imports, first_probe_prs, materialize_batch_tree,
+    BatchBlameAnswer, BatchBlameCase, FailureClass, LogEvidenceConfig,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -60,6 +62,56 @@ fn failure_classifier_matches_twelve_case_keys() {
                 answer.reject
             );
         }
+    }
+}
+
+#[test]
+fn import_blame_skews_first_probe_toward_rejected_pr() {
+    let config = LogEvidenceConfig::default();
+    let attr = AttributionConfig::default();
+    for case_dir in discover_cases() {
+        let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
+        let case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
+        let answer_json = fs::read_to_string(case_dir.join("answer.json")).expect("answer.json");
+        let answer: BatchBlameAnswer = serde_json::from_str(&answer_json).expect("parse answer");
+        if answer.reject.is_empty() {
+            continue;
+        }
+
+        let tmp = tempdir().expect("tempdir");
+        materialize_batch_tree(&case_dir, &case, tmp.path()).expect("materialize");
+        let blamed = blame_by_imports(tmp.path(), &case).expect("blame");
+        let implicated: Vec<u64> = blamed
+            .iter()
+            .flat_map(|b| b.implicated_prs.iter().copied())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+
+        let belief = belief_from_import_implication(
+            &case.arming_order,
+            &implicated,
+            &config,
+        );
+        let reject_implicated: Vec<u64> = answer
+            .reject
+            .iter()
+            .copied()
+            .filter(|r| implicated.contains(r))
+            .collect();
+        if reject_implicated.is_empty() {
+            continue;
+        }
+        let probe = first_probe_prs(&belief, "batch failed", &attr);
+        assert!(
+            probe
+                .iter()
+                .any(|p| reject_implicated.contains(p)),
+            "case {} probe {:?} should touch import-visible reject {:?}",
+            case.id,
+            probe,
+            reject_implicated
+        );
     }
 }
 

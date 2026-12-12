@@ -35,7 +35,11 @@ pub fn build_failure_attribution(input: &FailureAttributionInput) -> FailureAttr
         &input.file_owner,
         &input.log_evidence_config,
     );
-    let prior = CulpritBelief::uniform(&input.suspect_prs, CulpritSupport::Solo);
+    let order = coalesce_blame::probe_order_from_imports(
+        &input.suspect_prs,
+        &input.import_implicated,
+    );
+    let prior = CulpritBelief::uniform(&order, CulpritSupport::Solo);
     let posterior = incorporate_log_odds(&prior, &evidence);
     FailureAttributionBundle {
         belief: posterior,

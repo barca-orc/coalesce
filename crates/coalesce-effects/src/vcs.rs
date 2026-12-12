@@ -13,6 +13,8 @@ pub struct PullRequestHead {
 pub struct MergeRefSpec {
     pub batch: BatchId,
     pub pull_requests: Vec<PullRequestId>,
+    /// Branch tip the speculative merge must be based on (engine A14).
+    pub base_revision: Revision,
 }
 
 #[derive(Clone, Debug)]

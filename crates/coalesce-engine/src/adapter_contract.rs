@@ -1,0 +1,81 @@
+//! Adapter-facing contracts encoded as types and checks (A14 land-before-tree).
+
+use crate::state::EngineSnapshot;
+use crate::EngineCommand;
+
+/// Effect commands that must not run while a prior land is still awaiting merge ack.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdapterContractViolation {
+    LandBeforeTree,
+}
+
+impl EngineCommand {
+    /// Starts a new speculative merge tree on the host VCS.
+    pub fn starts_speculative_tree(&self) -> bool {
+        matches!(self, EngineCommand::StartBatch { .. })
+    }
+}
+
+impl EngineSnapshot {
+    /// True when [`EngineCommand::StartBatch`] must be deferred (catalog A14).
+    pub fn land_blocks_speculative_tree(&self) -> bool {
+        !self.land_merge_pending.is_empty()
+    }
+}
+
+/// Whether the effects layer may execute `command` given current engine snapshot.
+pub fn adapter_may_execute(
+    command: &EngineCommand,
+    snapshot: &EngineSnapshot,
+) -> Result<(), AdapterContractViolation> {
+    if command.starts_speculative_tree() && snapshot.land_blocks_speculative_tree() {
+        return Err(AdapterContractViolation::LandBeforeTree);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BatchId, Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
+
+    #[test]
+    fn start_batch_blocked_while_land_pending() {
+        let mut cfg = EngineConfig::default();
+        cfg.max_batch_size = 1;
+        let mut engine = Engine::new(cfg);
+        engine
+            .step(EngineEvent::Enqueue {
+                pr: PullRequestId(1),
+                priority: 0,
+                integration_deferred: false,
+                prerequisites_met: true,
+                depends_on: vec![],
+                lane: String::new(),
+                arm_generation: 0,
+                max_batch_size_override: None,
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: Revision("r".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiPassed {
+                batch: BatchId(0),
+            })
+            .unwrap();
+        let snap = engine.snapshot().clone();
+        let cmd = EngineCommand::StartBatch {
+            batch: BatchId(9),
+            pull_requests: vec![PullRequestId(2)],
+            base_revision: snap.target_head_revision.clone(),
+        };
+        assert_eq!(
+            adapter_may_execute(&cmd, &snap),
+            Err(AdapterContractViolation::LandBeforeTree)
+        );
+    }
+}

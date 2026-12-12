@@ -634,6 +634,7 @@ impl FuzzRun {
             EngineCommand::StartBatch {
                 batch,
                 pull_requests,
+                base_revision: _,
             } => {
                 if !self.started.insert(batch.0) {
                     self.violations

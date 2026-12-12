@@ -18,7 +18,10 @@ use std::collections::{HashSet, VecDeque};
 pub enum EngineCommand {
     StartBatch {
         batch: BatchId,
+        /// Merge stack (including parallel speculative base PRs).
         pull_requests: Vec<PullRequestId>,
+        /// Target branch tip the host must build on (A14 — land-before-next-tree).
+        base_revision: Revision,
     },
     RunCi {
         batch: BatchId,
@@ -2346,13 +2349,18 @@ impl Engine {
         {
             return;
         }
+        if !self.inner.land_merge_pending.is_empty() {
+            return;
+        }
         batch.formation_closed = true;
         batch.start_dispatched = true;
         batch.pull_requests = pull_requests.clone();
         let merge_stack = self.batch_merge_stack(batch_id);
+        let base_revision = self.inner.target_head_revision.clone();
         commands.push(EngineCommand::StartBatch {
             batch: batch_id,
             pull_requests: merge_stack,
+            base_revision,
         });
     }
 

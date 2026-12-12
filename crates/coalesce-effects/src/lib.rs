@@ -57,10 +57,12 @@ where
                 EngineCommand::StartBatch {
                     batch,
                     pull_requests,
+                    base_revision,
                 } => {
                     let spec = MergeRefSpec {
                         batch,
                         pull_requests,
+                        base_revision,
                     };
                     let revision = self.vcs.create_speculative_merge(spec).await?;
                     Ok(vec![EngineEvent::BatchRevisionReady { batch, revision }])

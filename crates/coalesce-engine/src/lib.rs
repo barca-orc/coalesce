@@ -4,6 +4,7 @@
 //! parsers that build test dependency graphs live in `coalesce-parser-*` crates.
 //! The runner wires ports into [`Engine::step`].
 
+mod adapter_contract;
 mod attribution;
 mod bisect;
 mod deps;
@@ -33,6 +34,7 @@ pub use queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
 pub use coalesce_attribution::{
     CulpritBelief, CulpritSupport, LogOddsEvidence,
 };
+pub use adapter_contract::{adapter_may_execute, AdapterContractViolation};
 pub use reconcile::{
     apply_reconcile_plan, reconcile_to_events, HostArmedPullRequest, HostBatchRun,
     HostReconcileView, HostSuiteState, ReconcilePlan,

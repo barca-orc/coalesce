@@ -43,7 +43,11 @@ fn run(seed: u64, nbad_pct: usize, verbose: bool) -> Vec<String> {
         match e.step(ev) {
             Err(x) => log.push(format!("{t:?} -> ERR {x:?}")),
             Ok(r) => { log.push(format!("{t:?} -> {:?}", r.commands)); for c in r.commands { match c {
-                EngineCommand::StartBatch { batch, pull_requests } => {
+                EngineCommand::StartBatch {
+                    batch,
+                    pull_requests,
+                    base_revision: _,
+                } => {
                     if !started.insert(batch.0) { v.push(format!("dup StartBatch {}", batch.0)); }
                     let mut s: BTreeSet<u64> = merged.clone(); s.extend(pull_requests.iter().map(|p| p.0));
                     tree.insert(batch.0, s); todo.push(Todo::Rev(batch.0));

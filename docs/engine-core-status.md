@@ -23,7 +23,7 @@ See **[`engine-completion-rubric.md`](engine-completion-rubric.md)** for the 9/1
 | Extended event fuzz | `fuzz_extended_event_gate_1000` (≥**57%**, target **85%**); `fuzz_extended_control_plane_event_coverage` (timeout, target move, freeze, dequeue, reorder, red base, CI down) |
 | Host land-ack restart | `host_recovery::host_restart_replays_land_acks_after_snapshot` |
 | Host reconcile (cold / stale) | `reconcile::tests`, `reconcile_to_events` + A15 in `engine-assumptions.md` |
-| Adapter A14 (simulator) | `fuzz_harness` land-in-flight + tested/landing parity |
+| Adapter A14 (simulator) | `fuzz_harness` land-in-flight + tested/landing parity; `adapter_contract` + `StartBatch::base_revision` |
 
 ## Known non-engine scope (not gaps in core)
 

@@ -1,5 +1,6 @@
 //! Minimal host loop: snapshot persistence and land ack drain (tier B).
 
+use crate::adapter_contract::adapter_may_execute;
 use crate::{
     Engine, EngineCommand, EngineEvent, EngineSnapshot, PullRequestId, StepResult,
 };
@@ -56,11 +57,8 @@ impl HostRuntime {
         commands: &[EngineCommand],
         runtime: &HostRuntime,
     ) -> bool {
-        if !runtime.may_start_speculative_tree() {
-            return commands
-                .iter()
-                .any(|c| matches!(c, EngineCommand::StartBatch { .. }));
-        }
-        false
+        commands
+            .iter()
+            .any(|c| adapter_may_execute(c, runtime.snapshot()).is_err())
     }
 }

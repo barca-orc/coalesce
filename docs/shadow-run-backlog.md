@@ -8,7 +8,7 @@ Progress: push **one item at a time** to `main`.
 | 2 | 3k gate zero failures; honest status docs | done (`fuzz_hardening_gate_3000` asserts 0/6000) |
 | 3 | Widen random-order fuzz events | done (harness bounded; extended regression 485/745) |
 | 4 | Reconcile entry point (host view → events) | done |
-| 5 | Land-before-tree in types | |
+| 5 | Land-before-tree in types | done |
 | 6 | Failure classifier (base / flake / real) | |
 | 7 | Blame → probe order | |
 | 8 | 12-case tests assert decision | |

@@ -2,8 +2,8 @@
 
 use coalesce_engine::host_runtime::HostRuntime;
 use coalesce_engine::{
-    BatchId, Engine, EngineCommand, EngineConfig, EngineEvent, EngineSnapshot, PullRequestId,
-    Revision,
+    adapter_may_execute, AdapterContractViolation, BatchId, Engine, EngineCommand, EngineConfig,
+    EngineEvent, EngineSnapshot, PullRequestId, Revision,
 };
 
 fn round_trip(snap: &EngineSnapshot) -> EngineSnapshot {
@@ -23,6 +23,20 @@ fn enqueue(pr: u64, engine: &mut Engine) {
             max_batch_size_override: None,
         })
         .unwrap();
+}
+
+fn enqueue_host(pr: u64, host: &mut HostRuntime) {
+    host.step(EngineEvent::Enqueue {
+        pr: PullRequestId(pr),
+        priority: 0,
+        integration_deferred: false,
+        prerequisites_met: true,
+        depends_on: vec![],
+        lane: String::new(),
+        arm_generation: 0,
+        max_batch_size_override: None,
+    })
+    .unwrap();
 }
 
 #[test]
@@ -93,8 +107,54 @@ fn host_adapter_defers_start_batch_while_land_merge_pending() {
     let cmds = vec![EngineCommand::StartBatch {
         batch: BatchId(2),
         pull_requests: vec![PullRequestId(9)],
+        base_revision: host.snapshot().target_head_revision.clone(),
     }];
     assert!(HostRuntime::pending_commands_require_land_before_formation(
         &cmds, &host,
     ));
+    assert_eq!(
+        adapter_may_execute(&cmds[0], host.snapshot()),
+        Err(AdapterContractViolation::LandBeforeTree)
+    );
+}
+
+#[test]
+fn engine_defers_start_batch_until_land_acks() {
+    let mut cfg = EngineConfig::default();
+    cfg.max_batch_size = 1;
+    cfg.max_parallel_batches = 2;
+    let mut host = HostRuntime::new(Engine::new(cfg));
+    enqueue_host(1, &mut host);
+    host.step(EngineEvent::BatchRevisionReady {
+        batch: BatchId(0),
+        revision: Revision("t1".into()),
+    })
+    .unwrap();
+    host.step(EngineEvent::BatchCiPassed {
+        batch: BatchId(0),
+    })
+    .unwrap();
+    assert!(!host.may_start_speculative_tree());
+    enqueue_host(2, &mut host);
+    let cmds = host
+        .step(EngineEvent::FormationDeadlineElapsed {
+            force_partial: true,
+        })
+        .unwrap()
+        .commands;
+    assert!(
+        !cmds.iter().any(|c| matches!(c, EngineCommand::StartBatch { .. })),
+        "StartBatch must not emit while land_merge_pending: {cmds:?}"
+    );
+    let drain = host.drain_land_merge_acks().unwrap();
+    assert!(host.may_start_speculative_tree());
+    let deferred_start: Vec<_> = drain
+        .iter()
+        .flat_map(|r| r.commands.iter())
+        .filter(|c| matches!(c, EngineCommand::StartBatch { batch, .. } if batch.0 >= 1))
+        .collect();
+    assert!(
+        !deferred_start.is_empty(),
+        "expected StartBatch for deferred formation on land ack drain"
+    );
 }

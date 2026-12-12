@@ -1,6 +1,7 @@
 //! Blame helpers for multi-PR batch failures (import-based evidence).
 
 mod case;
+mod decision;
 mod failure_classifier;
 mod materialize;
 mod blame;
@@ -9,6 +10,9 @@ mod probe_prior;
 
 pub use blame::{blame_by_imports, BlameResult};
 pub use case::{BatchBlameAnswer, BatchBlameCase};
+pub use decision::{
+    decide_batch_outcome, BatchOutcomeDecision, FailureAnalysis, FailureCauseTag,
+};
 pub use failure_classifier::{
     classify_failure, CiJobObservation, ClassifyFailureInput, FailureClass,
 };

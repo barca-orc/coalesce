@@ -72,4 +72,6 @@ pub struct AnswerFailure {
     pub cause: String,
     #[serde(default)]
     pub implicated_by_imports: Vec<u64>,
+    #[serde(default)]
+    pub culprit_sets: Vec<Vec<u64>>,
 }

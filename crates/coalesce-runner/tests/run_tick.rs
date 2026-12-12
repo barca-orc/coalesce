@@ -21,6 +21,7 @@ fn run_tick_cold_start_persists_snapshot() {
         }],
         batch_runs: vec![],
         merged_pull_requests: vec![],
+        tip_failed_tests: vec![],
     };
     let out = tokio::runtime::Runtime::new()
         .unwrap()
@@ -31,6 +32,7 @@ fn run_tick_cold_start_persists_snapshot() {
                 dry_run: true,
                 failure_fixture: None,
                 failure_workspace: None,
+                flake_redispatch: true,
             },
             None,
             None,
@@ -90,6 +92,7 @@ fn failure_fixture_produces_decision_on_ci_failed_reconcile() {
             depot_run_id: None,
         }],
         merged_pull_requests: vec![],
+        tip_failed_tests: vec![],
     };
     let out = tokio::runtime::Runtime::new()
         .unwrap()
@@ -100,6 +103,7 @@ fn failure_fixture_produces_decision_on_ci_failed_reconcile() {
                 dry_run: true,
                 failure_fixture: Some(fixture.as_path()),
                 failure_workspace: None,
+                flake_redispatch: true,
             },
             None,
             None,

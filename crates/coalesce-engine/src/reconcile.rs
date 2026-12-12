@@ -20,6 +20,9 @@ pub struct HostReconcileView {
     /// PRs already on the target branch (merge applied by host).
     #[serde(default)]
     pub merged_pull_requests: Vec<PullRequestId>,
+    /// Tests failing on the target branch tip's latest Depot suite (exact ref + SHA).
+    #[serde(default)]
+    pub tip_failed_tests: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +253,7 @@ mod tests {
                 .collect(),
             batch_runs: vec![],
             merged_pull_requests: vec![],
+            tip_failed_tests: vec![],
         };
         let plan = reconcile_to_events(None, &host);
         assert!(plan
@@ -299,6 +303,7 @@ mod tests {
             armed_pull_requests: vec![],
             batch_runs: vec![],
             merged_pull_requests: vec![PullRequestId(1), PullRequestId(2)],
+            tip_failed_tests: vec![],
         };
         let plan = reconcile_to_events(Some(&snap), &host);
         assert!(plan.events.iter().any(|e| matches!(
@@ -344,6 +349,7 @@ mod tests {
                 depot_run_id: None,
             }],
             merged_pull_requests: vec![],
+            tip_failed_tests: vec![],
         };
         let plan = reconcile_to_events(Some(&snap), &host);
         assert!(plan
@@ -384,6 +390,7 @@ mod tests {
                 depot_run_id: None,
             }],
             merged_pull_requests: vec![],
+            tip_failed_tests: vec![],
         };
         let plan = reconcile_to_events(Some(&snap), &host);
         assert!(plan.events.iter().any(|e| matches!(
@@ -409,6 +416,7 @@ mod tests {
             armed_pull_requests: vec![],
             batch_runs: vec![],
             merged_pull_requests: vec![PullRequestId(20)],
+            tip_failed_tests: vec![],
         };
         let plan = reconcile_to_events(Some(&snap), &host);
         assert!(plan

@@ -50,6 +50,8 @@ enum Commands {
         sync_host: bool,
         #[arg(long, default_value_t = true)]
         dry_run: bool,
+        #[arg(long, default_value_t = true)]
+        flake_redispatch: bool,
     },
     /// Summarize journal.jsonl from prior `coalesce run` ticks (classify / decide counts).
     Replay {
@@ -128,6 +130,7 @@ fn main() {
             failure_workspace,
             sync_host,
             dry_run,
+            flake_redispatch,
         } => {
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             let store = StateStore::new(&state_dir);
@@ -171,6 +174,7 @@ fn main() {
                         dry_run,
                         failure_fixture: failure_fixture.as_deref(),
                         failure_workspace: failure_workspace.as_deref(),
+                        flake_redispatch,
                     },
                     host_runtime.as_ref(),
                     host_observe.as_ref(),

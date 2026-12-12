@@ -72,6 +72,7 @@ async fn enrich_batch_ci_failed_from_host(
         engine.snapshot(),
         *batch,
         &observed,
+        &host.tip_failed_tests,
         &log_text,
         workspace,
     )
@@ -102,6 +103,8 @@ pub struct RunOptions<'a> {
     pub failure_fixture: Option<&'a Path>,
     /// Live repo checkout at the batch revision (import blame for production failures).
     pub failure_workspace: Option<&'a Path>,
+    /// Re-dispatch batch CI once on failure; pass on retry ⇒ flake (checklist B8).
+    pub flake_redispatch: bool,
 }
 
 pub struct HostRuntime {
@@ -224,6 +227,7 @@ pub async fn run_tick(
                             &engine,
                             *batch,
                             depot_id,
+                            &host.tip_failed_tests,
                             ws,
                         )
                         .await

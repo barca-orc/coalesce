@@ -58,6 +58,7 @@ async fn attribution_skews_belief_from_fixture_tree() {
         &snap,
         BatchId(0),
         &observed,
+        &case.observed.develop_failed,
         log,
         tmp.path(),
     )

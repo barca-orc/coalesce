@@ -49,6 +49,7 @@ fn replay_counts_classify_and_decide_journal_lines() {
             depot_run_id: None,
         }],
         merged_pull_requests: vec![],
+        tip_failed_tests: vec![],
     };
     tokio::runtime::Runtime::new()
         .unwrap()
@@ -59,6 +60,7 @@ fn replay_counts_classify_and_decide_journal_lines() {
                 dry_run: true,
                 failure_fixture: Some(fixture.as_path()),
                 failure_workspace: None,
+                flake_redispatch: true,
             },
             None,
             None,

@@ -6,8 +6,9 @@ use coalesce_parser::{digest_ci_log, failure_reference_id};
 #[derive(Clone, Debug, Default)]
 pub struct ObservedCiFailure {
     pub batch_failed: Vec<String>,
+    /// Filled from host tip suite observation, not job-name heuristics.
     pub develop_failed: Vec<String>,
-    /// `false` when a retry companion job passed or logs mark flake.
+    /// `false` when a same-tree CI redispatch passed (flake).
     pub deterministic: Option<bool>,
     pub log_excerpt: String,
 }
@@ -18,35 +19,6 @@ fn job_label(job: &JobStatus) -> String {
     } else {
         job.job_key.clone()
     }
-}
-
-fn job_is_base_check(job: &JobStatus) -> bool {
-    let s = format!("{} {}", job.job_key, job.job_display_name).to_lowercase();
-    [
-        "develop",
-        "main-branch",
-        "base-branch",
-        "target-branch",
-        "tip-red",
-        "develop_red",
-        "on-main",
-        "branch-base",
-    ]
-    .iter()
-    .any(|needle| s.contains(needle))
-}
-
-fn job_is_retry(job: &JobStatus) -> bool {
-    let s = job_label(job).to_lowercase();
-    s.contains("retry") || s.contains("re-run") || s.contains("rerun")
-}
-
-fn log_indicates_flake(log_text: &str) -> bool {
-    let lower = log_text.to_lowercase();
-    lower.contains("flaky")
-        || lower.contains("passed on retry")
-        || lower.contains("retry passed")
-        || lower.contains("known flake")
 }
 
 fn failures_from_log(log_text: &str) -> Vec<String> {
@@ -71,69 +43,34 @@ fn failures_from_log(log_text: &str) -> Vec<String> {
     out
 }
 
-/// Heuristic: log test nodes + base/retry jobs + aggregate log for flake/red-base.
+/// Mark observation after a same-ref CI redispatch passed (checklist B8).
+pub fn observed_with_retry_pass(mut observed: ObservedCiFailure) -> ObservedCiFailure {
+    observed.deterministic = Some(false);
+    observed
+}
+
+/// Parse batch failures from a Depot run's jobs + log. Does not infer tip-red or flakes from log text.
 pub fn observed_from_depot_jobs(jobs: &[JobStatus], log_text: &str) -> ObservedCiFailure {
     let mut failed_job_names: Vec<String> = Vec::new();
-    let mut any_base_failed = false;
-    let mut batch_job_failed = false;
-    let mut retry_passed = false;
-    let mut batch_job_passed = false;
-
     for job in jobs {
-        let label = job_label(job);
         let status = job.status.to_lowercase();
-        let failed = status == "failed" || status == "failure";
-        let passed = status == "success" || status == "passed" || status == "finished";
-        if failed {
-            if job_is_base_check(job) {
-                any_base_failed = true;
-            } else if job_is_retry(job) {
-                // retry job itself failed — not a flake clear
-            } else {
-                batch_job_failed = true;
-                if !label.is_empty() {
-                    failed_job_names.push(label);
-                }
-            }
-        } else if passed {
-            if job_is_retry(job) {
-                retry_passed = true;
-            }
-            if !job_is_base_check(job) && !job_is_retry(job) {
-                batch_job_passed = true;
+        if status == "failed" || status == "failure" {
+            let label = job_label(job);
+            if !label.is_empty() {
+                failed_job_names.push(label);
             }
         }
     }
 
     let mut batch_failed = failures_from_log(log_text);
     if batch_failed.is_empty() {
-        batch_failed = failed_job_names.clone();
+        batch_failed = failed_job_names;
     }
-
-    let develop_failed = if any_base_failed {
-        if batch_failed.is_empty() {
-            failed_job_names.clone()
-        } else {
-            batch_failed.clone()
-        }
-    } else {
-        Vec::new()
-    };
-
-    let flake = log_indicates_flake(log_text)
-        || retry_passed && (batch_job_failed || !batch_failed.is_empty());
-    let deterministic = if flake {
-        Some(false)
-    } else if any_base_failed && batch_job_passed {
-        Some(true)
-    } else {
-        Some(true)
-    };
 
     ObservedCiFailure {
         batch_failed,
-        develop_failed,
-        deterministic,
+        develop_failed: Vec::new(),
+        deterministic: Some(true),
         log_excerpt: log_text.chars().take(32_768).collect(),
     }
 }

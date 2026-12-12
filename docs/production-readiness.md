@@ -18,9 +18,9 @@ The **engine** is ready for merge-queue semantics. Remaining work is in the **ru
 
 | # | Item | Status |
 |---|------|--------|
-| B8 | **Flake detection by re-dispatch** — retry failed jobs once on the same tree; pass ⇒ flake (not “retry” in job name). | open |
-| B9 | **Remove log “flaky” word match** — substring currently retries everyone. | open |
-| B10 | **Red base from tip** — target tip suite or explicit run (not “develop” in job name); red-develop rule (SCI-6357). | open |
+| B8 | **Flake detection by re-dispatch** — retry failed jobs once on the same tree; pass ⇒ flake (not “retry” in job name). | done — `maybe_redispatch_for_flake`; journal `ci_retry_*`; `--flake-redispatch` (default true) |
+| B9 | **Remove log “flaky” word match** — substring currently retries everyone. | done |
+| B10 | **Red base from tip** — target tip suite or explicit run (not “develop” in job name); red-develop rule (SCI-6357). | in progress — `HostReconcileView.tip_failed_tests` from Depot at tip ref+SHA; blame uses it for `develop_failed`. Engine halt on broken base unchanged. |
 | B11 | **Restart mid-bisect on live connectors** — memory test exists; removes 35‑minute limit. | partial |
 | B12 | **Extended fuzz 5%** — explain each seed or gate to zero. | open (~95% gate) |
 

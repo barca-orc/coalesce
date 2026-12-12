@@ -53,6 +53,7 @@ fn snapshot_restart_reconciles_mid_bisect_ci_failure() {
             depot_run_id: None,
         }],
         merged_pull_requests: vec![],
+        tip_failed_tests: vec![],
     };
     let plan = reconcile_to_events(Some(restarted.snapshot()), &host);
     assert!(plan.events.iter().any(|e| matches!(

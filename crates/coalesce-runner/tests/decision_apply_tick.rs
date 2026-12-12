@@ -43,6 +43,7 @@ fn decision_from_journal_applies_on_following_tick() {
         armed_pull_requests: vec![],
         batch_runs: vec![],
         merged_pull_requests: vec![],
+        tip_failed_tests: vec![],
     };
 
     tokio::runtime::Runtime::new()
@@ -54,6 +55,7 @@ fn decision_from_journal_applies_on_following_tick() {
                 dry_run: true,
                 failure_fixture: None,
                 failure_workspace: None,
+                flake_redispatch: true,
             },
             None,
             None,

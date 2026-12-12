@@ -6,11 +6,12 @@ use crate::failure_case::blame_case_for_batch;
 use crate::failure_pipeline::{
     journal_failure_pipeline, run_failure_pipeline, run_failure_pipeline_on_case,
 };
+use crate::host_sync::tip_failed_tests_from_store;
 use crate::run_loop::RunOptions;
 use crate::state_store::{JournalLine, StateStore};
-use coalesce_connectors::{DepotConnector, GitHubConnector, MemoryConnector};
+use coalesce_connectors::{observed_with_retry_pass, DepotConnector, GitHubConnector, MemoryConnector};
 use coalesce_effects::{CiLogPort, CiPort, CiRunId, CommandDispatcher, EffectsError};
-use coalesce_engine::{Engine, EngineCommand, EngineEvent};
+use coalesce_engine::{Engine, EngineCommand, EngineEvent, Revision};
 use std::collections::VecDeque;
 use thiserror::Error;
 
@@ -54,6 +55,7 @@ fn journal_failure_observed(
                 "batch": batch.0,
                 "run": run.0,
                 "batch_failed": observed.batch_failed,
+                "deterministic": observed.deterministic,
                 "log_len": observed.log_excerpt.len(),
             }),
         })
@@ -96,6 +98,55 @@ async fn depot_observed_failure(
     Ok((observed, log_text))
 }
 
+/// One same-tree CI redispatch after failure (checklist B8).
+async fn maybe_redispatch_for_flake(
+    store: &StateStore,
+    depot: &DepotConnector,
+    batch: coalesce_engine::BatchId,
+    revision: Revision,
+    opts: &RunOptions<'_>,
+    run: CiRunId,
+    observed: coalesce_connectors::ObservedCiFailure,
+    log_text: String,
+) -> Result<(coalesce_connectors::ObservedCiFailure, String, CiRunId), EffectsError> {
+    if !opts.flake_redispatch {
+        return Ok((observed, log_text, run));
+    }
+    let retry_run = CiPort::trigger_batch(depot, batch, revision).await?;
+    store
+        .append_journal(&JournalLine {
+            kind: "ci_retry_started".into(),
+            detail: serde_json::json!({
+                "batch": batch.0,
+                "run": retry_run.0,
+            }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+
+    match CiPort::poll_until_complete(depot, &retry_run).await? {
+        coalesce_effects::CiStatus::Passed => {
+            store
+                .append_journal(&JournalLine {
+                    kind: "ci_retry_passed".into(),
+                    detail: serde_json::json!({ "batch": batch.0 }),
+                })
+                .map_err(|e| EffectsError::Ci(e.to_string()))?;
+            Ok((observed_with_retry_pass(observed), log_text, run))
+        }
+        coalesce_effects::CiStatus::Failed { .. } => {
+            store
+                .append_journal(&JournalLine {
+                    kind: "ci_retry_failed".into(),
+                    detail: serde_json::json!({ "batch": batch.0 }),
+                })
+                .map_err(|e| EffectsError::Ci(e.to_string()))?;
+            let (retry_observed, retry_log) = depot_observed_failure(depot, &retry_run).await?;
+            Ok((retry_observed, retry_log, retry_run))
+        }
+        _ => Ok((observed, log_text, run)),
+    }
+}
+
 async fn maybe_analyze_depot_failure(
     store: &StateStore,
     github: &GitHubConnector,
@@ -106,12 +157,14 @@ async fn maybe_analyze_depot_failure(
     observed: &coalesce_connectors::ObservedCiFailure,
     opts: &RunOptions<'_>,
 ) -> Result<Option<crate::failure_pipeline::FailurePipelineResult>, CommandExecError> {
+  let tip_failed = tip_failed_tests_from_store(store);
     if let Some(workspace) = opts.failure_workspace {
         let case = blame_case_for_batch(
             github,
             engine.snapshot(),
             batch,
             observed,
+            &tip_failed,
             Some(workspace),
         )
         .await?;
@@ -137,7 +190,7 @@ async fn dispatch_run_ci(
     revision: coalesce_engine::Revision,
     opts: &RunOptions<'_>,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
-    let run = CiPort::trigger_batch(depot, batch, revision).await?;
+    let run = CiPort::trigger_batch(depot, batch, revision.clone()).await?;
     store
         .append_journal(&JournalLine {
             kind: "ci_run_started".into(),
@@ -146,21 +199,41 @@ async fn dispatch_run_ci(
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
 
     let status = CiPort::poll_until_complete(depot, &run).await?;
-    let (mut events, observed, log_text) = match status {
-        coalesce_effects::CiStatus::Passed => (vec![EngineEvent::BatchCiPassed { batch }], None, String::new()),
+    let tip_failed = tip_failed_tests_from_store(store);
+    let (mut events, observed, log_text, active_run) = match status {
+        coalesce_effects::CiStatus::Passed => {
+            (vec![EngineEvent::BatchCiPassed { batch }], None, String::new(), run)
+        }
         coalesce_effects::CiStatus::Failed { reason } => {
             let (observed, log_text) = depot_observed_failure(depot, &run).await?;
-            journal_failure_observed(store, batch, &run, &observed)?;
+            let (observed, log_text, active_run) = maybe_redispatch_for_flake(
+                store,
+                depot,
+                batch,
+                revision,
+                opts,
+                run.clone(),
+                observed,
+                log_text,
+            )
+            .await?;
+            journal_failure_observed(store, batch, &active_run, &observed)?;
+            let kind = if observed.deterministic == Some(false) {
+                coalesce_engine::CiFailureKind::Transient
+            } else {
+                coalesce_engine::CiFailureKind::Unknown
+            };
             (
                 vec![EngineEvent::BatchCiFailed {
                     batch,
                     reason: reason.clone(),
-                    kind: coalesce_engine::CiFailureKind::Unknown,
+                    kind,
                     culprit_belief: None,
                     failure_evidence: None,
                 }],
                 Some(observed),
                 log_text,
+                active_run,
             )
         }
         coalesce_effects::CiStatus::Cancelled { reason } => {
@@ -176,6 +249,7 @@ async fn dispatch_run_ci(
                 }],
                 Some(observed),
                 log_text,
+                run,
             )
         }
         coalesce_effects::CiStatus::Transient { reason } => (
@@ -188,6 +262,7 @@ async fn dispatch_run_ci(
             }],
             None,
             String::new(),
+            run,
         ),
     };
 
@@ -198,6 +273,7 @@ async fn dispatch_run_ci(
                 engine.snapshot(),
                 batch,
                 observed,
+                &tip_failed,
                 &log_text,
                 workspace,
             )
@@ -216,7 +292,7 @@ async fn dispatch_run_ci(
                 store,
                 github,
                 engine,
-                &run,
+                &active_run,
                 batch,
                 reason,
                 observed,
@@ -306,7 +382,7 @@ pub async fn drain_command_queue(
 pub type MemoryDispatcher =
     CommandDispatcher<MemoryConnector, MemoryConnector, MemoryConnector>;
 
-/// Memory ports for integration tests (shadow-run #14); uses generic dispatcher for all commands.
+/// Memory ports for integration tests (shadow-run #14).
 pub async fn drain_memory_command_queue(
     engine: &mut Engine,
     store: &StateStore,

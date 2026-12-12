@@ -4,6 +4,8 @@ use crate::depot::{
     ci_run_id, map_terminal_run_status, parse_ci_run_id, DepotConnector, ListRunsRow,
     RunStatusResponse,
 };
+use crate::failure_observation::observed_from_depot_jobs;
+use coalesce_effects::{CiLogPort, CiRunId};
 use crate::github::{GitHubConfig, GitHubConnector};
 use coalesce_effects::EffectsError;
 use coalesce_engine::reconcile::{HostBatchRun, HostReconcileView, HostSuiteState};
@@ -27,6 +29,7 @@ pub async fn host_reconcile_view_from_github(
         armed_pull_requests: armed.into_iter().map(|a| a.armed).collect(),
         batch_runs: Vec::new(),
         merged_pull_requests: Vec::new(),
+        tip_failed_tests: Vec::new(),
     })
 }
 
@@ -75,6 +78,49 @@ fn host_suite_from_depot_run(resp: &RunStatusResponse) -> HostSuiteState {
 
 fn batch_branch_ref(batch_ref_prefix: &str, batch_id: u32) -> String {
     format!("refs/heads/{batch_ref_prefix}{batch_id}")
+}
+
+fn target_branch_ref(target_branch: &str) -> String {
+    format!("refs/heads/{target_branch}")
+}
+
+/// Latest finished Depot suite on the target branch at `tip` (exact ref + SHA).
+pub async fn tip_failed_tests_for_target(
+    depot: &DepotConnector,
+    target_branch: &str,
+    tip: &Revision,
+) -> Result<Vec<String>, EffectsError> {
+    if tip.0.is_empty() {
+        return Ok(Vec::new());
+    }
+    let want_ref = target_branch_ref(target_branch);
+    let listed = depot.list_runs_for_repo(Some(tip.0.as_str())).await?;
+    let Some(row) = listed
+        .runs
+        .iter()
+        .find(|r| r.r#ref == want_ref && r.sha == tip.0)
+    else {
+        return Ok(Vec::new());
+    };
+    let status = depot.client_run_status(&row.run_id).await?;
+    let failed = matches!(map_terminal_run_status(&status), Some(Err(_)))
+        || status
+            .workflows
+            .iter()
+            .flat_map(|w| w.jobs.iter())
+            .any(|j| j.status == "failed");
+    if !failed {
+        return Ok(Vec::new());
+    }
+    let run = CiRunId(ci_run_id(&row.run_id));
+    let jobs = depot.per_job_results(&run).await?;
+    let log_text = depot
+        .fetch_run_log(&run)
+        .await
+        .map(|l| l.text)
+        .unwrap_or_default();
+    let observed = observed_from_depot_jobs(&jobs, &log_text);
+    Ok(observed.batch_failed)
 }
 
 /// Match a Depot run only when batch branch ref and commit SHA both match exactly.
@@ -181,6 +227,12 @@ pub async fn host_reconcile_view_with_depot(
         )
         .await?;
     }
+    view.tip_failed_tests = tip_failed_tests_for_target(
+        depot,
+        &github_cfg.target_branch,
+        &view.branch_tip,
+    )
+    .await?;
     Ok(view)
 }
 

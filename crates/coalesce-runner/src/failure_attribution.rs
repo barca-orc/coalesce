@@ -25,6 +25,7 @@ pub async fn build_blame_case_for_batch<P: PullRequestPort + ?Sized>(
     snapshot: &EngineSnapshot,
     batch: BatchId,
     observed: &ObservedCiFailure,
+    tip_failed_tests: &[String],
     workspace: Option<&Path>,
 ) -> Result<BatchBlameCase, FailureAttributionError> {
     let batch_row = snapshot
@@ -59,7 +60,11 @@ pub async fn build_blame_case_for_batch<P: PullRequestPort + ?Sized>(
         prs,
         observed: ObservedFailures {
             batch_failed: observed.batch_failed.clone(),
-            develop_failed: observed.develop_failed.clone(),
+            develop_failed: if tip_failed_tests.is_empty() {
+                observed.develop_failed.clone()
+            } else {
+                tip_failed_tests.to_vec()
+            },
             deterministic: observed.deterministic,
             ..ObservedFailures::default()
         },
@@ -86,11 +91,19 @@ pub async fn attribution_bundle_for_batch<P: PullRequestPort + ?Sized>(
     snapshot: &EngineSnapshot,
     batch: BatchId,
     observed: &ObservedCiFailure,
+    tip_failed_tests: &[String],
     log_text: &str,
     workspace: &Path,
 ) -> Result<Option<FailureAttributionBundle>, FailureAttributionError> {
-    let case =
-        build_blame_case_for_batch(pr_port, snapshot, batch, observed, Some(workspace)).await?;
+    let case = build_blame_case_for_batch(
+        pr_port,
+        snapshot,
+        batch,
+        observed,
+        tip_failed_tests,
+        Some(workspace),
+    )
+    .await?;
     let file_owner = file_to_pr_map(&case);
     let import_implicated = import_implicated_prs(workspace, &case);
     let suspect_prs: Vec<u64> = case.arming_order.clone();

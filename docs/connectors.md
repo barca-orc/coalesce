@@ -36,6 +36,8 @@ It returns a posterior `CulpritBelief` and `LogOddsEvidence` suitable for `Engin
 
 **Live API proof (checklist A1):** on a throwaway branch, `coalesce depot-smoke --depot-config .coalesce/depot.json --git-ref refs/heads/…` dispatches `pr-checks.yml`, polls, prints jobs and a log head. Requires `DEPOT_TOKEN` or config token. See [`production-readiness.md`](production-readiness.md).
 
+**Flake / tip-red (B8–B10):** on batch CI failure the runner may **re-dispatch once** on the same ref (`ci_retry_started` / `ci_retry_passed` journal lines). Log substrings like “flaky” no longer classify flakes. `sync-host` fills `host.json` `tip_failed_tests` from the target branch’s latest failed Depot run (exact `refs/heads/<target>` + tip SHA).
+
 `coalesce run` auto-syncs host when both configs are set. It constructs a `CommandDispatcher` when `--dry-run=false`: reconcile events still drive the engine; emitted commands run as StartBatch → Depot CI → land (merge includes tested `sha`). Use `--sync-host` and omit `--host` to read `.coalesce/host.json`. Production failures: pass `--failure-workspace` (repo checkout at batch revision) so Depot job rows + logs build a live `BatchBlameCase` via GitHub changed-files.
 
 ## Suggested wiring

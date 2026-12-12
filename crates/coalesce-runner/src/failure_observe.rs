@@ -13,6 +13,7 @@ pub async fn failure_pipeline_from_depot_run(
     engine: &Engine,
     batch: BatchId,
     depot_run_id: &str,
+    tip_failed_tests: &[String],
     workspace: &Path,
 ) -> Result<FailurePipelineResult, FailurePipelineError> {
     use coalesce_connectors::depot::ci_run_id;
@@ -39,6 +40,7 @@ pub async fn failure_pipeline_from_depot_run(
         engine.snapshot(),
         batch,
         &observed,
+        tip_failed_tests,
         Some(workspace),
     )
     .await

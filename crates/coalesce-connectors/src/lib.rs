@@ -10,7 +10,9 @@ pub mod host_view;
 pub mod memory;
 
 pub use depot::{DepotConfig, DepotConnector, JobStatus};
-pub use failure_observation::{observed_from_depot_jobs, ObservedCiFailure};
+pub use failure_observation::{
+    observed_from_depot_jobs, observed_with_retry_pass, ObservedCiFailure,
+};
 pub use github::{GitHubArmedPullRequest, GitHubConfig, GitHubConnector};
 pub use host_view::{
     ci_run_hints_from_journal_lines, ci_run_id_from_depot_host, depot_batch_runs_for_snapshot,

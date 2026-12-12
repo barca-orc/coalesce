@@ -19,9 +19,17 @@ pub async fn blame_case_for_batch<P: PullRequestPort + ?Sized>(
     snapshot: &EngineSnapshot,
     batch: BatchId,
     observed: &ObservedCiFailure,
+    tip_failed_tests: &[String],
     workspace: Option<&Path>,
 ) -> Result<BatchBlameCase, EffectsError> {
-    failure_attribution::build_blame_case_for_batch(pr_port, snapshot, batch, observed, workspace)
+    failure_attribution::build_blame_case_for_batch(
+        pr_port,
+        snapshot,
+        batch,
+        observed,
+        tip_failed_tests,
+        workspace,
+    )
         .await
         .map_err(map_attr_err)
 }

@@ -614,7 +614,29 @@ impl FuzzRun {
                     }
                 }
                 BatchStatus::Passed { .. } => {
-                    if batch.land_dispatched {
+                    if !batch.land_dispatched {
+                        let waiting_land = batch.pull_requests.iter().any(|pr| {
+                            snap.queue.iter().any(|q| {
+                                q.pr == *pr
+                                    && matches!(
+                                        q.status,
+                                        QueueItemStatus::ReadyToLand { batch: bid }
+                                            if bid == batch.id
+                                    )
+                            })
+                        });
+                        if waiting_land {
+                            if snap.land_frozen {
+                                self.push_todo_unique(Todo::LandFreeze(false));
+                            } else if !snap.ci_available {
+                                self.push_todo_unique(Todo::CiAvail(true));
+                            } else if snap.queue_halted {
+                                self.push_todo_unique(Todo::Resume);
+                            } else {
+                                self.push_todo_unique(Todo::Flush);
+                            }
+                        }
+                    } else if batch.land_dispatched {
                         for pr in &batch.pull_requests {
                             let Some(item) = snap.queue.iter().find(|q| q.pr == *pr) else {
                                 continue;
@@ -670,8 +692,12 @@ impl FuzzRun {
                     | QueueItemStatus::ReadyToMerge
                     | QueueItemStatus::InBatch { .. }
                     | QueueItemStatus::ReadyToLand { .. }
+                    | QueueItemStatus::PendingFailure { .. }
             )
         });
+        if snap.bisect.session.is_some() {
+            self.push_todo_unique(Todo::Flush);
+        }
         if open && self.flushes < self.max_flushes && !land_in_flight(&self.land_pending) {
             self.push_todo_unique(Todo::Flush);
         }
@@ -884,7 +910,7 @@ impl FuzzRun {
 
     fn finish_run(&mut self) {
         let (pump_extra, drain) = if self.params.profile == FuzzProfile::Extended {
-            (1_000, 400)
+            (1_000, 800)
         } else {
             (1_000, 2_000)
         };

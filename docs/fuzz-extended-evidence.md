@@ -34,10 +34,11 @@ After drain-priority fixes (unfreeze land / restore CI before flush) and extende
 
 | Symptom | Role |
 |---------|------|
-| `good PR … evicted` | Mix of **expected** extended chaos (force-push, red base) and harness not marking `innocents_may_evict` for all legitimate paths |
-| `stuck in ReadyToLand` | **Harness** not completing merge acks and/or **engine** not dispatching land when the simulator expects progress |
-| `stuck in PendingFailure` | Bisect / pending-failure drain not driven to completion in extended profile |
-| `harness stopped before quiescence` | Random phase or drain hit limits while PRs still open |
+| `stuck in ReadyToLand` | Often land/CI freeze not drained before flush (see seed 10); some seeds still open after `DrainIdle` |
+| `harness stopped before quiescence: DrainIdle` | Drain round budget exhausted with non-terminal queue |
+| `stuck in WaitingForDependencies` | `depends_on` edge while predecessor evicted or never lands |
+| `stuck in PendingFailure` | Bisect probes not fully driven to verdict in extended profile |
+| `good PR … evicted` | Residual paths without `innocents_may_evict` / `dequeued_prs` marking (e.g. red-base without force-push flag) |
 
 **Core path + fixtures** remain the strictest proof (zero failures). Extended fuzz at **85%** is necessary but not sufficient for “no bugs under chaos” — investigate remaining seeds individually.
 

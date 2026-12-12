@@ -1,5 +1,5 @@
 use coalesce_blame::{
-    blame_by_imports, materialize_batch_tree, BatchBlameAnswer, BatchBlameCase,
+    blame_by_imports, materialize_batch_tree, BatchBlameAnswer, BatchBlameCase, FailureClass,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -19,6 +19,48 @@ fn discover_cases() -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+fn failure_class_from_answer_cause(cause: &str) -> FailureClass {
+    match cause {
+        "develop_red" => FailureClass::Base,
+        "flake" => FailureClass::Flake,
+        _ => FailureClass::Real,
+    }
+}
+
+#[test]
+fn failure_classifier_matches_twelve_case_keys() {
+    for case_dir in discover_cases() {
+        let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
+        let case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
+        let answer_json = fs::read_to_string(case_dir.join("answer.json")).expect("answer.json");
+        let answer: BatchBlameAnswer = serde_json::from_str(&answer_json).expect("parse answer");
+
+        let retry_passed = answer.retry.then_some(true);
+
+        for expect in &answer.failures {
+            let got = case
+                .observed
+                .failure_class_for(&expect.failed, retry_passed);
+            let want = failure_class_from_answer_cause(&expect.cause);
+            assert_eq!(
+                got, want,
+                "case {} failure {} cause {}",
+                case.id, expect.failed, expect.cause
+            );
+        }
+        if answer.failures.iter().all(|f| {
+            failure_class_from_answer_cause(&f.cause).rejects_nobody()
+        }) {
+            assert!(
+                answer.reject.is_empty(),
+                "case {}: all signals reject nobody but reject={:?}",
+                case.id,
+                answer.reject
+            );
+        }
+    }
 }
 
 #[test]

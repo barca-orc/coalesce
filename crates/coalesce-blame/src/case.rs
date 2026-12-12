@@ -1,4 +1,6 @@
+use crate::failure_classifier::{ClassifyFailureInput, CiJobObservation, FailureClass};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Deserialize)]
@@ -20,12 +22,35 @@ pub struct PullRequestMeta {
     pub changed_files: Vec<PathBuf>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ObservedFailures {
     #[serde(default)]
     pub develop_failed: Vec<String>,
     #[serde(default)]
     pub batch_failed: Vec<String>,
+    #[serde(default)]
+    pub deterministic: Option<bool>,
+    #[serde(default)]
+    pub solo_on_tip_failed: HashMap<u64, Vec<String>>,
+}
+
+impl ObservedFailures {
+    pub fn classify_signal(
+        &self,
+        failed: &str,
+        retry_passed: Option<bool>,
+    ) -> ClassifyFailureInput {
+        ClassifyFailureInput {
+            batch_failed: true,
+            tip_failed: self.develop_failed.iter().any(|f| f == failed),
+            retry: retry_passed.map(|ok| CiJobObservation { failed: !ok }),
+            deterministic: self.deterministic.unwrap_or(true),
+        }
+    }
+
+    pub fn failure_class_for(&self, failed: &str, retry_passed: Option<bool>) -> FailureClass {
+        crate::failure_classifier::classify_failure(&self.classify_signal(failed, retry_passed))
+    }
 }
 
 #[derive(Debug, Deserialize)]

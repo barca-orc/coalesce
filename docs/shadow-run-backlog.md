@@ -9,7 +9,7 @@ Progress: push **one item at a time** to `main`.
 | 3 | Widen random-order fuzz events | done (harness bounded; extended regression 485/745) |
 | 4 | Reconcile entry point (host view → events) | done |
 | 5 | Land-before-tree in types | done |
-| 6 | Failure classifier (base / flake / real) | |
+| 6 | Failure classifier (base / flake / real) | done |
 | 7 | Blame → probe order | |
 | 8 | 12-case tests assert decision | |
 | 9 | GitHub connector | |

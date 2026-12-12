@@ -1,0 +1,32 @@
+# Catalog #15 — manual reorder changes batch order
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+reorder_queue = { pr = 2, before = 1 }
+
+[[step]]
+flush_batch_formation = true
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "2-then-1" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 2
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"

@@ -136,6 +136,9 @@ mod tests {
             priority: 0,
             integration_deferred: false,
             depends_on: deps.iter().map(|d| PullRequestId(*d)).collect(),
+            lane: String::new(),
+            max_batch_size_override: None,
+            arm_generation: 0,
         }
     }
 

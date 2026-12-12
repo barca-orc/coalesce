@@ -1,0 +1,49 @@
+# Catalog #44 — normal batch can test while a bisect probe is in flight
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+max_parallel_bisect_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "pair" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "red", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "probe-1" }
+
+[[step]]
+enqueue = 5
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "solo-5" }
+
+[[step]]
+batch_ci_passed = { batch = 2 }
+
+[[step]]
+merge_succeeded = 5
+
+[[step]]
+batch_ci_failed = { batch = 1, reason = "pr1 bad", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 3, revision = "probe-2" }
+
+[[step]]
+batch_ci_passed = { batch = 3 }
+
+[[step]]
+merge_succeeded = 2
+
+[expect]
+pr_1 = "evicted"
+pr_2 = "merged"
+pr_5 = "merged"

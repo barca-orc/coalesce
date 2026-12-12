@@ -1,0 +1,47 @@
+# Catalog #12 — high-priority enqueue invalidates lower-priority testing batch
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+hotfix_preempts_testing = true
+hotfix_priority_threshold = 100
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "low" }
+
+[[step]]
+enqueue = { pr = 99, priority = 100 }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "hotfix99+1" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+merge_succeeded = 99
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+flush_batch_formation = true
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "pr2-solo" }
+
+[[step]]
+batch_ci_passed = { batch = 2 }
+
+[[step]]
+merge_succeeded = 2
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"
+pr_99 = "merged"

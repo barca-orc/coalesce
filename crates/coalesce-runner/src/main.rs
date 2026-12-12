@@ -56,6 +56,9 @@ fn main() {
                     integration_deferred: false,
                     prerequisites_met: true,
                     depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
                 })
                 .expect("simulate enqueue");
             println!(

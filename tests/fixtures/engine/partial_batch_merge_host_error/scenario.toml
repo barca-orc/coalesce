@@ -1,0 +1,26 @@
+# Catalog #58 — one PR lands, sibling merge fails on host
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "both" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+merge_failed = { pr = 2, reason = "host rejected merge" }
+
+[expect]
+pr_1 = "merged"
+pr_2 = "evicted"

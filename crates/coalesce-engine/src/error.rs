@@ -11,4 +11,6 @@ pub enum EngineError {
     BatchNotForming(BatchId),
     #[error("invalid transition: {0}")]
     InvalidTransition(String),
+    #[error("re-enqueue blocked for pull request {0} without a new arm generation")]
+    ReenqueueBlocked(PullRequestId),
 }

@@ -98,6 +98,30 @@ fn parse_scenario(path: &Path) -> Scenario {
             .get("pending_failure_depth")
             .and_then(|v| v.as_integer())
             .unwrap_or(0) as u32,
+        min_batch_size: config_table
+            .get("min_batch_size")
+            .and_then(|v| v.as_integer())
+            .unwrap_or(1) as usize,
+        max_parallel_bisect_batches: config_table
+            .get("max_parallel_bisect_batches")
+            .and_then(|v| v.as_integer())
+            .unwrap_or(1) as usize,
+        invalidate_parallel_behind_on_failure: config_table
+            .get("invalidate_parallel_behind_on_failure")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        hotfix_preempts_testing: config_table
+            .get("hotfix_preempts_testing")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        hotfix_priority_threshold: config_table
+            .get("hotfix_priority_threshold")
+            .and_then(|v| v.as_integer())
+            .unwrap_or(100) as u32,
+        block_reenqueue_without_new_arm: config_table
+            .get("block_reenqueue_without_new_arm")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     };
 
     let mut steps = Vec::new();
@@ -162,6 +186,9 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                 integration_deferred: false,
                 prerequisites_met: true,
                 depends_on: vec![],
+                lane: String::new(),
+                arm_generation: 0,
+                max_batch_size_override: None,
             },
             toml::Value::Table(t) => EngineEvent::Enqueue {
                 pr: PullRequestId(t.get("pr").and_then(|p| p.as_integer()).unwrap() as u64),
@@ -183,6 +210,19 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                             .collect()
                     })
                     .unwrap_or_default(),
+                lane: t
+                    .get("lane")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_owned(),
+                arm_generation: t
+                    .get("arm_generation")
+                    .and_then(|v| v.as_integer())
+                    .unwrap_or(0) as u32,
+                max_batch_size_override: t
+                    .get("max_batch_size_override")
+                    .and_then(|v| v.as_integer())
+                    .map(|n| n as usize),
             },
             _ => panic!("invalid enqueue step"),
         };
@@ -190,8 +230,16 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
     if table.contains_key("flush_batch_formation") {
         return EngineEvent::FlushBatchFormation;
     }
-    if table.contains_key("formation_deadline_elapsed") {
-        return EngineEvent::FormationDeadlineElapsed;
+    if let Some(v) = table.get("formation_deadline_elapsed") {
+        let force = match v {
+            toml::Value::Boolean(b) => *b,
+            toml::Value::Table(t) => t
+                .get("force_partial")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(true),
+            _ => true,
+        };
+        return EngineEvent::FormationDeadlineElapsed { force_partial: force };
     }
     if let Some(v) = table.get("batch_tree_conflict") {
         let t = v.as_table().unwrap();
@@ -218,8 +266,28 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
         return EngineEvent::ResumeQueue;
     }
     if let Some(v) = table.get("set_land_freeze") {
-        return EngineEvent::SetLandFreeze {
-            frozen: v.as_bool().unwrap_or(true),
+        return match v {
+            toml::Value::Boolean(frozen) => EngineEvent::SetLandFreeze {
+                frozen: *frozen,
+                merge_priority_gte: None,
+                land_without_retest: false,
+            },
+            toml::Value::Table(t) => EngineEvent::SetLandFreeze {
+                frozen: t.get("frozen").and_then(|b| b.as_bool()).unwrap_or(true),
+                merge_priority_gte: t
+                    .get("merge_priority_gte")
+                    .and_then(|n| n.as_integer())
+                    .map(|n| n as u32),
+                land_without_retest: t
+                    .get("land_without_retest")
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(false),
+            },
+            _ => EngineEvent::SetLandFreeze {
+                frozen: true,
+                merge_priority_gte: None,
+                land_without_retest: false,
+            },
         };
     }
     if let Some(v) = table.get("set_ci_available") {
@@ -284,15 +352,54 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
             reason: t.get("reason").and_then(|r| r.as_str()).unwrap().to_owned(),
         };
     }
+    if let Some(v) = table.get("batch_revision_empty") {
+        let t = v.as_table().unwrap();
+        return EngineEvent::BatchRevisionEmpty {
+            batch: coalesce_engine::BatchId(
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+            ),
+            drop_pr: PullRequestId(
+                t.get("drop_pr").and_then(|p| p.as_integer()).unwrap() as u64,
+            ),
+            reason: t
+                .get("reason")
+                .and_then(|r| r.as_str())
+                .unwrap_or("duplicate change")
+                .to_owned(),
+        };
+    }
+    if let Some(v) = table.get("batch_ci_timed_out") {
+        let t = v.as_table().unwrap();
+        return EngineEvent::BatchCiTimedOut {
+            batch: coalesce_engine::BatchId(
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+            ),
+            reason: t.get("reason").and_then(|r| r.as_str()).unwrap().to_owned(),
+        };
+    }
+    if let Some(v) = table.get("reorder_queue") {
+        let t = v.as_table().unwrap();
+        return EngineEvent::ReorderQueue {
+            pr: PullRequestId(t.get("pr").and_then(|p| p.as_integer()).unwrap() as u64),
+            before: PullRequestId(
+                t.get("before").and_then(|p| p.as_integer()).unwrap() as u64,
+            ),
+        };
+    }
     if let Some(v) = table.get("target_branch_advanced") {
-        let revision = v
-            .as_table()
-            .and_then(|t| t.get("revision"))
+        let t = v.as_table();
+        let revision = t
+            .and_then(|tbl| tbl.get("revision"))
             .and_then(|r| r.as_str())
             .unwrap_or("unknown")
             .to_owned();
+        let force = t
+            .and_then(|tbl| tbl.get("force"))
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false);
         return EngineEvent::TargetBranchAdvanced {
             revision: Revision(revision),
+            force,
         };
     }
     panic!("unsupported step: {table:?}");

@@ -42,6 +42,15 @@ pub struct QueueItem {
     /// Zuul-style `Depends-On` edges: this PR must land after these PRs (catalog #19–20).
     #[serde(default)]
     pub depends_on: Vec<PullRequestId>,
+    /// Logical merge lane; batches never mix lanes (catalog #13).
+    #[serde(default)]
+    pub lane: String,
+    /// When `Some(1)`, PR is always tested in a solo batch (catalog #24).
+    #[serde(default)]
+    pub max_batch_size_override: Option<usize>,
+    /// Must increase after eviction to re-enqueue unchanged code (catalog #47).
+    #[serde(default)]
+    pub arm_generation: u32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -65,4 +74,7 @@ pub struct Batch {
     /// When true, `fill_forming_batch` must not add more PRs (start already emitted).
     #[serde(default)]
     pub formation_closed: bool,
+    /// Bisect probe batches use separate CI capacity (catalog #44).
+    #[serde(default)]
+    pub is_bisect_probe: bool,
 }

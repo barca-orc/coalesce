@@ -1,0 +1,26 @@
+# Catalog #23 — PR becomes empty after earlier changes land
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_empty = { batch = 0, drop_pr = 2, reason = "duplicate diff" }
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "solo-1" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"
+pr_2 = "evicted"

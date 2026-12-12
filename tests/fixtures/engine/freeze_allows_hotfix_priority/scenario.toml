@@ -1,0 +1,38 @@
+# Catalog #62 — freeze blocks merge except hotfix priority
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+set_land_freeze = { frozen = true, merge_priority_gte = 100 }
+
+[[step]]
+enqueue = { pr = 1, priority = 0 }
+
+[[step]]
+enqueue = { pr = 99, priority = 100 }
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "hotfix" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 99
+
+[[step]]
+set_land_freeze = false
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "normal" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"
+pr_99 = "merged"

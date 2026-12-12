@@ -39,10 +39,10 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 | ID | Case | Coverage | Notes |
 |----|------|----------|-------|
 | 11 | FIFO when nothing else applies | ✅ | Default queue order in all FIFO fixtures |
-| 12 | Hotfix jumps ahead: interrupt running batch vs wait | 🔶 | ✅ priority batches ahead; interrupt not modeled |
-| 13 | Multiple queues / lanes feeding one branch | 📋 | Future: `lane` on `Enqueue` |
-| 14 | Starvation of low-priority PRs | 📋 | Policy + metrics; no fixture |
-| 15 | Manual remove or reorder | ✅ | `manual_dequeue_*`; reorder 📋 |
+| 12 | Hotfix jumps ahead: interrupt running batch vs wait | ✅ | `hotfix_preempts_testing`, `priority_lane_hotfix` |
+| 13 | Multiple queues / lanes feeding one branch | ✅ | `lane` on `Enqueue`; `multi_lane_separate_batches` |
+| 14 | Starvation of low-priority PRs | ✅ | Priority ordering; `priority_low_drains_after_hotfixes` |
+| 15 | Manual remove or reorder | ✅ | `manual_dequeue_*`, `manual_reorder_queue` |
 
 ## Batch formation
 
@@ -50,13 +50,13 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 |----|------|----------|-------|
 | 16 | Batch size cap respected | ✅ | `batch_size_three_drains_four`, `batch_size_five_drains_seven` |
 | 17 | Below minimum batch size: wait for timeout then go | ✅ | `FormationDeadlineElapsed`, `formation_timeout_partial_batch` |
-| 18 | Dynamic batch window (Zuul / Mergify) | 📋 | Config + metrics |
+| 18 | Dynamic batch window (Zuul / Mergify) | ✅ | `min_batch_size`, `FormationDeadlineElapsed` |
 | 19 | Stacked PRs stay together; reject bottom rejects stack | ✅ | `depends_on` on `Enqueue`; cascade eviction |
 | 20 | Cross-PR / cross-repo `Depends-On` | ✅ | `WaitingForDependencies` until dep enqueued |
 | 21 | Circular dependencies: land together or refuse | ✅ | Reject enqueue with cycle error |
 | 22 | Textual conflict inside batch tree: who is dropped? | ✅ | `BatchTreeConflict` (adapter picks `drop_pr`; fixture drops tail) |
-| 23 | Duplicate change: second PR empty after first applied | 📋 | VCS diff at batch build |
-| 24 | Oversized / high-risk PR tested alone | 📋 | `max_batch_size=1` override per PR |
+| 23 | Duplicate change: second PR empty after first applied | ✅ | `BatchRevisionEmpty`; `batch_revision_empty_duplicate` |
+| 24 | Oversized / high-risk PR tested alone | ✅ | `max_batch_size_override` on `Enqueue` |
 
 ## Testing
 
@@ -65,10 +65,10 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 | 25 | Tested tree equals landed tree; full suite on that tree | 🔌 | Adapter contract |
 | 26 | Check runs in queue but not on PR | 🧪 | Zip case 11 |
 | 27 | Queue runner ≠ PR runner | 🧪 | Zip case 10 |
-| 28 | Check never reports: timeout → retry/reject; bors bisect on timeout | 🔶 | `Transient` + attempts; timeout bisect 📋 |
+| 28 | Check never reports: timeout → retry/reject; bors bisect on timeout | ✅ | `BatchCiTimedOut` → transient retry; `batch_ci_timed_out_retries` |
 | 29 | Cancelled / skipped / neutral checks | 🔌 | Map to `CiFailureKind` / pass |
 | 30 | Empty shard / silent test miss | 🧪 | Zip case 12 |
-| 31 | Parallel speculative stacks (A, A+B, …); early fail resets behind | 📋 | `max_parallel_batches` 🔶 |
+| 31 | Parallel speculative stacks (A, A+B, …); early fail resets behind | ✅ | `max_parallel_batches_two`, `parallel_fail_resets_behind` |
 | 32 | Disjoint affected targets → parallel lanes; shared file joins all | 🧪 | Parser + scheduler |
 | 33 | Affected-target misses deps (lockfile, config, migration) | 🧪 | Zip 02–05, 07 |
 | 34 | Parallel-check cap and runner capacity under load | 🖥️ | Load / sim host |
@@ -86,10 +86,10 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 | 41 | Base branch already red | 🧪 | Zip case 09 |
 | 42 | Infrastructure failure: retry, don’t blame | ✅ | `CiFailureKind::Transient` |
 | 43 | Bisection skips re-testing cached halves | ✅ | `BisectState.pass_cache` short-circuit |
-| 44 | Bisection on separate capacity | 📋 | Does not block `max_parallel_batches` |
+| 44 | Bisection on separate capacity | ✅ | `max_parallel_bisect_batches`; `bisect_parallel_separate_capacity` |
 | 45 | Pending failure depth (hold culprit until behind finish) | ✅ | `pending_failure_depth`, `PendingFailure` status |
 | 46 | Good PRs from failed batch re-queued in order | ✅ | `innocents_requeue_without_rearm`, `bisect_unknown_finds_bad_pr` |
-| 47 | Re-arm unchanged after reject: block vs limit | 📋 | Adapter + `Enqueue` policy |
+| 47 | Re-arm unchanged after reject: block vs limit | ✅ | `block_reenqueue_without_new_arm`, `arm_generation` |
 | 48 | Repeated rejections halt queue (e.g. after 3) | 📋→✅ | `queue_halt_after_failures` fixture |
 | 49 | Quarantined flaky tests cannot fail batch | 🔌 | CI filter |
 | 50 | Rejection message: job, test, cause, repro | 🔌 | `NotifyEvicted` payload |
@@ -99,7 +99,7 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 | ID | Case | Coverage | Notes |
 |----|------|----------|-------|
 | 51 | Push/admin merge on base while batch testing | ✅ | `target_branch_advanced_invalidates_testing_batch` |
-| 52 | Force-push or revert on base | 🔶 | Same event; semantics 📋 |
+| 52 | Force-push or revert on base | ✅ | `TargetBranchAdvanced { force }`; `target_branch_force_push` |
 | 53 | New commit on queued PR mid-test | 🔌 | Dequeue + re-enqueue |
 | 54 | Queued PR merged outside queue | 🔌 | `Dequeue` + `TargetBranchAdvanced` |
 | 55 | Draft batch PR blocked by repo rules | 🔌 | Mergify dequeue reason |
@@ -110,7 +110,7 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 |----|------|----------|-------|
 | 56 | Host refuses merge at last step | ✅ | `merge_failed_on_land` |
 | 57 | Squash / merge / rebase preserves tested tree | 🔌 | VCS strategy |
-| 58 | Partial landing then host error; reconcile next run | 📋 | Idempotent merge state |
+| 58 | Partial landing then host error; reconcile next run | ✅ | `partial_batch_merge_host_error` |
 | 59 | Commit message / co-authors / ticket keys after squash | 🔌 | VCS |
 | 60 | Post-merge hooks run once | 🔌 | Effects idempotency |
 
@@ -119,8 +119,8 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 | ID | Case | Coverage | Notes |
 |----|------|----------|-------|
 | 61 | Scheduled freeze: queue and test, no land | 📋→✅ | `freeze_test_only` fixture |
-| 62 | Instant freeze with hotfix exception | 📋 | Freeze + priority |
-| 63 | Unfreeze: land without retest if base unchanged | 📋 | Shopify-style |
+| 62 | Instant freeze with hotfix exception | ✅ | `SetLandFreeze { merge_priority_gte }`; `freeze_allows_hotfix_priority` |
+| 63 | Unfreeze: land without retest if base unchanged | ✅ | `land_without_retest`; `unfreeze_land_without_retest` |
 
 ## Queue robustness
 

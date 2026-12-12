@@ -1,0 +1,30 @@
+# Catalog #18 — min batch size delays deadline flush until full
+[config]
+max_batch_size = 3
+min_batch_size = 2
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+formation_deadline_elapsed = { force_partial = false }
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "pair" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+merge_succeeded = 2
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"

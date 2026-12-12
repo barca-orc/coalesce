@@ -1,0 +1,45 @@
+# Catalog #14 — low priority eventually batches after higher-priority work
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+enqueue = { pr = 1, priority = 0 }
+
+[[step]]
+enqueue = { pr = 10, priority = 50 }
+
+[[step]]
+enqueue = { pr = 11, priority = 50 }
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "pr10" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 10
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "pr11" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+merge_succeeded = 11
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "pr1" }
+
+[[step]]
+batch_ci_passed = { batch = 2 }
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"
+pr_10 = "merged"
+pr_11 = "merged"

@@ -15,6 +15,12 @@ pub enum EngineEvent {
         prerequisites_met: bool,
         #[serde(default)]
         depends_on: Vec<PullRequestId>,
+        #[serde(default)]
+        lane: String,
+        #[serde(default)]
+        arm_generation: u32,
+        #[serde(default)]
+        max_batch_size_override: Option<usize>,
     },
     /// PR became eligible after checks / approval (catalog #1).
     PrerequisitesMet {
@@ -22,10 +28,20 @@ pub enum EngineEvent {
     },
     /// Start CI on the current forming batch even if below `max_batch_size`.
     FlushBatchFormation,
-    /// Effects timer fired while waiting for more PRs to fill a batch (catalog #17).
-    FormationDeadlineElapsed,
+    /// Effects timer fired while waiting for more PRs to fill a batch (catalog #17–18).
+    FormationDeadlineElapsed {
+        /// When true, flush even below `min_batch_size`.
+        #[serde(default)]
+        force_partial: bool,
+    },
     /// Speculative merge tree could not include `drop_pr`; later PR stays queued (catalog #22).
     BatchTreeConflict {
+        batch: BatchId,
+        drop_pr: PullRequestId,
+        reason: String,
+    },
+    /// VCS applied earlier PRs and `drop_pr` is empty (catalog #23).
+    BatchRevisionEmpty {
         batch: BatchId,
         drop_pr: PullRequestId,
         reason: String,
@@ -33,6 +49,11 @@ pub enum EngineEvent {
     Dequeue {
         pr: PullRequestId,
         reason: String,
+    },
+    /// Move `pr` to sit immediately before `before` (catalog #15).
+    ReorderQueue {
+        pr: PullRequestId,
+        before: PullRequestId,
     },
     /// Effect layer finished creating the speculative merge revision.
     BatchRevisionReady {
@@ -48,6 +69,11 @@ pub enum EngineEvent {
         #[serde(default)]
         kind: CiFailureKind,
     },
+    /// CI never reported before deadline (catalog #28).
+    BatchCiTimedOut {
+        batch: BatchId,
+        reason: String,
+    },
     MergeSucceeded {
         pr: PullRequestId,
     },
@@ -58,12 +84,18 @@ pub enum EngineEvent {
     /// Target branch moved forward (e.g. external merge); engine may rebase batches.
     TargetBranchAdvanced {
         revision: Revision,
+        #[serde(default)]
+        force: bool,
     },
     /// Clear halt after repeated batch failures (catalog #48).
     ResumeQueue,
-    /// When true, batches may test but must not merge (catalog #61).
+    /// When true, batches may test but must not merge (catalog #61–62, #63).
     SetLandFreeze {
         frozen: bool,
+        #[serde(default)]
+        merge_priority_gte: Option<u32>,
+        #[serde(default)]
+        land_without_retest: bool,
     },
     /// When false, pause new batches and CI retries (catalog #67).
     SetCiAvailable {

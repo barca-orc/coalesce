@@ -1,0 +1,17 @@
+# Catalog #52 — force push on base evicts the queue
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+target_branch_advanced = { revision = "develop-force", force = true }
+
+[expect]
+pr_1 = "evicted"
+pr_2 = "evicted"

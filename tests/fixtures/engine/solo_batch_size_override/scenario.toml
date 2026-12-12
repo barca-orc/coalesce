@@ -1,0 +1,35 @@
+# Catalog #24 — per-PR override forces solo batch
+[config]
+max_batch_size = 3
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = { pr = 2, max_batch_size_override = 1 }
+
+[[step]]
+flush_batch_formation = true
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "solo-risky" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "solo-1" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+merge_succeeded = 2
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"

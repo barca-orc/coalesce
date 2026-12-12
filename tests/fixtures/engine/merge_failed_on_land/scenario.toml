@@ -1,0 +1,18 @@
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "green-ci" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_failed = { pr = 1, reason = "merge conflict" }
+
+[expect]
+pr_1 = "evicted"

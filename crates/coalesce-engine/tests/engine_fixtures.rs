@@ -42,6 +42,7 @@ struct Scenario {
 #[derive(Debug)]
 struct Expectation {
     pr_status: Vec<(u64, String)>,
+    queue_len: Option<usize>,
 }
 
 fn parse_policy(value: &str) -> BatchFailurePolicy {
@@ -91,7 +92,12 @@ fn parse_scenario(path: &Path) -> Scenario {
 
     let expect_table = doc.get("expect").expect("expect").as_table().unwrap();
     let mut pr_status = Vec::new();
+    let mut queue_len = None;
     for (key, value) in expect_table {
+        if key == "queue_len" {
+            queue_len = Some(value.as_integer().expect("queue_len") as usize);
+            continue;
+        }
         let pr = key
             .strip_prefix("pr_")
             .unwrap_or_else(|| panic!("expect key must be pr_<id>, got {key}"))
@@ -103,7 +109,10 @@ fn parse_scenario(path: &Path) -> Scenario {
     Scenario {
         config,
         steps,
-        expect: Expectation { pr_status },
+        expect: Expectation {
+            pr_status,
+            queue_len,
+        },
     }
 }
 
@@ -166,6 +175,24 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
             pr: PullRequestId(pr as u64),
         };
     }
+    if let Some(v) = table.get("merge_failed") {
+        let t = v.as_table().unwrap();
+        return EngineEvent::MergeFailed {
+            pr: PullRequestId(t.get("pr").and_then(|p| p.as_integer()).unwrap() as u64),
+            reason: t.get("reason").and_then(|r| r.as_str()).unwrap().to_owned(),
+        };
+    }
+    if let Some(v) = table.get("target_branch_advanced") {
+        let revision = v
+            .as_table()
+            .and_then(|t| t.get("revision"))
+            .and_then(|r| r.as_str())
+            .unwrap_or("unknown")
+            .to_owned();
+        return EngineEvent::TargetBranchAdvanced {
+            revision: Revision(revision),
+        };
+    }
     panic!("unsupported step: {table:?}");
 }
 
@@ -203,6 +230,9 @@ fn run_scenario(path: &Path, scenario: Scenario) {
             expected.as_str(),
             "{path:?} PR {pr} status mismatch (full: {status:?})"
         );
+    }
+    if let Some(len) = scenario.expect.queue_len {
+        assert_eq!(snapshot.queue.len(), len, "{path:?} queue length mismatch");
     }
 }
 

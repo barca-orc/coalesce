@@ -89,7 +89,9 @@ impl Engine {
             EngineEvent::Enqueue { pr } => self.enqueue(pr)?,
             EngineEvent::FlushBatchFormation => self.flush_batch_formation(&mut commands)?,
             EngineEvent::Dequeue { pr, reason } => {
-                self.detach_from_forming_batch(pr);
+                if !self.dequeue_from_testing_batch(pr) {
+                    self.detach_from_forming_batch(pr);
+                }
                 self.evict(pr, reason.clone())?;
                 commands.push(EngineCommand::NotifyEvicted { pr, reason });
             }
@@ -110,7 +112,7 @@ impl Engine {
                 self.evict(pr, reason)?;
             }
             EngineEvent::TargetBranchAdvanced { .. } => {
-                // TODO: invalidate in-flight batches when semantics are defined in tests.
+                self.invalidate_testing_batches();
             }
         }
 
@@ -131,6 +133,64 @@ impl Engine {
             status: QueueItemStatus::Pending,
         });
         Ok(())
+    }
+
+    /// Dequeue during CI: cancel the testing batch; other PRs return to `Pending`.
+    fn dequeue_from_testing_batch(&mut self, pr: PullRequestId) -> bool {
+        let batch_id = self.inner.batches.iter().find_map(|b| {
+            if matches!(b.status, BatchStatus::Testing { .. }) && b.pull_requests.contains(&pr) {
+                Some(b.id)
+            } else {
+                None
+            }
+        });
+        let Some(batch_id) = batch_id else {
+            return false;
+        };
+
+        let prs = self.batch_pull_requests(batch_id);
+        if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
+            batch.status = BatchStatus::Failed {
+                reason: "pull request dequeued during batch ci".into(),
+            };
+        }
+        for p in prs {
+            if p == pr {
+                continue;
+            }
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == p) {
+                item.status = QueueItemStatus::Pending;
+            }
+        }
+        true
+    }
+
+    /// Stale speculative CI when `develop` moves (A7).
+    fn invalidate_testing_batches(&mut self) {
+        let testing_ids: Vec<BatchId> = self
+            .inner
+            .batches
+            .iter()
+            .filter(|b| matches!(b.status, BatchStatus::Testing { .. }))
+            .map(|b| b.id)
+            .collect();
+
+        for batch_id in testing_ids {
+            let prs = self.batch_pull_requests(batch_id);
+            if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
+                batch.status = BatchStatus::Failed {
+                    reason: "target branch advanced".into(),
+                };
+            }
+            for p in prs {
+                if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == p) {
+                    match item.status {
+                        QueueItemStatus::Merged | QueueItemStatus::Evicted { .. } => {}
+                        _ => item.status = QueueItemStatus::Pending,
+                    }
+                }
+            }
+        }
     }
 
     /// Remove a PR from an open forming batch (e.g. manual dequeue before `StartBatch`).

@@ -52,6 +52,14 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 ## A7 — Target branch moves
 
-**Assumption:** Not fully specified. In-flight batches should be invalidated when `develop` advances (`TargetBranchAdvanced`).
+**Assumption:** When the target branch advances, any batch in **`Testing`** is stale. Affected PRs return to **`Pending`** and are re-batched on the new base via normal formation (not evicted).
 
-**Engine impact:** Event exists; invalidation logic is TODO until a fixture defines expected behavior.
+**Reality:** Some systems evict on base bump; others auto-rebase in place.
+
+**Engine impact:** `TargetBranchAdvanced` marks testing batches `Failed` with reason `target branch advanced` and resets queue items to `Pending`. `Forming` batches are unchanged until we add a fixture that requires otherwise.
+
+## A8 — Dequeue while in batch
+
+**Forming:** PR is removed from the forming batch (`detach_from_forming_batch`); empty forming batches are dropped.
+
+**Testing (cancel-batch policy):** Dequeuing one PR fails the batch; other PRs in that batch return to `Pending`; dequeued PR is evicted.

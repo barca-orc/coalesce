@@ -1,0 +1,24 @@
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "stale-spec" }
+
+[[step]]
+target_branch_advanced = { revision = "develop-new-tip" }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "fresh-spec" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"

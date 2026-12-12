@@ -74,7 +74,7 @@ Standard merge-queue cases to drive **fixture TOMLs** under `tests/fixtures/engi
 | **When** | Solo batch → `BatchCiFailed { kind: Unknown }` |
 | **Then** | PR `evicted`; queue can start next pending PR if any. |
 
-### `interaction_head_solo_also_fails` 📋 P1
+### `interaction_head_solo_also_fails` ✅ P1
 
 | | |
 |--|--|
@@ -96,15 +96,23 @@ Standard merge-queue cases to drive **fixture TOMLs** under `tests/fixtures/engi
 | **When** | `Enqueue(1)` → `Dequeue(1, reason)` before batch starts |
 | **Then** | PR `evicted`; no `StartBatch` if formation empty / no other PRs. |
 
-### `manual_dequeue_in_batch` 📋 P1
+### `manual_dequeue_in_forming_batch` ✅ P1
 
 | | |
 |--|--|
-| **Story** | PR leaves queue while `InBatch` (label removed, draft converted, etc.). |
-| **Assumptions** | Need policy: cancel whole batch vs remove one PR and rebuild batch |
-| **Then** | **Spec TBD** — record two variants: `cancel_batch` vs `reform_batch`. |
+| **Story** | PR removed while batch is still `Forming` (reform: drop PR, continue with remainder). |
+| **Assumptions** | A8 |
+| **Fixture** | `manual_dequeue_in_forming_batch` |
 
-### `duplicate_enqueue_idempotent` 📋 P1
+### `manual_dequeue_in_testing_cancel_batch` ✅ P1
+
+| | |
+|--|--|
+| **Story** | PR removed while batch is `Testing`; batch cancelled, siblings return to `Pending`. |
+| **Assumptions** | A8 (cancel-batch) |
+| **Fixture** | `manual_dequeue_in_testing_cancel_batch` |
+
+### `duplicate_enqueue_idempotent` ✅ P1
 
 | | |
 |--|--|
@@ -115,17 +123,17 @@ Standard merge-queue cases to drive **fixture TOMLs** under `tests/fixtures/engi
 
 ## P1 — Target branch & lifecycle
 
-### `target_branch_advanced_invalidates_testing_batch` 📋 P1
+### `target_branch_advanced_invalidates_testing_batch` ✅ P1
 
 | | |
 |--|--|
 | **Story** | Another commit lands on `develop` while a batch is in `Testing` (external merge, admin push, or previous PR merged outside engine). |
 | **Assumptions** | A7 |
 | **When** | Batch testing → `TargetBranchAdvanced` |
-| **Then** | **Spec TBD:** batch `Failed` or cancelled; PRs return to `Pending` or evicted with “base changed”; emit new `StartBatch` on new base. |
+| **Then** | Testing batch `Failed`; PRs `Pending`; new `StartBatch` after `maybe_start_batch` (see A7). |
 | **Why first among P1** | ubiquitous in real GitHub; engine must not merge on stale speculative SHAs. |
 
-### `merge_then_drain_queue` 📋 P1
+### `merge_then_drain_queue` ✅ P1
 
 | | |
 |--|--|
@@ -133,7 +141,7 @@ Standard merge-queue cases to drive **fixture TOMLs** under `tests/fixtures/engi
 | **When** | Solo or batch merge success → `MergeSucceeded(1)` + `TargetBranchAdvanced` (or implicit base bump) |
 | **Then** | PR 2 eventually gets new speculative batch; document coupling to A7. |
 
-### `merge_failed_on_land` 📋 P1
+### `merge_failed_on_land` ✅ P1
 
 | | |
 |--|--|
@@ -145,7 +153,7 @@ Standard merge-queue cases to drive **fixture TOMLs** under `tests/fixtures/engi
 
 ## P1 — Concurrency & capacity
 
-### `max_batch_size_one_serial` 📋 P1
+### `max_batch_size_one_serial` ✅ P1
 
 | | |
 |--|--|

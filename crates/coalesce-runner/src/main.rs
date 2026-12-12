@@ -9,12 +9,17 @@ use coalesce_runner::{host_sync, replay, run_loop, state_store};
 use host_sync::sync_host as sync_host_view;
 use replay::scoreboard_from_store;
 use coalesce_runner::run_budget::{run_single_tick, run_until_budget, RunBudgetConfig};
+use coalesce_runner::write_mode::RunWriteMode;
 use run_loop::{HostObserve, HostRuntime, RunOptions};
 use state_store::{load_host_file, StateStore};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "coalesce", about = "Open-source merge queue engine")]
+#[command(
+    name = "coalesce",
+    about = "Open-source merge queue engine",
+    version,
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -51,6 +56,12 @@ enum Commands {
         sync_host: bool,
         #[arg(long, default_value_t = true)]
         dry_run: bool,
+        /// Read batch-queue CI refs and run blame; no merge, comment, or disarm writes.
+        #[arg(long, conflicts_with = "dry_run")]
+        shadow: bool,
+        /// Dispatch coalesce batch CI only; skip land and eviction side effects.
+        #[arg(long, conflicts_with = "dry_run")]
+        shadow_simulate: bool,
         #[arg(long, default_value_t = true)]
         flake_redispatch: bool,
         /// Wall-clock budget; `0` runs a single tick (default).
@@ -137,15 +148,28 @@ fn main() {
             failure_workspace,
             sync_host,
             dry_run,
+            shadow,
+            shadow_simulate,
             flake_redispatch,
             budget_secs,
             poll_interval_secs,
         } => {
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             let store = StateStore::new(&state_dir);
+            let write_mode =
+                RunWriteMode::from_flags(dry_run, shadow, shadow_simulate);
+            let shadow_observe = write_mode == RunWriteMode::ShadowObserve;
             let host_path = host.clone().unwrap_or_else(|| store.host_path());
-            let auto_sync = github_config.is_some() && depot_config.is_some();
-            let sync_before_tick = sync_host || auto_sync || budget_secs > 0;
+            let auto_sync = github_config.is_some()
+                && (depot_config.is_some()
+                    || github_config.as_ref().is_some_and(|p| {
+                        std::fs::read_to_string(p)
+                            .ok()
+                            .and_then(|t| serde_json::from_str::<coalesce_connectors::GitHubConfig>(&t).ok())
+                            .and_then(|c| c.ci_workflow)
+                            .is_some()
+                    }));
+            let sync_before_tick = sync_host || auto_sync || budget_secs > 0 || shadow_observe;
             if sync_before_tick && budget_secs == 0 {
                 let gh_cfg = github_config
                     .as_ref()
@@ -154,39 +178,48 @@ fn main() {
                     &store,
                     gh_cfg,
                     depot_config.as_deref(),
+                    shadow_observe,
                 ))
                 .expect("sync host");
             }
             let mut host_runtime = None;
             let mut host_observe = None;
-            if let (Some(gh_path), Some(depot_path)) = (&github_config, &depot_config) {
+            if let Some(gh_path) = &github_config {
                 let gh_text = std::fs::read_to_string(gh_path).expect("github config");
                 let gh_cfg: coalesce_connectors::GitHubConfig =
                     serde_json::from_str(&gh_text).expect("parse github config");
                 let github =
-                    coalesce_connectors::GitHubConnector::new(gh_cfg).expect("github");
-                let depot_text = std::fs::read_to_string(depot_path).expect("depot config");
-                let depot_cfg: coalesce_connectors::DepotConfig =
-                    serde_json::from_str(&depot_text).expect("parse depot config");
-                let depot =
-                    coalesce_connectors::DepotConnector::new(depot_cfg).expect("depot");
+                    coalesce_connectors::GitHubConnector::new(gh_cfg.clone()).expect("github");
+                let depot = depot_config.as_ref().map(|depot_path| {
+                    let depot_text = std::fs::read_to_string(depot_path).expect("depot config");
+                    let depot_cfg: coalesce_connectors::DepotConfig =
+                        serde_json::from_str(&depot_text).expect("parse depot config");
+                    coalesce_connectors::DepotConnector::new(depot_cfg).expect("depot")
+                });
                 host_observe = Some(HostObserve::new(github.clone(), depot.clone()));
-                if !dry_run {
-                    host_runtime = Some(HostRuntime::new(github, depot));
+                if matches!(write_mode, RunWriteMode::Live | RunWriteMode::ShadowSimulate) {
+                    host_runtime = Some(if let Some(depot) = depot {
+                        HostRuntime::with_depot(github, depot)
+                    } else if gh_cfg.ci_workflow.is_some() {
+                        HostRuntime::with_github_actions(github)
+                    } else {
+                        panic!("--github-config needs --depot-config or ci_workflow for live runs");
+                    });
                 }
             }
             let opts = RunOptions {
-                dry_run,
+                write_mode,
                 failure_fixture: failure_fixture.as_deref(),
                 failure_workspace: failure_workspace.as_deref(),
-                flake_redispatch,
+                flake_redispatch: write_mode == RunWriteMode::Live && flake_redispatch,
             };
             if budget_secs > 0 {
                 let gh_cfg_path = github_config.clone();
                 let depot_cfg_path = depot_config.clone();
                 let store_ref = &store;
                 let host_path_loop = host_path.clone();
-                let do_sync = sync_host || auto_sync;
+                let do_sync = sync_host || auto_sync || shadow_observe;
+                let shadow_loop = shadow_observe;
                 let summary = rt
                     .block_on(run_until_budget(
                         &store,
@@ -210,7 +243,7 @@ fn main() {
                                                 .into(),
                                         )
                                     })?;
-                                    sync_host_view(store, &gh, dep.as_deref())
+                                    sync_host_view(store, &gh, dep.as_deref(), shadow_loop)
                                         .await
                                         .map_err(|e| {
                                             coalesce_runner::run_loop::RunLoopError::HostSync(
@@ -276,6 +309,7 @@ fn main() {
                 &store,
                 &github_config,
                 depot_config.as_deref(),
+                false,
             ))
             .expect("sync host");
             println!("wrote {}", store.host_path().display());

@@ -1,0 +1,11 @@
+{
+  "owner": "ExSidius",
+  "repo": "coalesce",
+  "target_branch": "main",
+  "armed_label": null,
+  "armed_auto_merge": true,
+  "batch_ref_prefix": "coalesce/batch-",
+  "tested_status_context": "coalesce / tested",
+  "disarm_auto_merge_on_evict": true,
+  "ci_workflow": "coalesce-merge-queue-ci.yml"
+}

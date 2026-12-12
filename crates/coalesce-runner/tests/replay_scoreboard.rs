@@ -2,6 +2,7 @@ use coalesce_engine::reconcile::{HostBatchRun, HostReconcileView, HostSuiteState
 use coalesce_engine::{BatchId, CiFailureKind, EngineEvent, PullRequestId, Revision};
 use coalesce_runner::replay::scoreboard_from_store;
 use coalesce_runner::run_loop::{run_tick, RunOptions};
+use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
 use std::path::PathBuf;
 
@@ -57,7 +58,7 @@ fn replay_counts_classify_and_decide_journal_lines() {
             &store,
             &host,
             &RunOptions {
-                dry_run: true,
+                write_mode: RunWriteMode::DryRun,
                 failure_fixture: Some(fixture.as_path()),
                 failure_workspace: None,
                 flake_redispatch: true,

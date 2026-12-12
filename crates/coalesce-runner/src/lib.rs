@@ -14,4 +14,7 @@ pub mod host_sync;
 pub mod replay;
 pub mod run_loop;
 pub mod run_budget;
+pub mod write_mode;
+mod host_ci;
+pub use host_ci::HostCi;
 pub mod state_store;

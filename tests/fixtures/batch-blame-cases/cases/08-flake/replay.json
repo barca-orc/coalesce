@@ -1,0 +1,4 @@
+{
+  "no_fix": true,
+  "notes": "Flake registry case: retry everyone, reject nobody."
+}

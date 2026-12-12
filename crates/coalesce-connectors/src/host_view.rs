@@ -215,17 +215,13 @@ pub async fn host_reconcile_view_with_depot(
     snapshot: Option<&EngineSnapshot>,
     journal_ci_started_details: &[serde_json::Value],
     depot: &DepotConnector,
+    batch_ref_prefix: &str,
 ) -> Result<HostReconcileView, EffectsError> {
     let mut view = host_reconcile_view_from_github(github).await?;
     if let Some(snap) = snapshot {
         let hints = ci_run_hints_from_journal_lines(journal_ci_started_details);
-        view.batch_runs = depot_batch_runs_for_snapshot(
-            snap,
-            &github_cfg.batch_ref_prefix,
-            &hints,
-            depot,
-        )
-        .await?;
+        view.batch_runs = depot_batch_runs_for_snapshot(snap, batch_ref_prefix, &hints, depot)
+            .await?;
     }
     view.tip_failed_tests = tip_failed_tests_for_target(
         depot,
@@ -246,7 +242,81 @@ pub fn depot_run_id_for_batch(host: &HostReconcileView, batch: BatchId) -> Optio
 
 /// Normalize to engine [`CiRunId`] storage form (`depot-run-…`).
 pub fn ci_run_id_from_depot_host(host: &HostReconcileView, batch: BatchId) -> Option<String> {
-    depot_run_id_for_batch(host, batch).map(|id| ci_run_id(&id))
+    ci_run_id_from_host(host, batch)
+}
+
+/// Live CI run id for a batch (Depot run id or `gha-run-…` in `depot_run_id` field).
+pub fn ci_run_id_from_host(host: &HostReconcileView, batch: BatchId) -> Option<String> {
+    host.batch_runs
+        .iter()
+        .find(|r| r.batch == batch)
+        .and_then(|r| r.depot_run_id.clone())
+}
+
+pub async fn github_actions_batch_runs_for_snapshot(
+    snapshot: &EngineSnapshot,
+    batch_ref_prefix: &str,
+    journal_hints: &[CiRunJournalHint],
+    github: &GitHubConnector,
+) -> Result<Vec<HostBatchRun>, EffectsError> {
+    use crate::github::actions_ci::suite_state_from_sha;
+
+    let mut runs = Vec::new();
+    for batch_row in &snapshot.batches {
+        let testing = matches!(batch_row.status, BatchStatus::Testing { .. });
+        let forming = matches!(batch_row.status, BatchStatus::Forming);
+        if !testing && !forming {
+            continue;
+        }
+        let revision = match &batch_row.status {
+            BatchStatus::Testing { revision } => Some(revision.clone()),
+            _ => None,
+        };
+        let pull_requests: Vec<PullRequestId> =
+            batch_row.pull_requests.iter().copied().collect();
+        let depot_run_id = journal_hints
+            .iter()
+            .find(|h| h.batch == batch_row.id.0)
+            .map(|h| h.run.clone());
+        let suite = if let Some(ref rev) = revision {
+            suite_state_from_sha(github.client(), rev).await?
+        } else {
+            HostSuiteState::Pending
+        };
+        let _ = batch_ref_prefix;
+        runs.push(HostBatchRun {
+            batch: batch_row.id,
+            pull_requests,
+            revision,
+            suite,
+            depot_run_id,
+        });
+    }
+    Ok(runs)
+}
+
+pub async fn host_reconcile_view_with_github_actions(
+    github: &GitHubConnector,
+    github_cfg: &GitHubConfig,
+    snapshot: Option<&EngineSnapshot>,
+    journal_ci_started_details: &[serde_json::Value],
+) -> Result<HostReconcileView, EffectsError> {
+    use crate::github::actions_ci::tip_failed_check_names;
+
+    let mut view = host_reconcile_view_from_github(github).await?;
+    if let Some(snap) = snapshot {
+        let hints = ci_run_hints_from_journal_lines(journal_ci_started_details);
+        view.batch_runs = github_actions_batch_runs_for_snapshot(
+            snap,
+            github_cfg.batch_ref_prefix.as_str(),
+            &hints,
+            github,
+        )
+        .await?;
+    }
+    view.tip_failed_tests =
+        tip_failed_check_names(github.client(), &view.branch_tip).await?;
+    Ok(view)
 }
 
 #[cfg(test)]

@@ -14,6 +14,13 @@ pub struct ListedPull {
     pub mergeable_state: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct CheckRunRow {
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct GitHubClient {
     http: Client,
@@ -50,7 +57,7 @@ impl GitHubClient {
         )
     }
 
-    async fn get_json<T: for<'de> Deserialize<'de>>(
+    pub(crate) async fn get_json<T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
     ) -> Result<T, EffectsError> {
@@ -105,6 +112,30 @@ impl GitHubClient {
         res.json()
             .await
             .map_err(|e| EffectsError::Vcs(e.to_string()))
+    }
+
+    async fn delete(&self, path: &str) -> Result<(), EffectsError> {
+        let url = self.api_url(path);
+        let res = self
+            .http
+            .delete(&url)
+            .header(AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(ACCEPT, API_VERSION)
+            .header(USER_AGENT, "coalesce-connectors")
+            .send()
+            .await
+            .map_err(|e| EffectsError::Vcs(e.to_string()))?;
+        if res.status() == StatusCode::NOT_FOUND || res.status() == StatusCode::UNPROCESSABLE_ENTITY {
+            return Ok(());
+        }
+        if !res.status().is_success() {
+            return Err(EffectsError::Vcs(format!(
+                "GitHub DELETE {}: {}",
+                path,
+                res.status()
+            )));
+        }
+        Ok(())
     }
 
     async fn put_empty(&self, path: &str, body: serde_json::Value) -> Result<(), EffectsError> {
@@ -168,6 +199,33 @@ impl GitHubClient {
         }
         let pull: Pull = self.get_json(&format!("/pulls/{pr}")).await?;
         Ok(Revision(pull.head.sha))
+    }
+
+    /// Disable pull request auto-merge (best-effort; ignores 404/422).
+    pub async fn disable_auto_merge(&self, pr: u64) -> Result<(), EffectsError> {
+        self.delete(&format!("/pulls/{pr}/merge")).await
+    }
+
+    pub async fn create_commit_status(
+        &self,
+        sha: &str,
+        context: &str,
+        description: &str,
+        state: &str,
+    ) -> Result<(), EffectsError> {
+        #[derive(Deserialize)]
+        struct Status {}
+        let _s: Status = self
+            .post_json(
+                &format!("/statuses/{sha}"),
+                json!({
+                    "state": state,
+                    "context": context,
+                    "description": description,
+                }),
+            )
+            .await?;
+        Ok(())
     }
 
     pub async fn merge_pull(&self, pr: u64, expected_sha: Option<&str>) -> Result<(), EffectsError> {
@@ -249,6 +307,142 @@ impl GitHubClient {
                 mergeable_state: row.mergeable_state,
             })
             .collect())
+    }
+
+    pub async fn merge_heads_into_ref(
+        &self,
+        ref_suffix: &str,
+        head_sha: &str,
+    ) -> Result<Revision, EffectsError> {
+        #[derive(Deserialize)]
+        struct MergeResp {
+            sha: String,
+        }
+        let merged: MergeResp = self
+            .post_json(
+                "/merges",
+                json!({
+                    "base": ref_suffix,
+                    "head": head_sha,
+                    "commit_message": format!("coalesce speculative merge ({head_sha})"),
+                }),
+            )
+            .await?;
+        Ok(Revision(merged.sha))
+    }
+
+    pub async fn dispatch_actions_workflow(
+        &self,
+        workflow_file: &str,
+        git_ref: &str,
+    ) -> Result<(), EffectsError> {
+        #[derive(Deserialize)]
+        struct Workflow {
+            id: u64,
+        }
+        let wf: Workflow = self
+            .get_json(&format!("/actions/workflows/{workflow_file}"))
+            .await?;
+        #[derive(Deserialize)]
+        struct Dispatched {}
+        let _r: Dispatched = self
+            .post_json(
+                &format!("/actions/workflows/{}/dispatches", wf.id),
+                json!({ "ref": git_ref }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn latest_workflow_run_id_for_branch(
+        &self,
+        branch: &str,
+    ) -> Result<Option<u64>, EffectsError> {
+        #[derive(Deserialize)]
+        struct Runs {
+            workflow_runs: Vec<RunRow>,
+        }
+        #[derive(Deserialize)]
+        struct RunRow {
+            id: u64,
+            status: String,
+        }
+        let path = format!("/actions/runs?branch={branch}&per_page=5&event=workflow_dispatch");
+        let runs: Runs = self.get_json(&path).await?;
+        Ok(runs.workflow_runs.first().map(|r| r.id))
+    }
+
+    pub async fn list_check_runs_for_sha(
+        &self,
+        sha: &str,
+    ) -> Result<Vec<CheckRunRow>, EffectsError> {
+        #[derive(Deserialize)]
+        struct Resp {
+            check_runs: Vec<Row>,
+        }
+        #[derive(Deserialize)]
+        struct Row {
+            name: String,
+            status: String,
+            conclusion: Option<String>,
+        }
+        let resp: Resp = self
+            .get_json(&format!("/commits/{sha}/check-runs?per_page=100"))
+            .await?;
+        Ok(resp
+            .check_runs
+            .into_iter()
+            .map(|r| CheckRunRow {
+                name: r.name,
+                status: r.status,
+                conclusion: r.conclusion,
+            })
+            .collect())
+    }
+
+    pub async fn workflow_run_log_excerpt(
+        &self,
+        run_id: u64,
+    ) -> Result<String, EffectsError> {
+        #[derive(Deserialize)]
+        struct Jobs {
+            jobs: Vec<JobRow>,
+        }
+        #[derive(Deserialize)]
+        struct JobRow {
+            id: u64,
+            name: String,
+            conclusion: Option<String>,
+        }
+        let jobs: Jobs = self
+            .get_json(&format!("/actions/runs/{run_id}/jobs?per_page=20"))
+            .await?;
+        let failed = jobs
+            .jobs
+            .iter()
+            .find(|j| j.conclusion.as_deref() == Some("failure"))
+            .or(jobs.jobs.first());
+        let Some(job) = failed else {
+            return Ok(String::new());
+        };
+        let url = self.api_url(&format!("/actions/jobs/{}/logs", job.id));
+        let res = self
+            .http
+            .get(&url)
+            .header(AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(ACCEPT, "application/vnd.github+json")
+            .header(USER_AGENT, "coalesce-connectors")
+            .send()
+            .await
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        if !res.status().is_success() {
+            return Ok(format!("job {} ({}) failed; log unavailable", job.name, job.id));
+        }
+        let text = res
+            .text()
+            .await
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        Ok(text.chars().take(32_000).collect())
     }
 
     pub async fn combined_status_ok(&self, sha: &str) -> Result<bool, EffectsError> {

@@ -10,6 +10,10 @@ pub struct ReplayScoreboard {
     pub failure_classifications: usize,
     pub batch_outcome_decisions: usize,
     pub commands_skipped_dry_run: usize,
+    pub run_loop_ticks: usize,
+    pub ci_retry_started: usize,
+    pub failure_attribution: usize,
+    pub command_shadow_skipped: usize,
     pub snapshot_saves: usize,
     #[serde(default)]
     pub last_decision: Option<serde_json::Value>,
@@ -25,6 +29,10 @@ pub fn scoreboard_from_store(store: &StateStore) -> Result<ReplayScoreboard, Sta
         failure_classifications: 0,
         batch_outcome_decisions: 0,
         commands_skipped_dry_run: 0,
+        run_loop_ticks: 0,
+        ci_retry_started: 0,
+        failure_attribution: 0,
+        command_shadow_skipped: 0,
         snapshot_saves: 0,
         last_decision: None,
         queue_len_at_save: None,
@@ -44,6 +52,10 @@ fn tally_line(board: &mut ReplayScoreboard, line: &JournalLine) {
             board.last_decision = Some(line.detail.clone());
         }
         "command_skipped_dry_run" => board.commands_skipped_dry_run += 1,
+        "run_loop_tick" => board.run_loop_ticks += 1,
+        "ci_retry_started" => board.ci_retry_started += 1,
+        "failure_attribution" => board.failure_attribution += 1,
+        "command_shadow_skipped" => board.command_shadow_skipped += 1,
         "snapshot_saved" => {
             board.snapshot_saves += 1;
             board.queue_len_at_save = line

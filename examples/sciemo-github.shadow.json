@@ -1,0 +1,11 @@
+{
+  "owner": "YOUR_ORG",
+  "repo": "YOUR_REPO",
+  "target_branch": "develop",
+  "armed_label": null,
+  "armed_auto_merge": true,
+  "batch_ref_prefix": "coalesce/batch-",
+  "observe_batch_ref_prefix": "batch-queue/batch-",
+  "tested_status_context": "batch-queue / tested",
+  "disarm_auto_merge_on_evict": true
+}

@@ -2,7 +2,7 @@
 
 use coalesce_connectors::{depot_batch_runs_for_snapshot, DepotConfig, DepotConnector};
 use coalesce_engine::reconcile::HostSuiteState;
-use coalesce_engine::{BatchId, BatchStatus, Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
+use coalesce_engine::{BatchId, Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

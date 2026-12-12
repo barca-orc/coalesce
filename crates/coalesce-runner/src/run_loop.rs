@@ -1,13 +1,16 @@
 //! One host tick: load state → reconcile → step → persist → failure pipeline on CI fail.
 
-use crate::command_exec::{drain_command_queue, CommandExecError, HostDispatcher};
+use crate::command_exec::{
+    drain_command_queue, CommandExecError, HostDispatcherKind,
+};
+use crate::host_ci::HostCi;
 use crate::decision_apply::{
     engine_events_from_decision, pending_decisions_from_journal,
 };
 use crate::failure_attribution::{attribution_bundle_for_batch, merge_attribution_into_failed};
 use crate::failure_observe::failure_pipeline_from_depot_run;
 use crate::failure_pipeline::{journal_failure_pipeline, run_failure_pipeline, FailurePipelineError};
-use coalesce_connectors::ci_run_id_from_depot_host;
+use coalesce_connectors::ci_run_id_from_host;
 use coalesce_connectors::observed_from_depot_jobs;
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use coalesce_blame::BatchOutcomeDecision;
@@ -57,17 +60,29 @@ async fn enrich_batch_ci_failed_from_host(
     let Some(workspace) = opts.failure_workspace else {
         return Ok(event);
     };
-    let Some(run_key) = ci_run_id_from_depot_host(host, *batch) else {
+    let Some(run_key) = ci_run_id_from_host(host, *batch) else {
         return Ok(event);
     };
     let run = CiRunId(run_key);
-    let jobs = observe.depot.per_job_results(&run).await?;
-    let log_text = observe
-        .depot
-        .fetch_run_log(&run)
-        .await
-        .map(|l| l.text)
-        .unwrap_or_default();
+    let jobs = if let Some(ref depot) = observe.depot {
+        depot.per_job_results(&run).await?
+    } else {
+        Vec::new()
+    };
+    let log_text = if let Some(ref depot) = observe.depot {
+        depot
+            .fetch_run_log(&run)
+            .await
+            .map(|l| l.text)
+            .unwrap_or_default()
+    } else {
+        observe
+            .github
+            .fetch_run_log(&run)
+            .await
+            .map(|l| l.text)
+            .unwrap_or_default()
+    };
     let observed = observed_from_depot_jobs(&jobs, &log_text);
     let Some(bundle) = attribution_bundle_for_batch(
         &observe.github,
@@ -101,7 +116,7 @@ pub struct RunTickOutput {
 }
 
 pub struct RunOptions<'a> {
-    pub dry_run: bool,
+    pub write_mode: crate::write_mode::RunWriteMode,
     pub failure_fixture: Option<&'a Path>,
     /// Live repo checkout at the batch revision (import blame for production failures).
     pub failure_workspace: Option<&'a Path>,
@@ -109,45 +124,71 @@ pub struct RunOptions<'a> {
     pub flake_redispatch: bool,
 }
 
-pub struct HostRuntime {
-    pub github: coalesce_connectors::GitHubConnector,
-    pub depot: coalesce_connectors::DepotConnector,
-    dispatcher: HostDispatcher,
+impl<'a> RunOptions<'a> {
+    pub fn dry_run(&self) -> bool {
+        self.write_mode == crate::write_mode::RunWriteMode::DryRun
+    }
 }
 
-/// GitHub + Depot read-only (host sync + failure classification in dry-run).
+pub struct HostRuntime {
+    pub github: coalesce_connectors::GitHubConnector,
+    pub depot: Option<coalesce_connectors::DepotConnector>,
+    dispatcher: HostDispatcherKind,
+}
+
+/// GitHub + optional Depot read-only (host sync + failure classification).
 pub struct HostObserve {
     pub github: coalesce_connectors::GitHubConnector,
-    pub depot: coalesce_connectors::DepotConnector,
+    pub depot: Option<coalesce_connectors::DepotConnector>,
 }
 
 impl HostObserve {
     pub fn new(
         github: coalesce_connectors::GitHubConnector,
-        depot: coalesce_connectors::DepotConnector,
+        depot: Option<coalesce_connectors::DepotConnector>,
     ) -> Self {
         Self { github, depot }
     }
 }
 
 impl HostRuntime {
-    pub fn new(
+    pub fn with_depot(
         github: coalesce_connectors::GitHubConnector,
         depot: coalesce_connectors::DepotConnector,
     ) -> Self {
-        let dispatcher = CommandDispatcher::new(
+        let dispatcher = HostDispatcherKind::Depot(CommandDispatcher::new(
             github.clone(),
             depot.clone(),
             github.clone(),
-        );
+        ));
         Self {
             github,
-            depot,
+            depot: Some(depot),
             dispatcher,
         }
     }
 
-    pub fn dispatcher(&self) -> &HostDispatcher {
+    pub fn with_github_actions(github: coalesce_connectors::GitHubConnector) -> Self {
+        let dispatcher = HostDispatcherKind::Actions(CommandDispatcher::new(
+            github.clone(),
+            github.clone(),
+            github.clone(),
+        ));
+        Self {
+            github,
+            depot: None,
+            dispatcher,
+        }
+    }
+
+    pub fn ci(&self) -> HostCi<'_> {
+        match &self.depot {
+            Some(d) => HostCi::Depot(d),
+            None => HostCi::GitHubActions(&self.github),
+        }
+    }
+
+    pub fn dispatcher(&self) -> &HostDispatcherKind {
         &self.dispatcher
     }
 }
@@ -182,7 +223,7 @@ pub async fn run_tick(
                     store,
                     rt.dispatcher(),
                     &rt.github,
-                    &rt.depot,
+                    &rt.ci(),
                     opts,
                     step.commands,
                 )
@@ -221,11 +262,11 @@ pub async fn run_tick(
                 journal_failure_pipeline(store, *batch, &pipeline, reason)?;
                 decisions.push(pipeline.decision);
             } else if let (Some(ws), Some(obs)) = (opts.failure_workspace, observe) {
-                if let Some(run_key) = ci_run_id_from_depot_host(host, *batch) {
+                if let (Some(run_key), Some(ref depot)) = (ci_run_id_from_host(host, *batch), &obs.depot) {
                     if let Some(depot_id) = run_key.strip_prefix("depot-run-") {
                         match failure_pipeline_from_depot_run(
                             &obs.github,
-                            &obs.depot,
+                            depot,
                             &engine,
                             *batch,
                             depot_id,
@@ -259,14 +300,14 @@ pub async fn run_tick(
                 store,
                 rt.dispatcher(),
                 &rt.github,
-                &rt.depot,
+                &rt.ci(),
                 opts,
                 step.commands,
             )
             .await?;
         } else {
             command_count += step.commands.len();
-            if opts.dry_run {
+            if !opts.write_mode.dispatches_commands() {
                 for cmd in &step.commands {
                     store.append_journal(&JournalLine {
                         kind: "command_skipped_dry_run".into(),

@@ -5,6 +5,7 @@ use coalesce_effects::CiStatus;
 use coalesce_engine::{BatchId, BatchStatus, Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
 use coalesce_runner::command_exec::drain_memory_command_queue;
 use coalesce_runner::run_loop::RunOptions;
+use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
 
 #[tokio::test]
@@ -25,7 +26,7 @@ async fn memory_connector_drains_start_batch_through_passed_ci() {
         })
         .unwrap();
     let opts = RunOptions {
-        dry_run: false,
+        write_mode: RunWriteMode::Live,
         failure_fixture: None,
         failure_workspace: None,
         flake_redispatch: true,
@@ -86,7 +87,7 @@ async fn mid_bisect_checkpoint_dispatches_run_ci_via_memory() {
 
     let memory = MemoryConnector::new().with_ci_outcome("memory-run-0", CiStatus::Passed);
     let opts = RunOptions {
-        dry_run: false,
+        write_mode: RunWriteMode::Live,
         failure_fixture: None,
         failure_workspace: None,
         flake_redispatch: true,

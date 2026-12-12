@@ -1,5 +1,6 @@
 //! GitHub: VCS, Actions CI, PR metadata, and workflow logs.
 
+pub(crate) mod actions_ci;
 mod client;
 mod config;
 
@@ -43,6 +44,10 @@ impl GitHubConnector {
 
     pub fn config(&self) -> &GitHubConfig {
         &self.config
+    }
+
+    pub(crate) fn client(&self) -> &Api {
+        &self.client
     }
 
     pub async fn target_branch_tip(&self) -> Result<Revision, EffectsError> {
@@ -120,10 +125,17 @@ impl GitHubConnector {
         format!("{}{}", self.config.batch_ref_prefix, batch.0)
     }
 
-    fn not_wired(feature: &str) -> EffectsError {
-        EffectsError::Ci(format!(
-            "GitHubConnector::{feature} not implemented — wire Actions dispatch in backlog #9 follow-up"
-        ))
+    fn ci_workflow_file(&self) -> Result<&str, EffectsError> {
+        self.config
+            .ci_workflow
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                EffectsError::Ci(
+                    "GitHub Actions CI requires GitHubConfig::ci_workflow (e.g. coalesce-merge-queue-ci.yml)"
+                        .into(),
+                )
+            })
     }
 }
 
@@ -134,8 +146,15 @@ impl VcsPort for GitHubConnector {
         self.client
             .create_branch_ref(&ref_name, spec.base_revision.0.as_str())
             .await?;
-        // Multi-PR tree build on the batch ref is host/git work; CI runs at branch tip.
-        Ok(spec.base_revision)
+        let mut tip = spec.base_revision;
+        for pr in spec.pull_requests {
+            let head = self.client.pull_head_sha(pr.0).await?;
+            tip = self
+                .client
+                .merge_heads_into_ref(&ref_name, head.0.as_str())
+                .await?;
+        }
+        Ok(tip)
     }
 
     async fn merge_pull_request(
@@ -144,7 +163,19 @@ impl VcsPort for GitHubConnector {
         expected_revision: Option<&Revision>,
     ) -> Result<(), EffectsError> {
         let sha = expected_revision.map(|r| r.0.as_str());
-        self.client.merge_pull(pr.0, sha).await
+        self.client.merge_pull(pr.0, sha).await?;
+        if let Some(rev) = expected_revision {
+            let _ = self
+                .client
+                .create_commit_status(
+                    &rev.0,
+                    &self.config.tested_status_context,
+                    "Tested by coalesce merge queue",
+                    "success",
+                )
+                .await;
+        }
+        Ok(())
     }
 
     fn fetch_pull_request_head(
@@ -163,21 +194,66 @@ impl VcsPort for GitHubConnector {
 impl CiPort for GitHubConnector {
     async fn trigger_batch(
         &self,
-        _batch: BatchId,
-        _revision: Revision,
+        batch: BatchId,
+        revision: Revision,
     ) -> Result<CiRunId, EffectsError> {
-        Err(Self::not_wired("trigger_batch"))
+        let workflow = self.ci_workflow_file()?;
+        let branch = self.batch_ref_name(batch);
+        self.client
+            .dispatch_actions_workflow(workflow, &branch)
+            .await?;
+        let run = actions_ci::resolve_workflow_run_id(&self.client, &branch).await?;
+        let _sha = revision;
+        Ok(run)
     }
 
-    fn poll_until_complete(&self, _run: &CiRunId) -> BoxFuture<'_, Result<CiStatus, EffectsError>> {
-        Box::pin(async { Err(Self::not_wired("poll_until_complete")) })
+    fn poll_until_complete(&self, run: &CiRunId) -> BoxFuture<'_, Result<CiStatus, EffectsError>> {
+        let client = Arc::clone(&self.client);
+        let run_key = run.0.clone();
+        Box::pin(async move {
+            let Some(run_id) = actions_ci::parse_gha_ci_run_id(&run_key) else {
+                return Err(EffectsError::Ci("bad gha run id".into()));
+            };
+            for _ in 0..240 {
+                #[derive(serde::Deserialize)]
+                struct RunSnap {
+                    status: String,
+                    conclusion: Option<String>,
+                    head_sha: String,
+                }
+                let snap: RunSnap = client
+                    .get_json(&format!("/actions/runs/{run_id}"))
+                    .await?;
+                if snap.status == "completed" {
+                    return match snap.conclusion.as_deref() {
+                        Some("success") => Ok(CiStatus::Passed),
+                        Some("cancelled") => Ok(CiStatus::Cancelled {
+                            reason: "workflow cancelled".into(),
+                        }),
+                        Some("failure") | Some("timed_out") => {
+                            Ok(CiStatus::Failed {
+                                reason: format!("workflow {}", snap.conclusion.unwrap_or_default()),
+                            })
+                        }
+                        _ => actions_ci::poll_checks_for_sha(&client, &snap.head_sha).await,
+                    };
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            }
+            Ok(CiStatus::Transient {
+                reason: "workflow run timeout".into(),
+            })
+        })
     }
 }
 
 #[async_trait]
 impl CiLogPort for GitHubConnector {
-    async fn fetch_run_log(&self, _run: &CiRunId) -> Result<RawCiLog, EffectsError> {
-        Err(Self::not_wired("fetch_run_log"))
+    async fn fetch_run_log(&self, run: &CiRunId) -> Result<RawCiLog, EffectsError> {
+        let run_id = actions_ci::parse_gha_ci_run_id(&run.0)
+            .ok_or_else(|| EffectsError::Ci("bad gha run id".into()))?;
+        let text = self.client.workflow_run_log_excerpt(run_id).await?;
+        Ok(RawCiLog { text })
     }
 }
 
@@ -195,6 +271,9 @@ impl PullRequestPort for GitHubConnector {
 #[async_trait]
 impl NotifyPort for GitHubConnector {
     async fn queue_evicted(&self, pr: PullRequestId, reason: &str) -> Result<(), EffectsError> {
+        if self.config.disarm_auto_merge_on_evict {
+            let _ = self.client.disable_auto_merge(pr.0).await;
+        }
         self.post_rejection_comment(pr, reason).await
     }
 }

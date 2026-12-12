@@ -21,4 +21,10 @@ fn twelve_blame_fixtures_match_answer_keys() {
             .collect::<Vec<_>>()
     );
     assert_eq!(report.no_fix_violations, 0);
+    let no_fix_rows: Vec<_> = report.results.iter().filter(|r| r.no_fix).collect();
+    assert!(
+        no_fix_rows.iter().all(|r| r.reject.is_empty()),
+        "no_fix cases must not reject: {:?}",
+        no_fix_rows
+    );
 }

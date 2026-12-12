@@ -1,0 +1,37 @@
+//! Which CI backend backs `RunCi` (Depot vs GitHub Actions).
+
+use coalesce_connectors::{DepotConnector, GitHubConnector};
+use coalesce_effects::{CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, RawCiLog};
+use coalesce_engine::{BatchId, Revision};
+
+pub enum HostCi<'a> {
+    Depot(&'a DepotConnector),
+    GitHubActions(&'a GitHubConnector),
+}
+
+impl<'a> HostCi<'a> {
+    pub async fn trigger_batch(
+        &self,
+        batch: BatchId,
+        revision: Revision,
+    ) -> Result<CiRunId, EffectsError> {
+        match self {
+            HostCi::Depot(d) => d.trigger_batch(batch, revision).await,
+            HostCi::GitHubActions(g) => g.trigger_batch(batch, revision).await,
+        }
+    }
+
+    pub async fn poll_until_complete(&self, run: &CiRunId) -> Result<CiStatus, EffectsError> {
+        match self {
+            HostCi::Depot(d) => d.poll_until_complete(run).await,
+            HostCi::GitHubActions(g) => g.poll_until_complete(run).await,
+        }
+    }
+
+    pub async fn fetch_run_log(&self, run: &CiRunId) -> Result<RawCiLog, EffectsError> {
+        match self {
+            HostCi::Depot(d) => d.fetch_run_log(run).await,
+            HostCi::GitHubActions(g) => g.fetch_run_log(run).await,
+        }
+    }
+}

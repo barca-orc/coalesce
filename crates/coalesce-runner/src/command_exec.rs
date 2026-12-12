@@ -8,15 +8,40 @@ use crate::failure_pipeline::{
 };
 use crate::host_sync::tip_failed_tests_from_store;
 use crate::run_loop::RunOptions;
+use crate::write_mode::RunWriteMode;
 use crate::state_store::{JournalLine, StateStore};
-use coalesce_connectors::{observed_with_retry_pass, DepotConnector, GitHubConnector, MemoryConnector};
-use coalesce_effects::{CiLogPort, CiPort, CiRunId, CommandDispatcher, EffectsError};
+use coalesce_connectors::{
+    observed_from_depot_jobs, observed_with_retry_pass, DepotConnector, GitHubConnector,
+    MemoryConnector,
+};
+use crate::host_ci::HostCi;
+use coalesce_effects::{CiRunId, CommandDispatcher, EffectsError};
 use coalesce_engine::{Engine, EngineCommand, EngineEvent, Revision};
 use std::collections::VecDeque;
 use thiserror::Error;
 
 pub type HostDispatcher =
     CommandDispatcher<GitHubConnector, DepotConnector, GitHubConnector>;
+
+pub type GitHubActionsDispatcher =
+    CommandDispatcher<GitHubConnector, GitHubConnector, GitHubConnector>;
+
+pub enum HostDispatcherKind {
+    Depot(HostDispatcher),
+    Actions(GitHubActionsDispatcher),
+}
+
+impl HostDispatcherKind {
+    pub async fn dispatch(
+        &self,
+        cmd: EngineCommand,
+    ) -> Result<Vec<EngineEvent>, EffectsError> {
+        match self {
+            HostDispatcherKind::Depot(d) => d.dispatch(cmd).await,
+            HostDispatcherKind::Actions(d) => d.dispatch(cmd).await,
+        }
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum CommandExecError {
@@ -82,18 +107,19 @@ fn journal_failure_attribution(
     Ok(())
 }
 
-async fn depot_observed_failure(
-    depot: &DepotConnector,
+async fn ci_observed_failure(
+    ci: &HostCi<'_>,
     run: &CiRunId,
 ) -> Result<(coalesce_connectors::ObservedCiFailure, String), EffectsError> {
-    use coalesce_connectors::observed_from_depot_jobs;
-
-    let jobs = depot.per_job_results(run).await?;
-    let log_text = depot
+    let log_text = ci
         .fetch_run_log(run)
         .await
         .map(|l| l.text)
         .unwrap_or_default();
+    let jobs = match ci {
+        HostCi::Depot(d) => d.per_job_results(run).await.unwrap_or_default(),
+        HostCi::GitHubActions(_) => Vec::new(),
+    };
     let observed = observed_from_depot_jobs(&jobs, &log_text);
     Ok((observed, log_text))
 }
@@ -101,7 +127,7 @@ async fn depot_observed_failure(
 /// One same-tree CI redispatch after failure (checklist B8).
 async fn maybe_redispatch_for_flake(
     store: &StateStore,
-    depot: &DepotConnector,
+    ci: &HostCi<'_>,
     batch: coalesce_engine::BatchId,
     revision: Revision,
     opts: &RunOptions<'_>,
@@ -112,7 +138,7 @@ async fn maybe_redispatch_for_flake(
     if !opts.flake_redispatch {
         return Ok((observed, log_text, run));
     }
-    let retry_run = CiPort::trigger_batch(depot, batch, revision).await?;
+    let retry_run = ci.trigger_batch(batch, revision).await?;
     store
         .append_journal(&JournalLine {
             kind: "ci_retry_started".into(),
@@ -123,7 +149,7 @@ async fn maybe_redispatch_for_flake(
         })
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
 
-    match CiPort::poll_until_complete(depot, &retry_run).await? {
+    match ci.poll_until_complete(&retry_run).await? {
         coalesce_effects::CiStatus::Passed => {
             store
                 .append_journal(&JournalLine {
@@ -140,7 +166,7 @@ async fn maybe_redispatch_for_flake(
                     detail: serde_json::json!({ "batch": batch.0 }),
                 })
                 .map_err(|e| EffectsError::Ci(e.to_string()))?;
-            let (retry_observed, retry_log) = depot_observed_failure(depot, &retry_run).await?;
+            let (retry_observed, retry_log) = ci_observed_failure(ci, &retry_run).await?;
             Ok((retry_observed, retry_log, retry_run))
         }
         _ => Ok((observed, log_text, run)),
@@ -184,13 +210,13 @@ async fn maybe_analyze_depot_failure(
 async fn dispatch_run_ci(
     store: &StateStore,
     github: &GitHubConnector,
-    depot: &DepotConnector,
+    ci: &HostCi<'_>,
     engine: &Engine,
     batch: coalesce_engine::BatchId,
     revision: coalesce_engine::Revision,
     opts: &RunOptions<'_>,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
-    let run = CiPort::trigger_batch(depot, batch, revision.clone()).await?;
+    let run = ci.trigger_batch(batch, revision.clone()).await?;
     store
         .append_journal(&JournalLine {
             kind: "ci_run_started".into(),
@@ -198,17 +224,17 @@ async fn dispatch_run_ci(
         })
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
 
-    let status = CiPort::poll_until_complete(depot, &run).await?;
+    let status = ci.poll_until_complete(&run).await?;
     let tip_failed = tip_failed_tests_from_store(store);
     let (mut events, observed, log_text, active_run) = match status {
         coalesce_effects::CiStatus::Passed => {
             (vec![EngineEvent::BatchCiPassed { batch }], None, String::new(), run)
         }
         coalesce_effects::CiStatus::Failed { reason } => {
-            let (observed, log_text) = depot_observed_failure(depot, &run).await?;
+            let (observed, log_text) = ci_observed_failure(ci, &run).await?;
             let (observed, log_text, active_run) = maybe_redispatch_for_flake(
                 store,
-                depot,
+                ci,
                 batch,
                 revision,
                 opts,
@@ -237,7 +263,7 @@ async fn dispatch_run_ci(
             )
         }
         coalesce_effects::CiStatus::Cancelled { reason } => {
-            let (observed, log_text) = depot_observed_failure(depot, &run).await?;
+            let (observed, log_text) = ci_observed_failure(ci, &run).await?;
             journal_failure_observed(store, batch, &run, &observed)?;
             (
                 vec![EngineEvent::BatchCiFailed {
@@ -308,9 +334,9 @@ async fn dispatch_run_ci(
 
 async fn dispatch_one(
     store: &StateStore,
-    dispatcher: &HostDispatcher,
+    dispatcher: &HostDispatcherKind,
     github: &GitHubConnector,
-    depot: &DepotConnector,
+    ci: &HostCi<'_>,
     engine: &Engine,
     opts: &RunOptions<'_>,
     cmd: EngineCommand,
@@ -319,8 +345,8 @@ async fn dispatch_one(
         EngineCommand::RunCi {
             batch,
             revision,
-        } if !opts.dry_run => {
-            dispatch_run_ci(store, github, depot, engine, batch, revision, opts).await
+        } if opts.write_mode.dispatches_ci() => {
+            dispatch_run_ci(store, github, ci, engine, batch, revision, opts).await
         }
         other => dispatcher.dispatch(other).await,
     }
@@ -330,9 +356,9 @@ async fn dispatch_one(
 pub async fn drain_command_queue(
     engine: &mut Engine,
     store: &StateStore,
-    dispatcher: &HostDispatcher,
+    dispatcher: &HostDispatcherKind,
     github: &GitHubConnector,
-    depot: &DepotConnector,
+    ci: &HostCi<'_>,
     opts: &RunOptions<'_>,
     initial: Vec<EngineCommand>,
 ) -> Result<usize, CommandExecError> {
@@ -347,8 +373,13 @@ pub async fn drain_command_queue(
         let Some(cmd) = pending.pop_front() else {
             break;
         };
-        if opts.dry_run {
-            journal_command(store, "command_skipped_dry_run", &cmd)?;
+        if !opts.write_mode.may_dispatch(&cmd) {
+            let kind = if opts.write_mode == RunWriteMode::ShadowSimulate {
+                "command_shadow_skipped"
+            } else {
+                "command_skipped_dry_run"
+            };
+            journal_command(store, kind, &cmd)?;
             continue;
         }
         if defer_speculative_tree_if_needed(store, engine, &cmd)? {
@@ -356,7 +387,7 @@ pub async fn drain_command_queue(
             continue;
         }
         journal_command(store, "command_dispatched", &cmd)?;
-        let events = dispatch_one(store, dispatcher, github, depot, engine, opts, cmd).await?;
+        let events = dispatch_one(store, dispatcher, github, ci, engine, opts, cmd).await?;
         executed += 1;
         for event in events {
             if let EngineEvent::BatchCiFailed {
@@ -406,7 +437,7 @@ pub async fn drain_memory_command_queue(
         let Some(cmd) = pending.pop_front() else {
             break;
         };
-        if opts.dry_run {
+        if !opts.write_mode.may_dispatch(&cmd) {
             journal_command(store, "command_skipped_dry_run", &cmd)?;
             continue;
         }

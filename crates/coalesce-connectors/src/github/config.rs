@@ -15,6 +15,15 @@ pub struct GitHubConfig {
     /// Prefix for speculative batch refs (e.g. `coalesce/batch-3`).
     #[serde(default = "default_batch_prefix")]
     pub batch_ref_prefix: String,
+    /// When shadow-observing the legacy queue, match Depot runs on this ref prefix instead.
+    #[serde(default)]
+    pub observe_batch_ref_prefix: Option<String>,
+    /// Commit status context after land (Sciemo: `batch-queue / tested`).
+    #[serde(default = "default_tested_status_context")]
+    pub tested_status_context: String,
+    /// Best-effort `DELETE /pulls/{id}/merge` (disable auto-merge) before rejection comment.
+    #[serde(default = "default_true")]
+    pub disarm_auto_merge_on_evict: bool,
     /// Optional workflow file name for dispatch (repository-relative).
     pub ci_workflow: Option<String>,
     /// PAT or app installation token; falls back to `GITHUB_TOKEN` env.
@@ -33,6 +42,14 @@ fn default_batch_prefix() -> String {
     "coalesce/batch-".into()
 }
 
+fn default_tested_status_context() -> String {
+    "batch-queue / tested".into()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 fn default_api_base() -> String {
     "https://api.github.com".into()
 }
@@ -46,6 +63,9 @@ impl GitHubConfig {
             armed_label: None,
             armed_auto_merge: false,
             batch_ref_prefix: default_batch_prefix(),
+            observe_batch_ref_prefix: None,
+            tested_status_context: default_tested_status_context(),
+            disarm_auto_merge_on_evict: true,
             ci_workflow: None,
             token: None,
             api_base: default_api_base(),

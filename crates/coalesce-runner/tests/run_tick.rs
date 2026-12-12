@@ -1,6 +1,7 @@
 use coalesce_engine::reconcile::{HostArmedPullRequest, HostReconcileView};
 use coalesce_engine::{BatchId, CiFailureKind, PullRequestId, Revision};
 use coalesce_runner::run_loop::{run_tick, RunOptions};
+use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
 use std::path::PathBuf;
 
@@ -29,7 +30,7 @@ fn run_tick_cold_start_persists_snapshot() {
             &store,
             &host,
             &RunOptions {
-                dry_run: true,
+                write_mode: RunWriteMode::DryRun,
                 failure_fixture: None,
                 failure_workspace: None,
                 flake_redispatch: true,
@@ -100,7 +101,7 @@ fn failure_fixture_produces_decision_on_ci_failed_reconcile() {
             &store,
             &host,
             &RunOptions {
-                dry_run: true,
+                write_mode: RunWriteMode::DryRun,
                 failure_fixture: Some(fixture.as_path()),
                 failure_workspace: None,
                 flake_redispatch: true,

@@ -2,6 +2,7 @@ use coalesce_engine::reconcile::{HostArmedPullRequest, HostReconcileView};
 use coalesce_engine::{PullRequestId, Revision};
 use coalesce_runner::run_budget::{run_until_budget, RunBudgetConfig};
 use coalesce_runner::run_loop::{RunLoopError, RunOptions};
+use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -29,7 +30,7 @@ async fn budget_loop_runs_multiple_ticks() {
     std::fs::write(&host_path, serde_json::to_string(&host).unwrap()).unwrap();
 
     let opts = RunOptions {
-        dry_run: true,
+        write_mode: RunWriteMode::DryRun,
         failure_fixture: None,
         failure_workspace: None,
         flake_redispatch: false,

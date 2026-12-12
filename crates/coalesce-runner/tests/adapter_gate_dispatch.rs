@@ -6,6 +6,7 @@ use coalesce_engine::{
 };
 use coalesce_runner::command_exec::drain_memory_command_queue;
 use coalesce_runner::run_loop::RunOptions;
+use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
 
 #[tokio::test]
@@ -45,7 +46,7 @@ async fn start_batch_deferred_until_merge_ack() {
     let store = StateStore::new(tempfile::tempdir().unwrap().path());
     let memory = MemoryConnector::new();
     let opts = RunOptions {
-        dry_run: false,
+        write_mode: RunWriteMode::Live,
         failure_fixture: None,
         failure_workspace: None,
         flake_redispatch: true,

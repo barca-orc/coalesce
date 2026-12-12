@@ -1,5 +1,5 @@
 use coalesce_connectors::{GitHubConfig, GitHubConnector};
-use coalesce_effects::{NotifyPort, PullRequestPort, VcsPort};
+use coalesce_effects::{NotifyPort, VcsPort};
 use wiremock::matchers::body_partial_json;
 use coalesce_engine::{BatchId, PullRequestId, Revision};
 use wiremock::matchers::{method, path, path_regex};
@@ -95,9 +95,28 @@ async fn github_creates_batch_ref_and_posts_reject_comment() {
         .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
         .mount(&server)
         .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/pulls/5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "head": { "sha": "pr5head" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/queue/merges"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+            "sha": "mergedtip"
+        })))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/repos/acme/queue/issues/5/comments"))
         .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({ "id": 1 })))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/repos/acme/queue/pulls/5/merge"))
+        .respond_with(ResponseTemplate::new(204))
         .mount(&server)
         .await;
 
@@ -110,7 +129,7 @@ async fn github_creates_batch_ref_and_posts_reject_comment() {
         })
         .await
         .expect("create ref");
-    assert_eq!(rev.0, "base00");
+    assert_eq!(rev.0, "mergedtip");
     gh.queue_evicted(PullRequestId(5), "tests red")
         .await
         .expect("comment");
@@ -126,6 +145,11 @@ async fn github_merge_includes_tested_sha() {
             "sha": "testedsha"
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "merged": true })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/queue/statuses/testedsha"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({ "id": 1 })))
         .mount(&server)
         .await;
 

@@ -2,6 +2,7 @@ use coalesce_engine::reconcile::HostReconcileView;
 use coalesce_engine::{Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
 use coalesce_engine::QueueItemStatus;
 use coalesce_runner::run_loop::{run_tick, RunOptions};
+use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::{JournalLine, StateStore};
 
 /// Journaled `batch_outcome_decision` is applied at the **start** of the next `coalesce run` tick.
@@ -52,7 +53,7 @@ fn decision_from_journal_applies_on_following_tick() {
             &store,
             &host,
             &RunOptions {
-                dry_run: true,
+                write_mode: RunWriteMode::DryRun,
                 failure_fixture: None,
                 failure_workspace: None,
                 flake_redispatch: true,

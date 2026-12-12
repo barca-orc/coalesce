@@ -2,8 +2,9 @@
 
 use crate::state_store::StateStore;
 use coalesce_connectors::{
-    host_reconcile_view_from_github, host_reconcile_view_with_depot, DepotConfig, DepotConnector,
-    GitHubConfig, GitHubConnector,
+    host_reconcile_view_from_github, host_reconcile_view_with_depot,
+    host_reconcile_view_with_github_actions, DepotConfig, DepotConnector, GitHubConfig,
+    GitHubConnector,
 };
 use std::path::Path;
 use thiserror::Error;
@@ -19,7 +20,7 @@ pub enum HostSyncError {
 }
 
 pub async fn sync_github_host(store: &StateStore, github_config: &Path) -> Result<(), HostSyncError> {
-    sync_host(store, github_config, None).await
+    sync_host(store, github_config, None, false).await
 }
 
 /// Target-tip CI failures from the last `sync-host` (checklist B10).
@@ -35,6 +36,7 @@ pub async fn sync_host(
     store: &StateStore,
     github_config: &Path,
     depot_config: Option<&Path>,
+    shadow_observe: bool,
 ) -> Result<(), HostSyncError> {
     let text = std::fs::read_to_string(github_config)?;
     let cfg: GitHubConfig = serde_json::from_str(&text)?;
@@ -62,12 +64,28 @@ pub async fn sync_host(
         .collect();
 
     let view = if let Some(depot) = depot.as_ref() {
+        let batch_prefix = if shadow_observe {
+            cfg.observe_batch_ref_prefix
+                .as_deref()
+                .unwrap_or(cfg.batch_ref_prefix.as_str())
+        } else {
+            cfg.batch_ref_prefix.as_str()
+        };
         host_reconcile_view_with_depot(
             &github,
             &cfg,
             snapshot.as_ref(),
             &ci_details,
             depot,
+            batch_prefix,
+        )
+        .await
+    } else if cfg.ci_workflow.is_some() {
+        host_reconcile_view_with_github_actions(
+            &github,
+            &cfg,
+            snapshot.as_ref(),
+            &ci_details,
         )
         .await
     } else {

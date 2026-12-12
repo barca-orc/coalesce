@@ -52,7 +52,20 @@ fn reject_confirmed_for_failure(
     if analysis.is_some_and(|a| a.culprit_sets.iter().any(|set| set.contains(&reject_pr))) {
         return true;
     }
-    if !import_implicated_for_pr(blamed, failed, reject_pr) {
+    if cause == FailureCauseTag::Unknown {
+        if solo_lists_failure(case, reject_pr, failed) {
+            return true;
+        }
+        if !import_implicated_for_pr(blamed, failed, reject_pr) {
+            return false;
+        }
+        if let Some(a) = analysis {
+            if !a.culprit_sets.is_empty()
+                && a.culprit_sets.iter().all(|set| !set.contains(&reject_pr))
+            {
+                return false;
+            }
+        }
         return true;
     }
     false
@@ -336,6 +349,42 @@ mod tests {
         assert!(
             d.reject.is_empty(),
             "import-only reject {:?} should defer",
+            d.reject
+        );
+    }
+
+    #[test]
+    fn unknown_reject_requires_import_blame_not_inverse() {
+        let case = BatchBlameCase {
+            id: "two-pr".into(),
+            language: "python".into(),
+            summary: String::new(),
+            arming_order: vec![10, 20],
+            prs: vec![],
+            observed: ObservedFailures {
+                batch_failed: vec!["tests/a.py::test_x".into()],
+                ..Default::default()
+            },
+            materialize: Default::default(),
+        };
+        let blamed = vec![BlameResult {
+            failure: "tests/a.py::test_x".into(),
+            implicated_prs: vec![10],
+        }];
+        let analyses = vec![FailureAnalysis {
+            class: FailureClass::Real,
+            cause: FailureCauseTag::Unknown,
+            culprit_sets: vec![vec![10]],
+        }];
+        let base = BatchOutcomeDecision {
+            reject: vec![20],
+            land: vec![10],
+            retry: false,
+        };
+        let d = filter_import_only_rejects(&case, &blamed, &analyses, base);
+        assert!(
+            d.reject.is_empty(),
+            "must not keep reject for PR not import-blamed: {:?}",
             d.reject
         );
     }

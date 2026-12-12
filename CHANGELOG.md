@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.6 (2026-12-12)
+
+- **Shadow:** `--shadow` / `--shadow-simulate` win over default dry-run; observe mode synthesizes host-backed `StartBatch`/`RunCi` outcomes and journals blame decisions without GitHub/Depot writes.
+- **Writer:** speculative merge conflicts emit `BatchTreeConflict` instead of aborting the tick; Depot CI poll timeout returns transient failure (matches GitHub Actions) instead of hard error.
+- **Blame:** tighten `Unknown` reject confirmation (import blame + culprit sets); `--no-dry-run` for live queue mode.
+- **Replay:** invalid `observed_jobs.json` surfaces as per-case corpus error.
+
 ## 0.0.5 (2026-12-12)
 
 - Runner CLI: journal `coalesce replay --format markdown`, `--compare-before` / `--compare-after` scoreboard delta; richer shadow scoreboard tallies; `coalesce doctor` checks local config/journal; queue workflow appends markdown to `GITHUB_STEP_SUMMARY`.

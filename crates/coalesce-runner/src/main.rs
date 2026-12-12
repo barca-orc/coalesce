@@ -52,6 +52,9 @@ enum Commands {
         sync_host: bool,
         #[arg(long, default_value_t = true)]
         dry_run: bool,
+        /// Disable dry-run (required for live writer mode; `--shadow` works without this).
+        #[arg(long, action = clap::ArgAction::SetTrue, conflicts_with_all = ["dry_run"])]
+        no_dry_run: bool,
         /// Read batch-queue CI refs and run blame; no merge, comment, or disarm writes.
         #[arg(long, conflicts_with = "dry_run")]
         shadow: bool,
@@ -183,6 +186,7 @@ fn main() {
             failure_workspace,
             sync_host,
             dry_run,
+            no_dry_run,
             shadow,
             shadow_simulate,
             flake_redispatch,
@@ -191,7 +195,8 @@ fn main() {
         } => {
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             let store = StateStore::new(&state_dir);
-            let write_mode = RunWriteMode::from_flags(dry_run, shadow, shadow_simulate);
+            let write_mode =
+                RunWriteMode::from_flags(dry_run && !no_dry_run, shadow, shadow_simulate);
             let shadow_observe = write_mode == RunWriteMode::ShadowObserve;
             let host_path = host.clone().unwrap_or_else(|| store.host_path());
             let auto_sync = github_config.is_some()

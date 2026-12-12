@@ -91,7 +91,9 @@ impl CiPort for DepotConnector {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
-            Err(EffectsError::Ci("Depot CI poll timeout".into()))
+            Ok(coalesce_effects::CiStatus::Transient {
+                reason: "Depot CI poll timeout".into(),
+            })
         })
     }
 }

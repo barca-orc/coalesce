@@ -17,14 +17,15 @@ pub enum RunWriteMode {
 
 impl RunWriteMode {
     pub fn from_flags(dry_run: bool, shadow: bool, shadow_simulate: bool) -> Self {
-        if dry_run {
-            return Self::DryRun;
-        }
+        // Shadow flags must win over `dry_run` defaulting to true (otherwise `--shadow` never observes).
         if shadow_simulate {
             return Self::ShadowSimulate;
         }
         if shadow {
             return Self::ShadowObserve;
+        }
+        if dry_run {
+            return Self::DryRun;
         }
         Self::Live
     }

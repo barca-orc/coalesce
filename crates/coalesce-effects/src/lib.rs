@@ -61,11 +61,23 @@ where
                 } => {
                     let spec = MergeRefSpec {
                         batch,
-                        pull_requests,
+                        pull_requests: pull_requests.clone(),
                         base_revision,
                     };
-                    let revision = self.vcs.create_speculative_merge(spec).await?;
-                    Ok(vec![EngineEvent::BatchRevisionReady { batch, revision }])
+                    match self.vcs.create_speculative_merge(spec).await {
+                        Ok(revision) => Ok(vec![EngineEvent::BatchRevisionReady { batch, revision }]),
+                        Err(e) => {
+                            let drop_pr = pull_requests
+                                .last()
+                                .copied()
+                                .unwrap_or_else(|| pull_requests[0]);
+                            Ok(vec![EngineEvent::BatchTreeConflict {
+                                batch,
+                                drop_pr,
+                                reason: e.to_string(),
+                            }])
+                        }
+                    }
                 }
                 EngineCommand::RunCi { batch, revision } => {
                     let run = self.ci.trigger_batch(batch, revision).await?;

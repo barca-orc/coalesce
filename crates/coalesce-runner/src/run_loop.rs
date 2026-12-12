@@ -3,12 +3,10 @@
 use crate::command_exec::{drain_command_queue, CommandExecError, HostDispatcherKind};
 use crate::decision_apply::{engine_events_from_decision, pending_decisions_from_journal};
 use crate::failure_attribution::{attribution_bundle_for_batch, merge_attribution_into_failed};
-use crate::failure_observe::failure_pipeline_from_depot_run;
-use crate::failure_pipeline::{
-    journal_failure_pipeline, run_failure_pipeline, FailurePipelineError,
-};
+use crate::failure_pipeline::FailurePipelineError;
 use crate::host_ci::HostCi;
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
+use crate::write_mode::RunWriteMode;
 use coalesce_blame::BatchOutcomeDecision;
 use coalesce_connectors::ci_run_id_from_host;
 use coalesce_connectors::observed_from_depot_jobs;
@@ -147,6 +145,76 @@ impl HostObserve {
     ) -> Self {
         Self { github, depot }
     }
+
+    pub fn ci(&self) -> HostCi<'_> {
+        match &self.depot {
+            Some(d) => HostCi::Depot(d),
+            None => HostCi::GitHubActions(&self.github),
+        }
+    }
+}
+
+async fn drain_after_step(
+    engine: &mut Engine,
+    store: &StateStore,
+    host: &HostReconcileView,
+    opts: &RunOptions<'_>,
+    runtime: Option<&HostRuntime>,
+    observe: Option<&HostObserve>,
+    commands: Vec<coalesce_engine::EngineCommand>,
+) -> Result<usize, RunLoopError> {
+    if let Some(rt) = runtime {
+        return drain_command_queue(
+            engine,
+            store,
+            host,
+            observe.map(|o| &o.github),
+            observe.and_then(|o| o.depot.as_ref()),
+            Some(rt.dispatcher()),
+            &rt.github,
+            &rt.ci(),
+            opts,
+            commands,
+        )
+        .await
+        .map_err(RunLoopError::from);
+    }
+    if opts.write_mode == RunWriteMode::ShadowObserve {
+        let Some(obs) = observe else {
+            let n = commands.len();
+            for cmd in &commands {
+                store.append_journal(&JournalLine {
+                    kind: "command_skipped_dry_run".into(),
+                    detail: serde_json::json!({ "cmd": format!("{:?}", cmd) }),
+                })?;
+            }
+            return Ok(n);
+        };
+        return drain_command_queue(
+            engine,
+            store,
+            host,
+            Some(&obs.github),
+            obs.depot.as_ref(),
+            None,
+            &obs.github,
+            &obs.ci(),
+            opts,
+            commands,
+        )
+        .await
+        .map_err(RunLoopError::from);
+    }
+    let n = commands.len();
+    if !opts.write_mode.dispatches_commands() {
+        for cmd in &commands {
+            store.append_journal(&JournalLine {
+                kind: "command_skipped_dry_run".into(),
+                detail: serde_json::json!({ "cmd": format!("{:?}", cmd) }),
+            })?;
+        }
+    }
+    Ok(n)
 }
 
 impl HostRuntime {
@@ -215,20 +283,16 @@ pub async fn run_tick(
             engine_events_from_decision(pending.batch, &pending.decision, engine.snapshot())
         {
             let step = engine.step(event)?;
-            if let Some(rt) = runtime {
-                command_count += drain_command_queue(
-                    &mut engine,
-                    store,
-                    rt.dispatcher(),
-                    &rt.github,
-                    &rt.ci(),
-                    opts,
-                    step.commands,
-                )
-                .await?;
-            } else {
-                command_count += step.commands.len();
-            }
+            command_count += drain_after_step(
+                &mut engine,
+                store,
+                host,
+                opts,
+                runtime,
+                observe,
+                step.commands,
+            )
+            .await?;
         }
         store.append_journal(&JournalLine {
             kind: "decision_applied".into(),
@@ -255,67 +319,43 @@ pub async fn run_tick(
             event.clone()
         };
         if let EngineEvent::BatchCiFailed { batch, reason, .. } = &event {
-            if let Some(fixture) = opts.failure_fixture {
-                let pipeline = run_failure_pipeline(fixture)?;
-                journal_failure_pipeline(store, *batch, &pipeline, reason)?;
-                decisions.push(pipeline.decision);
-            } else if let (Some(ws), Some(obs)) = (opts.failure_workspace, observe) {
-                if let (Some(run_key), Some(ref depot)) =
-                    (ci_run_id_from_host(host, *batch), &obs.depot)
-                {
-                    if let Some(depot_id) = run_key.strip_prefix("depot-run-") {
-                        match failure_pipeline_from_depot_run(
-                            &obs.github,
-                            depot,
-                            &engine,
-                            *batch,
-                            depot_id,
-                            &host.tip_failed_tests,
-                            ws,
-                        )
-                        .await
-                        {
-                            Ok(pipeline) => {
-                                journal_failure_pipeline(store, *batch, &pipeline, reason)?;
-                                decisions.push(pipeline.decision);
-                            }
-                            Err(e) => {
-                                store.append_journal(&JournalLine {
-                                    kind: "failure_observe_error".into(),
-                                    detail: serde_json::json!({
-                                        "batch": batch.0,
-                                        "error": e.to_string(),
-                                    }),
-                                })?;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let step = engine.step(event)?;
-        if let Some(rt) = runtime {
-            command_count += drain_command_queue(
-                &mut engine,
+            match crate::failure_observe::record_failure_decision(
                 store,
-                rt.dispatcher(),
-                &rt.github,
-                &rt.ci(),
-                opts,
-                step.commands,
+                host,
+                observe.map(|o| &o.github),
+                observe.and_then(|o| o.depot.as_ref()),
+                &engine,
+                *batch,
+                reason,
+                opts.failure_fixture,
+                opts.failure_workspace,
             )
-            .await?;
-        } else {
-            command_count += step.commands.len();
-            if !opts.write_mode.dispatches_commands() {
-                for cmd in &step.commands {
+            .await
+            {
+                Ok(Some(d)) => decisions.push(d),
+                Ok(None) => {}
+                Err(e) => {
                     store.append_journal(&JournalLine {
-                        kind: "command_skipped_dry_run".into(),
-                        detail: serde_json::json!({ "cmd": format!("{:?}", cmd) }),
+                        kind: "failure_observe_error".into(),
+                        detail: serde_json::json!({
+                            "batch": batch.0,
+                            "error": e.to_string(),
+                        }),
                     })?;
                 }
             }
         }
+        let step = engine.step(event)?;
+        command_count += drain_after_step(
+            &mut engine,
+            store,
+            host,
+            opts,
+            runtime,
+            observe,
+            step.commands,
+        )
+        .await?;
     }
 
     let result_snapshot = engine.snapshot().clone();

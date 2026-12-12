@@ -46,3 +46,59 @@ pub async fn failure_pipeline_from_depot_run(
     .map_err(|e| FailurePipelineError::Io(std::io::Error::other(e.to_string())))?;
     run_failure_pipeline_on_case(workspace, case)
 }
+
+/// Classify + blame + journal `batch_outcome_decision` when a batch fails.
+#[allow(clippy::too_many_arguments)]
+pub async fn record_failure_decision(
+    store: &crate::state_store::StateStore,
+    host: &coalesce_engine::reconcile::HostReconcileView,
+    github: Option<&GitHubConnector>,
+    depot: Option<&DepotConnector>,
+    engine: &Engine,
+    batch: BatchId,
+    reason: &str,
+    failure_fixture: Option<&Path>,
+    failure_workspace: Option<&Path>,
+) -> Result<Option<coalesce_blame::BatchOutcomeDecision>, FailurePipelineError> {
+    use crate::failure_pipeline::{
+        journal_failure_pipeline, run_failure_pipeline, FailurePipelineResult,
+    };
+    use coalesce_connectors::ci_run_id_from_host;
+
+    if let Some(fixture) = failure_fixture {
+        let pipeline = run_failure_pipeline(fixture)?;
+        journal_failure_pipeline(store, batch, &pipeline, reason).map_err(|e| {
+            FailurePipelineError::Io(std::io::Error::other(e.to_string()))
+        })?;
+        return Ok(Some(pipeline.decision));
+    }
+    let Some(ws) = failure_workspace else {
+        return Ok(None);
+    };
+    let Some(run_key) = ci_run_id_from_host(host, batch) else {
+        return Ok(None);
+    };
+    let Some(depot_id) = run_key.strip_prefix("depot-run-") else {
+        return Ok(None);
+    };
+    let Some(depot) = depot else {
+        return Ok(None);
+    };
+    let Some(github) = github else {
+        return Ok(None);
+    };
+    let pipeline: FailurePipelineResult = failure_pipeline_from_depot_run(
+        github,
+        depot,
+        engine,
+        batch,
+        depot_id,
+        &host.tip_failed_tests,
+        ws,
+    )
+    .await?;
+    journal_failure_pipeline(store, batch, &pipeline, reason).map_err(|e| {
+        FailurePipelineError::Io(std::io::Error::other(e.to_string()))
+    })?;
+    Ok(Some(pipeline.decision))
+}

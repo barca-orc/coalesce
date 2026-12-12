@@ -23,3 +23,19 @@ fn shadow_observe_dispatches_nothing() {
         revision: Revision("r".into()),
     }));
 }
+
+#[test]
+fn shadow_wins_when_dry_run_defaults_true() {
+    assert_eq!(
+        RunWriteMode::from_flags(true, true, false),
+        RunWriteMode::ShadowObserve
+    );
+    assert_eq!(
+        RunWriteMode::from_flags(true, false, true),
+        RunWriteMode::ShadowSimulate
+    );
+    assert_eq!(
+        RunWriteMode::from_flags(false, false, false),
+        RunWriteMode::Live
+    );
+}

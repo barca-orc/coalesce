@@ -16,9 +16,52 @@ use coalesce_connectors::{
     MemoryConnector,
 };
 use coalesce_effects::{CiRunId, CommandDispatcher, EffectsError};
+use coalesce_engine::reconcile::{HostReconcileView, HostSuiteState};
 use coalesce_engine::{Engine, EngineCommand, EngineEvent, Revision};
 use std::collections::VecDeque;
 use thiserror::Error;
+
+fn shadow_observe_events_for_skipped(
+    host: &HostReconcileView,
+    cmd: &EngineCommand,
+) -> Vec<EngineEvent> {
+    match cmd {
+        EngineCommand::StartBatch { batch, .. } => host
+            .batch_runs
+            .iter()
+            .find(|r| r.batch == *batch)
+            .and_then(|r| r.revision.clone())
+            .map(|revision| {
+                vec![EngineEvent::BatchRevisionReady {
+                    batch: *batch,
+                    revision,
+                }]
+            })
+            .unwrap_or_default(),
+        EngineCommand::RunCi { batch, .. } => host
+            .batch_runs
+            .iter()
+            .find(|r| r.batch == *batch)
+            .map(|r| match &r.suite {
+                HostSuiteState::Passed => vec![EngineEvent::BatchCiPassed { batch: *batch }],
+                HostSuiteState::Failed { reason, kind } => vec![EngineEvent::BatchCiFailed {
+                    batch: *batch,
+                    reason: reason.clone(),
+                    kind: *kind,
+                    culprit_belief: None,
+                    failure_evidence: None,
+                }],
+                _ => vec![],
+            })
+            .unwrap_or_default(),
+        EngineCommand::LandTestedRevision { pull_requests, .. } => pull_requests
+            .iter()
+            .filter(|pr| host.merged_pull_requests.contains(pr))
+            .map(|pr| EngineEvent::MergeSucceeded { pr: *pr })
+            .collect(),
+        _ => vec![],
+    }
+}
 
 pub type HostDispatcher = CommandDispatcher<GitHubConnector, DepotConnector, GitHubConnector>;
 
@@ -431,10 +474,14 @@ async fn dispatch_one(
 }
 
 /// After each reconcile `step`, drain emitted commands (start batch → CI → land).
+#[allow(clippy::too_many_arguments)]
 pub async fn drain_command_queue(
     engine: &mut Engine,
     store: &StateStore,
-    dispatcher: &HostDispatcherKind,
+    host: &HostReconcileView,
+    observe_github: Option<&GitHubConnector>,
+    observe_depot: Option<&DepotConnector>,
+    dispatcher: Option<&HostDispatcherKind>,
     github: &GitHubConnector,
     ci: &HostCi<'_>,
     opts: &RunOptions<'_>,
@@ -458,12 +505,46 @@ pub async fn drain_command_queue(
                 "command_skipped_dry_run"
             };
             journal_command(store, kind, &cmd)?;
+            if opts.write_mode == RunWriteMode::ShadowObserve {
+                for event in shadow_observe_events_for_skipped(host, &cmd) {
+                    if let EngineEvent::BatchCiFailed { batch, reason, .. } = &event {
+                        if opts.failure_fixture.is_some() {
+                            if let Some(fixture) = opts.failure_fixture {
+                                let pipeline = run_failure_pipeline(fixture)?;
+                                journal_failure_pipeline(store, *batch, &pipeline, reason)?;
+                            }
+                        } else if opts.failure_workspace.is_some() {
+                            let _ = crate::failure_observe::record_failure_decision(
+                                store,
+                                host,
+                                observe_github,
+                                observe_depot,
+                                engine,
+                                *batch,
+                                reason,
+                                opts.failure_fixture,
+                                opts.failure_workspace,
+                            )
+                            .await;
+                        }
+                    }
+                    let step = engine.step(event)?;
+                    for next in step.commands {
+                        pending.push_back(next);
+                    }
+                }
+            }
             continue;
         }
         if defer_speculative_tree_if_needed(store, engine, &cmd)? {
             deferred_tree = Some(cmd);
             continue;
         }
+        let Some(dispatcher) = dispatcher else {
+            return Err(CommandExecError::Effects(EffectsError::Ci(
+                "shadow observe cannot dispatch live commands".into(),
+            )));
+        };
         journal_command(store, "command_dispatched", &cmd)?;
         let events = dispatch_one(store, dispatcher, github, ci, engine, opts, cmd).await?;
         executed += 1;

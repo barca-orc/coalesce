@@ -216,7 +216,9 @@ fn overlay_job_file(
         return Ok(());
     }
     let text = fs::read_to_string(&path)?;
-    let file: JobObservationFile = serde_json::from_str(&text)?;
+    let file: JobObservationFile = serde_json::from_str(&text).map_err(|e| {
+        FailureReplayError::Corpus(format!("{}: invalid JSON overlay: {e}", path.display()))
+    })?;
     merge_job_observations(&mut case.observed, &file);
     merge_solo_from_job_records(&mut case.observed, &file, &case.arming_order);
     Ok(())

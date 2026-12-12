@@ -3,11 +3,11 @@
 mod client;
 mod config;
 
-pub use client::{JobStatus, RunStatusResponse};
+pub use client::{map_terminal_run_status, parse_ci_run_id, JobStatus, RunStatusResponse};
 pub use config::DepotConfig;
 
 use async_trait::async_trait;
-use client::{ci_run_id, map_terminal_run_status, parse_ci_run_id, DepotCiClient};
+use client::{ci_run_id, DepotCiClient};
 use coalesce_effects::{
     BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, RawCiLog,
 };
@@ -29,6 +29,10 @@ impl DepotConnector {
     pub async fn cancel_run(&self, run: &CiRunId) -> Result<(), EffectsError> {
         let id = parse_ci_run_id(&run.0).ok_or_else(|| EffectsError::Ci("bad run id".into()))?;
         self.client.cancel_run(id).await
+    }
+
+    pub async fn client_run_status(&self, run_id: &str) -> Result<RunStatusResponse, EffectsError> {
+        self.client.run_status(run_id).await
     }
 
     pub async fn per_job_results(&self, run: &CiRunId) -> Result<Vec<client::JobStatus>, EffectsError> {

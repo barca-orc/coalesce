@@ -26,7 +26,7 @@ It returns a posterior `CulpritBelief` and `LogOddsEvidence` suitable for `Engin
 
 ## Connector crates
 
-- **`GitHubConnector`** — `VcsPort`, `PullRequestPort`, `NotifyPort`; REST for tip, batch refs, merge (with optional tested `sha`), comments. Armed queue: `armed_label` and/or `armed_auto_merge` (GitHub auto-merge enabled). `coalesce sync-host` writes `HostReconcileView` to `.coalesce/host.json`.
+- **`GitHubConnector`** — `VcsPort`, `PullRequestPort`, `NotifyPort`; REST for tip, batch refs, merge (with optional tested `sha`), comments. Armed queue: `armed_label` and/or `armed_auto_merge` (GitHub auto-merge enabled). `coalesce sync-host` writes `HostReconcileView` to `.coalesce/host.json` (pass `--depot-config` to fill `batch_runs` from journal `ci_run_started` + Depot poll).
 - **`DepotConnector`** — Depot Connect API (`https://api.depot.dev`, `depot.ci.v1.CIService`): `DispatchWorkflow`, run poll, per-job results, cancel, job logs. Matches `depot ci dispatch` on `.depot/workflows/…`, not GitHub Actions workflow dispatch.
 - **`MemoryConnector`** — all of the above for tests and simulators.
 

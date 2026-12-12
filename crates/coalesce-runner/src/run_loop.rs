@@ -1,6 +1,9 @@
 //! One host tick: load state → reconcile → step → persist → failure pipeline on CI fail.
 
-use crate::command_exec::{drain_command_queue, HostDispatcher, CommandExecError};
+use crate::command_exec::{drain_command_queue, CommandExecError, HostDispatcher};
+use crate::decision_apply::{
+    engine_events_from_decision, pending_decisions_from_journal,
+};
 use crate::failure_pipeline::{journal_failure_pipeline, run_failure_pipeline, FailurePipelineError};
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use coalesce_blame::BatchOutcomeDecision;
@@ -71,15 +74,46 @@ pub async fn run_tick(
 ) -> Result<RunTickOutput, RunLoopError> {
     let mut engine = Engine::new(EngineConfig::default());
     let prior = store.restore_engine(&mut engine)?;
+    let mut decisions = Vec::new();
+    let mut command_count = 0usize;
+
+    let journal = store.read_journal()?;
+    for pending in pending_decisions_from_journal(&journal) {
+        decisions.push(pending.decision.clone());
+        for event in engine_events_from_decision(pending.batch, &pending.decision) {
+            let step = engine.step(event)?;
+            if let Some(rt) = runtime {
+                command_count += drain_command_queue(
+                    &mut engine,
+                    store,
+                    rt.dispatcher(),
+                    &rt.github,
+                    &rt.depot,
+                    opts,
+                    step.commands,
+                )
+                .await?;
+            } else {
+                command_count += step.commands.len();
+            }
+        }
+        store.append_journal(&JournalLine {
+            kind: "decision_applied".into(),
+            detail: serde_json::json!({
+                "batch": pending.batch.0,
+                "journal_index": pending.journal_index,
+                "reject": pending.decision.reject,
+                "retry": pending.decision.retry,
+            }),
+        })?;
+    }
+
     let plan = reconcile_to_events(prior.as_ref(), host);
 
     store.append_journal(&JournalLine {
         kind: "reconcile_plan".into(),
         detail: serde_json::json!({ "event_count": plan.events.len() }),
     })?;
-
-    let mut decisions = Vec::new();
-    let mut command_count = 0usize;
 
     for event in &plan.events {
         if let EngineEvent::BatchCiFailed { batch, reason, .. } = event {

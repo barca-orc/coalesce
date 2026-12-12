@@ -1,6 +1,7 @@
 //! Library surface for integration tests and embedders.
 
 pub mod command_exec;
+pub mod decision_apply;
 pub mod failure_case;
 pub mod failure_pipeline;
 pub mod host_sync;

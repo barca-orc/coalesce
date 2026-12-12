@@ -12,5 +12,8 @@ pub mod memory;
 pub use depot::{DepotConfig, DepotConnector, JobStatus};
 pub use failure_observation::{observed_from_depot_jobs, ObservedCiFailure};
 pub use github::{GitHubArmedPullRequest, GitHubConfig, GitHubConnector};
-pub use host_view::host_reconcile_view_from_github;
+pub use host_view::{
+    ci_run_hints_from_journal_lines, host_reconcile_view_from_github,
+    host_reconcile_view_with_depot, CiRunJournalHint,
+};
 pub use memory::MemoryConnector;

@@ -1,7 +1,10 @@
 //! Fetch host reconcile view from connectors and persist under the state dir.
 
 use crate::state_store::StateStore;
-use coalesce_connectors::{host_reconcile_view_from_github, GitHubConfig, GitHubConnector};
+use coalesce_connectors::{
+    host_reconcile_view_from_github, host_reconcile_view_with_depot, DepotConfig, DepotConnector,
+    GitHubConfig, GitHubConnector,
+};
 use std::path::Path;
 use thiserror::Error;
 
@@ -16,13 +19,55 @@ pub enum HostSyncError {
 }
 
 pub async fn sync_github_host(store: &StateStore, github_config: &Path) -> Result<(), HostSyncError> {
+    sync_host(store, github_config, None).await
+}
+
+/// GitHub tip + armed PRs; when `depot_config` is set, merge Depot suite state for in-flight batches.
+pub async fn sync_host(
+    store: &StateStore,
+    github_config: &Path,
+    depot_config: Option<&Path>,
+) -> Result<(), HostSyncError> {
     let text = std::fs::read_to_string(github_config)?;
     let cfg: GitHubConfig = serde_json::from_str(&text)?;
     let github = GitHubConnector::new(cfg).map_err(|e| HostSyncError::Connector(e.to_string()))?;
-    let view = host_reconcile_view_from_github(&github)
-        .await
+
+    let depot = if let Some(path) = depot_config {
+        let depot_text = std::fs::read_to_string(path)?;
+        let depot_cfg: DepotConfig = serde_json::from_str(&depot_text)?;
+        Some(
+            DepotConnector::new(depot_cfg).map_err(|e| HostSyncError::Connector(e.to_string()))?,
+        )
+    } else {
+        None
+    };
+
+    let snapshot = store.load_snapshot().map_err(|e| HostSyncError::Connector(e.to_string()))?;
+    let journal = store
+        .read_journal()
         .map_err(|e| HostSyncError::Connector(e.to_string()))?;
-    store.ensure_dir().map_err(|e| HostSyncError::Connector(e.to_string()))?;
+    let ci_details: Vec<serde_json::Value> = journal
+        .iter()
+        .filter(|l| l.kind == "ci_run_started")
+        .map(|l| l.detail.clone())
+        .collect();
+
+    let view = if depot.is_some() {
+        host_reconcile_view_with_depot(
+            &github,
+            snapshot.as_ref(),
+            &ci_details,
+            depot.as_ref(),
+        )
+        .await
+    } else {
+        host_reconcile_view_from_github(&github).await
+    }
+    .map_err(|e| HostSyncError::Connector(e.to_string()))?;
+
+    store
+        .ensure_dir()
+        .map_err(|e| HostSyncError::Connector(e.to_string()))?;
     let out = serde_json::to_string_pretty(&view)?;
     std::fs::write(store.host_path(), out)?;
     Ok(())

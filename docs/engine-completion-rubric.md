@@ -16,7 +16,7 @@ Tracks the seven dimensions from merge-queue engine readiness reviews. **9/10** 
 
 ## Host recovery (beyond engine 9/10)
 
-Tier **B/C** (effects draining, GitHub/Depot cold start, `coalesce run` without live dispatch) lives in `coalesce-effects` / connectors / runner — not required for engine-axis 9/10.
+Tier **B/C** (effects draining, GitHub/Depot cold start, decision apply) lives in `coalesce-effects` / connectors / runner — not required for engine-axis 9/10. Runner progress: live dispatch (`HostRuntime`), `decision_apply` → `Dequeue` on next tick, Depot-aware `sync-host`.
 
 ## Commands
 

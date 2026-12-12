@@ -8,7 +8,7 @@ use coalesce_parser_python::PythonParser;
 use coalesce_parser_rust::RustParser;
 use coalesce_parser_typescript::TypeScriptParser;
 use coalesce_runner::{host_sync, replay, run_loop, state_store};
-use host_sync::sync_github_host;
+use host_sync::sync_host as sync_host_view;
 use replay::scoreboard_from_store;
 use run_loop::{run_tick, HostRuntime, RunOptions};
 use state_store::{load_host_file, StateStore};
@@ -64,6 +64,8 @@ enum Commands {
         state_dir: PathBuf,
         #[arg(long)]
         github_config: PathBuf,
+        #[arg(long)]
+        depot_config: Option<PathBuf>,
     },
 }
 
@@ -120,7 +122,12 @@ fn main() {
                 let gh_cfg = github_config
                     .as_ref()
                     .expect("--github-config required with --sync-host");
-                rt.block_on(sync_github_host(&store, gh_cfg)).expect("sync host");
+                rt.block_on(sync_host_view(
+                    &store,
+                    gh_cfg,
+                    depot_config.as_deref(),
+                ))
+                .expect("sync host");
             }
             let host_path = host.unwrap_or_else(|| store.host_path());
             let host_view = load_host_file(&host_path).expect("read host view");
@@ -169,11 +176,16 @@ fn main() {
         Commands::SyncHost {
             state_dir,
             github_config,
+            depot_config,
         } => {
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             let store = StateStore::new(&state_dir);
-            rt.block_on(sync_github_host(&store, &github_config))
-                .expect("sync host from GitHub");
+            rt.block_on(sync_host_view(
+                &store,
+                &github_config,
+                depot_config.as_deref(),
+            ))
+            .expect("sync host");
             println!("wrote {}", store.host_path().display());
         }
     }

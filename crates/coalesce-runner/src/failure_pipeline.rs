@@ -31,11 +31,11 @@ pub struct FailurePipelineResult {
     pub decision: BatchOutcomeDecision,
 }
 
-/// Load `case.json` + fixture tree: classify each signal, blame imports, infer culprits, decide.
-pub fn run_failure_pipeline(fixture_root: &Path) -> Result<FailurePipelineResult, FailurePipelineError> {
-    let case_json = std::fs::read_to_string(fixture_root.join("case.json"))?;
-    let case: BatchBlameCase = serde_json::from_str(&case_json)?;
-
+/// Classify, blame, and decide for an in-memory case against a workspace directory.
+pub fn run_failure_pipeline_on_case(
+    workspace: &Path,
+    case: BatchBlameCase,
+) -> Result<FailurePipelineResult, FailurePipelineError> {
     let retry_passed = (case.observed.deterministic == Some(false)).then_some(true);
     let classifications: Vec<FailureClassification> = case
         .observed
@@ -51,9 +51,7 @@ pub fn run_failure_pipeline(fixture_root: &Path) -> Result<FailurePipelineResult
         })
         .collect();
 
-    let tmp = tempfile::tempdir()?;
-    materialize_batch_tree(fixture_root, &case, tmp.path())?;
-    let blamed = blame_by_imports(tmp.path(), &case)?;
+    let blamed = blame_by_imports(workspace, &case)?;
     let analyses = analyze_batch_from_blame(&case, &blamed);
     let decision = decide_batch_outcome(&case.arming_order, &analyses);
 
@@ -63,6 +61,57 @@ pub fn run_failure_pipeline(fixture_root: &Path) -> Result<FailurePipelineResult
         analyses,
         decision,
     })
+}
+
+/// Load `case.json` + fixture tree: classify each signal, blame imports, infer culprits, decide.
+pub fn run_failure_pipeline(fixture_root: &Path) -> Result<FailurePipelineResult, FailurePipelineError> {
+    let case_json = std::fs::read_to_string(fixture_root.join("case.json"))?;
+    let case: BatchBlameCase = serde_json::from_str(&case_json)?;
+    let tmp = tempfile::tempdir()?;
+    materialize_batch_tree(fixture_root, &case, tmp.path())?;
+    run_failure_pipeline_on_case(tmp.path(), case)
+}
+
+pub fn journal_failure_pipeline(
+    store: &crate::state_store::StateStore,
+    batch: coalesce_engine::BatchId,
+    pipeline: &FailurePipelineResult,
+    reason: &str,
+) -> Result<(), crate::state_store::StateStoreError> {
+    use crate::state_store::JournalLine;
+
+    for c in &pipeline.classifications {
+        store.append_journal(&JournalLine {
+            kind: "failure_classified".into(),
+            detail: serde_json::json!({
+                "batch": batch.0,
+                "failed": c.failed,
+                "class": format!("{:?}", c.class),
+                "reason": reason,
+            }),
+        })?;
+    }
+    for (i, analysis) in pipeline.analyses.iter().enumerate() {
+        store.append_journal(&JournalLine {
+            kind: "failure_analyzed".into(),
+            detail: serde_json::json!({
+                "batch": batch.0,
+                "index": i,
+                "cause": format!("{:?}", analysis.cause),
+                "culprit_sets": analysis.culprit_sets,
+            }),
+        })?;
+    }
+    store.append_journal(&JournalLine {
+        kind: "batch_outcome_decision".into(),
+        detail: serde_json::json!({
+            "batch": batch.0,
+            "reject": pipeline.decision.reject,
+            "land": pipeline.decision.land,
+            "retry": pipeline.decision.retry,
+        }),
+    })?;
+    Ok(())
 }
 
 /// Back-compat wrapper.

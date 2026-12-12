@@ -22,15 +22,19 @@ fn run_tick_cold_start_persists_snapshot() {
         batch_runs: vec![],
         merged_pull_requests: vec![],
     };
-    let out = run_tick(
-        &store,
-        &host,
-        &RunOptions {
-            dry_run: true,
-            failure_fixture: None,
-        },
-    )
-    .unwrap();
+    let out = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(run_tick(
+            &store,
+            &host,
+            &RunOptions {
+                dry_run: true,
+                failure_fixture: None,
+                failure_workspace: None,
+            },
+            None,
+        ))
+        .unwrap();
     let _ = out.command_count;
     let snap = store.load_snapshot().unwrap().expect("snapshot written");
     assert_eq!(snap.queue.len(), 1);
@@ -85,15 +89,19 @@ fn failure_fixture_produces_decision_on_ci_failed_reconcile() {
         }],
         merged_pull_requests: vec![],
     };
-    let out = run_tick(
-        &store,
-        &host,
-        &RunOptions {
-            dry_run: true,
-            failure_fixture: Some(fixture.as_path()),
-        },
-    )
-    .unwrap();
+    let out = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(run_tick(
+            &store,
+            &host,
+            &RunOptions {
+                dry_run: true,
+                failure_fixture: Some(fixture.as_path()),
+                failure_workspace: None,
+            },
+            None,
+        ))
+        .unwrap();
     assert_eq!(out.decisions.len(), 1);
     assert_eq!(out.decisions[0].reject, vec![202]);
 }

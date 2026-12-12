@@ -30,7 +30,7 @@ It returns a posterior `CulpritBelief` and `LogOddsEvidence` suitable for `Engin
 - **`DepotConnector`** — Depot Connect API (`https://api.depot.dev`, `depot.ci.v1.CIService`): `DispatchWorkflow`, run poll, per-job results, cancel, job logs. Matches `depot ci dispatch` on `.depot/workflows/…`, not GitHub Actions workflow dispatch.
 - **`MemoryConnector`** — all of the above for tests and simulators.
 
-The runner binary should construct connectors from config and pass them to `CommandDispatcher` (extended in a follow-up to use `CiLogPort` on `RunCi` when attribution is enabled).
+`coalesce run` constructs a `CommandDispatcher` when `--dry-run=false` and both `--github-config` and `--depot-config` are set: reconcile events still drive the engine; emitted commands run as StartBatch → Depot CI → land (merge includes tested `sha`). Use `--sync-host` and omit `--host` to read `.coalesce/host.json`. Production failures: pass `--failure-workspace` (repo checkout at batch revision) so Depot job rows + logs build a live `BatchBlameCase` via GitHub changed-files.
 
 ## Suggested wiring
 

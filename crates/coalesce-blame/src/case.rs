@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct BatchBlameCase {
     pub id: String,
     pub language: String,
@@ -14,7 +14,7 @@ pub struct BatchBlameCase {
     pub observed: ObservedFailures,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct PullRequestMeta {
     pub number: u64,
     #[serde(default)]
@@ -22,7 +22,7 @@ pub struct PullRequestMeta {
     pub changed_files: Vec<PathBuf>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct ObservedFailures {
     #[serde(default)]
     pub develop_failed: Vec<String>,

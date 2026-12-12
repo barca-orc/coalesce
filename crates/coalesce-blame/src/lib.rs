@@ -10,7 +10,7 @@ mod materialize;
 mod probe_prior;
 
 pub use blame::{blame_by_imports, BlameResult};
-pub use case::{BatchBlameAnswer, BatchBlameCase};
+pub use case::{BatchBlameAnswer, BatchBlameCase, ObservedFailures, PullRequestMeta};
 pub use decision::{decide_batch_outcome, BatchOutcomeDecision, FailureAnalysis, FailureCauseTag};
 pub use evidence::{analyze_batch_from_blame, analyze_failure_from_evidence};
 pub use failure_classifier::{

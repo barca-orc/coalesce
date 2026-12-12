@@ -1,8 +1,10 @@
 //! One host tick: load state → reconcile → step → persist → failure pipeline on CI fail.
 
-use crate::failure_pipeline::{run_failure_pipeline, FailurePipelineError};
+use crate::command_exec::{drain_command_queue, HostDispatcher, CommandExecError};
+use crate::failure_pipeline::{journal_failure_pipeline, run_failure_pipeline, FailurePipelineError};
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use coalesce_blame::BatchOutcomeDecision;
+use coalesce_effects::CommandDispatcher;
 use coalesce_engine::{reconcile_to_events, Engine, EngineConfig, EngineEvent};
 use std::path::Path;
 use thiserror::Error;
@@ -15,6 +17,8 @@ pub enum RunLoopError {
     State(#[from] StateStoreError),
     #[error("failure pipeline: {0}")]
     Failure(#[from] FailurePipelineError),
+    #[error("command exec: {0}")]
+    Commands(#[from] CommandExecError),
 }
 
 #[derive(Debug)]
@@ -26,13 +30,44 @@ pub struct RunTickOutput {
 pub struct RunOptions<'a> {
     pub dry_run: bool,
     pub failure_fixture: Option<&'a Path>,
+    /// Live repo checkout at the batch revision (import blame for production failures).
+    pub failure_workspace: Option<&'a Path>,
+}
+
+pub struct HostRuntime {
+    pub github: coalesce_connectors::GitHubConnector,
+    pub depot: coalesce_connectors::DepotConnector,
+    dispatcher: HostDispatcher,
+}
+
+impl HostRuntime {
+    pub fn new(
+        github: coalesce_connectors::GitHubConnector,
+        depot: coalesce_connectors::DepotConnector,
+    ) -> Self {
+        let dispatcher = CommandDispatcher::new(
+            github.clone(),
+            depot.clone(),
+            github.clone(),
+        );
+        Self {
+            github,
+            depot,
+            dispatcher,
+        }
+    }
+
+    pub fn dispatcher(&self) -> &HostDispatcher {
+        &self.dispatcher
+    }
 }
 
 /// Advance engine toward `host`, persist snapshot, journal reconcile + classify + decision.
-pub fn run_tick(
+pub async fn run_tick(
     store: &StateStore,
     host: &coalesce_engine::reconcile::HostReconcileView,
     opts: &RunOptions<'_>,
+    runtime: Option<&HostRuntime>,
 ) -> Result<RunTickOutput, RunLoopError> {
     let mut engine = Engine::new(EngineConfig::default());
     let prior = store.restore_engine(&mut engine)?;
@@ -50,49 +85,31 @@ pub fn run_tick(
         if let EngineEvent::BatchCiFailed { batch, reason, .. } = event {
             if let Some(fixture) = opts.failure_fixture {
                 let pipeline = run_failure_pipeline(fixture)?;
-                for c in &pipeline.classifications {
-                    store.append_journal(&JournalLine {
-                        kind: "failure_classified".into(),
-                        detail: serde_json::json!({
-                            "batch": batch.0,
-                            "failed": c.failed,
-                            "class": format!("{:?}", c.class),
-                            "reason": reason,
-                        }),
-                    })?;
-                }
-                for (i, analysis) in pipeline.analyses.iter().enumerate() {
-                    store.append_journal(&JournalLine {
-                        kind: "failure_analyzed".into(),
-                        detail: serde_json::json!({
-                            "batch": batch.0,
-                            "index": i,
-                            "cause": format!("{:?}", analysis.cause),
-                            "culprit_sets": analysis.culprit_sets,
-                        }),
-                    })?;
-                }
-                let decision = pipeline.decision;
-                store.append_journal(&JournalLine {
-                    kind: "batch_outcome_decision".into(),
-                    detail: serde_json::json!({
-                        "batch": batch.0,
-                        "reject": decision.reject,
-                        "land": decision.land,
-                        "retry": decision.retry,
-                    }),
-                })?;
-                decisions.push(decision);
+                journal_failure_pipeline(store, *batch, &pipeline, reason)?;
+                decisions.push(pipeline.decision);
             }
         }
         let step = engine.step(event.clone())?;
-        command_count += step.commands.len();
-        if opts.dry_run {
-            for cmd in &step.commands {
-                store.append_journal(&JournalLine {
-                    kind: "command_skipped_dry_run".into(),
-                    detail: serde_json::json!({ "cmd": format!("{:?}", cmd) }),
-                })?;
+        if let Some(rt) = runtime {
+            command_count += drain_command_queue(
+                &mut engine,
+                store,
+                rt.dispatcher(),
+                &rt.github,
+                &rt.depot,
+                opts,
+                step.commands,
+            )
+            .await?;
+        } else {
+            command_count += step.commands.len();
+            if opts.dry_run {
+                for cmd in &step.commands {
+                    store.append_journal(&JournalLine {
+                        kind: "command_skipped_dry_run".into(),
+                        detail: serde_json::json!({ "cmd": format!("{:?}", cmd) }),
+                    })?;
+                }
             }
         }
     }

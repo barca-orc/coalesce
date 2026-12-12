@@ -49,15 +49,19 @@ fn replay_counts_classify_and_decide_journal_lines() {
         }],
         merged_pull_requests: vec![],
     };
-    run_tick(
-        &store,
-        &host,
-        &RunOptions {
-            dry_run: true,
-            failure_fixture: Some(fixture.as_path()),
-        },
-    )
-    .unwrap();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(run_tick(
+            &store,
+            &host,
+            &RunOptions {
+                dry_run: true,
+                failure_fixture: Some(fixture.as_path()),
+                failure_workspace: None,
+            },
+            None,
+        ))
+        .unwrap();
 
     let board = scoreboard_from_store(&store).unwrap();
     assert!(board.reconcile_plans >= 1);

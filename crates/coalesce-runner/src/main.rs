@@ -10,7 +10,7 @@ use coalesce_parser_typescript::TypeScriptParser;
 use coalesce_runner::{host_sync, replay, run_loop, state_store};
 use host_sync::sync_github_host;
 use replay::scoreboard_from_store;
-use run_loop::{run_tick, RunOptions};
+use run_loop::{run_tick, HostRuntime, RunOptions};
 use state_store::{load_host_file, StateStore};
 use std::path::PathBuf;
 
@@ -37,10 +37,19 @@ enum Commands {
     Run {
         #[arg(long, default_value = ".coalesce")]
         state_dir: PathBuf,
+        /// Host reconcile view (`sync-host` writes `state_dir/host.json`).
         #[arg(long)]
-        host: PathBuf,
+        host: Option<PathBuf>,
+        #[arg(long)]
+        github_config: Option<PathBuf>,
+        #[arg(long)]
+        depot_config: Option<PathBuf>,
         #[arg(long)]
         failure_fixture: Option<PathBuf>,
+        #[arg(long)]
+        failure_workspace: Option<PathBuf>,
+        #[arg(long)]
+        sync_host: bool,
         #[arg(long, default_value_t = true)]
         dry_run: bool,
     },
@@ -98,24 +107,55 @@ fn main() {
         Commands::Run {
             state_dir,
             host,
+            github_config,
+            depot_config,
             failure_fixture,
+            failure_workspace,
+            sync_host,
             dry_run,
         } => {
+            let rt = tokio::runtime::Runtime::new().expect("tokio");
             let store = StateStore::new(&state_dir);
-            let host_view = load_host_file(&host).expect("read host view");
-            let out = run_tick(
-                &store,
-                &host_view,
-                &RunOptions {
-                    dry_run,
-                    failure_fixture: failure_fixture.as_deref(),
-                },
-            )
-            .expect("run tick");
+            if sync_host {
+                let gh_cfg = github_config
+                    .as_ref()
+                    .expect("--github-config required with --sync-host");
+                rt.block_on(sync_github_host(&store, gh_cfg)).expect("sync host");
+            }
+            let host_path = host.unwrap_or_else(|| store.host_path());
+            let host_view = load_host_file(&host_path).expect("read host view");
+            let mut host_runtime = None;
+            if !dry_run {
+                if let (Some(gh_path), Some(depot_path)) = (&github_config, &depot_config) {
+                    let gh_text = std::fs::read_to_string(gh_path).expect("github config");
+                    let gh_cfg: coalesce_connectors::GitHubConfig =
+                        serde_json::from_str(&gh_text).expect("parse github config");
+                    let github =
+                        coalesce_connectors::GitHubConnector::new(gh_cfg).expect("github");
+                    let depot_text = std::fs::read_to_string(depot_path).expect("depot config");
+                    let depot_cfg: coalesce_connectors::DepotConfig =
+                        serde_json::from_str(&depot_text).expect("parse depot config");
+                    let depot =
+                        coalesce_connectors::DepotConnector::new(depot_cfg).expect("depot");
+                    host_runtime = Some(HostRuntime::new(github, depot));
+                }
+            }
+            let out = rt
+                .block_on(run_tick(
+                    &store,
+                    &host_view,
+                    &RunOptions {
+                        dry_run,
+                        failure_fixture: failure_fixture.as_deref(),
+                        failure_workspace: failure_workspace.as_deref(),
+                    },
+                    host_runtime.as_ref(),
+                ))
+                .expect("run tick");
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
-                    "commands_seen": out.command_count,
+                    "commands_executed": out.command_count,
                     "decisions": out.decisions.len(),
                 }))
                 .unwrap()

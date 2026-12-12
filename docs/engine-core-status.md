@@ -22,7 +22,7 @@ See **[`engine-completion-rubric.md`](engine-completion-rubric.md)** for the 9/1
 | Core property fuzz | `fuzz_smoke_sample` (seeds 1..200), `fuzz_hardening_gate_3000` (**0** failures, seeds 1..3000 × bad% 0/25), `PR landed twice` harness check |
 | Extended event fuzz | `fuzz_extended_event_gate_1000` (≥**85%**); ~15% residual — see [`fuzz-extended-evidence.md`](fuzz-extended-evidence.md). Coverage: `fuzz_extended_control_plane_event_coverage` |
 | Host land-ack restart | `host_recovery::host_restart_replays_land_acks_after_snapshot` |
-| Host reconcile (cold / stale) | `reconcile::tests`, `reconcile_to_events` + A15 in `engine-assumptions.md` |
+| Host reconcile (cold / stale / mid-bisect / hand-merge) | `reconcile::tests` (5 cases), `reconcile_to_events` + A15 in `engine-assumptions.md` |
 | Adapter A14 (simulator) | `fuzz_harness` land-in-flight + tested/landing parity; `adapter_contract` + `StartBatch::base_revision` |
 
 ## Known non-engine scope (not gaps in core)

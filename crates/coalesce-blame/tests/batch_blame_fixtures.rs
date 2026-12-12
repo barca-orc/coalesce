@@ -1,8 +1,8 @@
 use coalesce_attribution::AttributionConfig;
 use coalesce_blame::{
-    belief_from_import_implication, blame_by_imports, decide_batch_outcome, first_probe_prs,
-    materialize_batch_tree, BatchBlameAnswer, BatchBlameCase, FailureAnalysis, FailureCauseTag,
-    FailureClass, LogEvidenceConfig,
+    analyze_batch_from_blame, belief_from_import_implication, blame_by_imports,
+    decide_batch_outcome, first_probe_prs, materialize_batch_tree, BatchBlameAnswer,
+    BatchBlameCase, FailureCauseTag, FailureClass, LogEvidenceConfig,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -53,9 +53,11 @@ fn failure_classifier_matches_twelve_case_keys() {
                 case.id, expect.failed, expect.cause
             );
         }
-        if answer.failures.iter().all(|f| {
-            failure_class_from_answer_cause(&f.cause).rejects_nobody()
-        }) {
+        if answer
+            .failures
+            .iter()
+            .all(|f| failure_class_from_answer_cause(&f.cause).rejects_nobody())
+        {
             assert!(
                 answer.reject.is_empty(),
                 "case {}: all signals reject nobody but reject={:?}",
@@ -89,11 +91,7 @@ fn import_blame_skews_first_probe_toward_rejected_pr() {
             .into_iter()
             .collect();
 
-        let belief = belief_from_import_implication(
-            &case.arming_order,
-            &implicated,
-            &config,
-        );
+        let belief = belief_from_import_implication(&case.arming_order, &implicated, &config);
         let reject_implicated: Vec<u64> = answer
             .reject
             .iter()
@@ -105,9 +103,7 @@ fn import_blame_skews_first_probe_toward_rejected_pr() {
         }
         let probe = first_probe_prs(&belief, "batch failed", &attr);
         assert!(
-            probe
-                .iter()
-                .any(|p| reject_implicated.contains(p)),
+            probe.iter().any(|p| reject_implicated.contains(p)),
             "case {} probe {:?} should touch import-visible reject {:?}",
             case.id,
             probe,
@@ -117,34 +113,54 @@ fn import_blame_skews_first_probe_toward_rejected_pr() {
 }
 
 #[test]
-fn twelve_case_decision_matches_answer_key() {
+fn twelve_case_decision_from_blame_and_observed_evidence() {
     for case_dir in discover_cases() {
         let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
         let case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
         let answer_json = fs::read_to_string(case_dir.join("answer.json")).expect("answer.json");
         let answer: BatchBlameAnswer = serde_json::from_str(&answer_json).expect("parse answer");
 
-        let retry_passed = answer.retry.then_some(true);
-        let analyses: Vec<FailureAnalysis> = answer
-            .failures
-            .iter()
-            .map(|f| FailureAnalysis {
-                class: case.observed.failure_class_for(&f.failed, retry_passed),
-                cause: FailureCauseTag::parse(&f.cause),
-                culprit_sets: f.culprit_sets.clone(),
-            })
-            .collect();
+        let tmp = tempdir().expect("tempdir");
+        materialize_batch_tree(&case_dir, &case, tmp.path()).expect("materialize");
+        let blamed = blame_by_imports(tmp.path(), &case).expect("blame");
+        let analyses = analyze_batch_from_blame(&case, &blamed);
+
+        assert_eq!(
+            analyses.len(),
+            answer.failures.len(),
+            "case {} analysis count",
+            case.id
+        );
+        for expect in &answer.failures {
+            let idx = case
+                .observed
+                .batch_failed
+                .iter()
+                .position(|f| f == &expect.failed)
+                .unwrap_or_else(|| {
+                    panic!("case {} batch_failed missing {}", case.id, expect.failed)
+                });
+            let inferred = &analyses[idx];
+            assert_eq!(
+                inferred.culprit_sets, expect.culprit_sets,
+                "case {} failure {} culprit_sets",
+                case.id, expect.failed
+            );
+            assert_eq!(
+                FailureCauseTag::parse(&expect.cause),
+                inferred.cause,
+                "case {} failure {} cause tag",
+                case.id,
+                expect.failed
+            );
+        }
 
         let got = decide_batch_outcome(&case.arming_order, &analyses);
         let mut want_reject = answer.reject.clone();
         want_reject.sort();
         let mut got_reject = got.reject.clone();
         got_reject.sort();
-        assert_eq!(
-            got_reject, want_reject,
-            "case {} reject",
-            case.id
-        );
+        assert_eq!(got_reject, want_reject, "case {} reject", case.id);
         let mut want_land = answer.land.clone();
         want_land.sort();
         let mut got_land = got.land.clone();
@@ -167,12 +183,7 @@ fn import_blame_matches_answer_key() {
 
         let blamed = blame_by_imports(tmp.path(), &case).expect("blame");
 
-        assert_eq!(
-            blamed.len(),
-            answer.failures.len(),
-            "case {}",
-            case.id
-        );
+        assert_eq!(blamed.len(), answer.failures.len(), "case {}", case.id);
 
         for expect in &answer.failures {
             let got = blamed

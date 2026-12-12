@@ -68,6 +68,9 @@ mod tests {
         owners.insert(PathBuf::from("shop/orders.py"), 101_u64);
         let log = "FAILED tests/t.py::test_x - AssertionError\nshop/orders.py:4: TypeError\n";
         let ev = log_odds_from_signals(&[], log, &owners, &LogEvidenceConfig::default());
-        assert_eq!(ev.deltas.iter().find(|(p, _)| *p == 101).map(|(_, d)| *d), Some(1.5_f64.ln()));
+        assert_eq!(
+            ev.deltas.iter().find(|(p, _)| *p == 101).map(|(_, d)| *d),
+            Some(1.5_f64.ln())
+        );
     }
 }

@@ -1,10 +1,8 @@
 //! Minimal host loop: snapshot persistence and land ack drain (tier B).
 
 use crate::adapter_contract::adapter_may_execute;
-use crate::{
-    Engine, EngineCommand, EngineEvent, EngineSnapshot, PullRequestId, StepResult,
-};
 use crate::error::EngineError;
+use crate::{Engine, EngineCommand, EngineEvent, EngineSnapshot, PullRequestId, StepResult};
 
 /// Host-side wrapper around [`Engine`] for checkpoint/restart flows.
 #[derive(Clone, Debug)]
@@ -40,10 +38,7 @@ impl HostRuntime {
         let pending: Vec<PullRequestId> = self.land_merge_pending().to_vec();
         let mut results = Vec::with_capacity(pending.len());
         for pr in pending {
-            results.push(
-                self.engine
-                    .step(EngineEvent::MergeSucceeded { pr })?,
-            );
+            results.push(self.engine.step(EngineEvent::MergeSucceeded { pr })?);
         }
         Ok(results)
     }

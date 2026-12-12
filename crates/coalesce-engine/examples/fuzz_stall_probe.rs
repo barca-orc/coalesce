@@ -24,10 +24,7 @@ fn main() {
         eprintln!("--- {label} seed={seed} bad%={pct} ---");
         eprintln!("  stop: {:?}", meta.stop);
         eprintln!("  steps: {} todo_left: {}", meta.steps, meta.todo_remaining);
-        eprintln!(
-            "  non_terminal: {}",
-            meta.non_terminal_pr_status.len()
-        );
+        eprintln!("  non_terminal: {}", meta.non_terminal_pr_status.len());
         if !meta.non_terminal_pr_status.is_empty() {
             eprintln!("    {:?}", meta.non_terminal_pr_status);
         }

@@ -39,7 +39,12 @@ pub fn would_create_cycle(
     }
     graph.insert(new_pr, new_deps.to_vec());
 
-    fn reaches(from: PullRequestId, target: PullRequestId, graph: &HashMap<PullRequestId, Vec<PullRequestId>>, visiting: &mut HashSet<PullRequestId>) -> bool {
+    fn reaches(
+        from: PullRequestId,
+        target: PullRequestId,
+        graph: &HashMap<PullRequestId, Vec<PullRequestId>>,
+        visiting: &mut HashSet<PullRequestId>,
+    ) -> bool {
         if from == target {
             return true;
         }

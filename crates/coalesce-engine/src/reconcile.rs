@@ -93,7 +93,7 @@ pub fn reconcile_to_events(
         });
     }
 
-  let queue_prs = snapshot.map(queue_pr_set).unwrap_or_default();
+    let queue_prs = snapshot.map(queue_pr_set).unwrap_or_default();
 
     for armed in &host.armed_pull_requests {
         if !queue_prs.contains(&armed.pr) {
@@ -110,11 +110,8 @@ pub fn reconcile_to_events(
         }
     }
 
-    let merged: std::collections::BTreeSet<PullRequestId> = host
-        .merged_pull_requests
-        .iter()
-        .copied()
-        .collect();
+    let merged: std::collections::BTreeSet<PullRequestId> =
+        host.merged_pull_requests.iter().copied().collect();
 
     if let Some(snap) = snapshot {
         for pr in &snap.land_merge_pending {
@@ -156,10 +153,7 @@ pub fn reconcile_to_events(
             (BatchStatus::Testing { .. }, HostSuiteState::Passed) => {
                 events.push(EngineEvent::BatchCiPassed { batch: run.batch });
             }
-            (
-                BatchStatus::Testing { .. },
-                HostSuiteState::Failed { reason, kind },
-            ) => {
+            (BatchStatus::Testing { .. }, HostSuiteState::Failed { reason, kind }) => {
                 events.push(EngineEvent::BatchCiFailed {
                     batch: run.batch,
                     reason: reason.clone(),
@@ -293,9 +287,7 @@ mod tests {
             })
             .unwrap();
         engine
-            .step(EngineEvent::BatchCiPassed {
-                batch: BatchId(0),
-            })
+            .step(EngineEvent::BatchCiPassed { batch: BatchId(0) })
             .unwrap();
         assert!(!engine.snapshot().land_merge_pending.is_empty());
         let snap = engine.snapshot().clone();
@@ -354,5 +346,79 @@ mod tests {
             .events
             .iter()
             .any(|e| matches!(e, EngineEvent::BatchCiPassed { batch } if batch.0 == 0)));
+    }
+
+    #[test]
+    fn restart_mid_bisect_applies_failed_suite() {
+        let mut cfg = EngineConfig::default();
+        cfg.max_batch_size = 2;
+        let mut engine = Engine::new(cfg);
+        enqueue(10, &mut engine);
+        enqueue(11, &mut engine);
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: Revision("mid-bisect".into()),
+            })
+            .unwrap();
+        let snap = engine.snapshot().clone();
+        assert!(matches!(
+            snap.batches.first().map(|b| &b.status),
+            Some(BatchStatus::Testing { .. })
+        ));
+        let host = HostReconcileView {
+            branch_tip: snap.target_head_revision.clone(),
+            armed_pull_requests: vec![],
+            batch_runs: vec![HostBatchRun {
+                batch: BatchId(0),
+                pull_requests: vec![PullRequestId(10), PullRequestId(11)],
+                revision: Some(Revision("mid-bisect".into())),
+                suite: HostSuiteState::Failed {
+                    reason: "pytest failed".into(),
+                    kind: CiFailureKind::Unknown,
+                },
+            }],
+            merged_pull_requests: vec![],
+        };
+        let plan = reconcile_to_events(Some(&snap), &host);
+        assert!(plan.events.iter().any(|e| matches!(
+            e,
+            EngineEvent::BatchCiFailed { batch, .. } if batch.0 == 0
+        )));
+        let mut restarted = Engine::from_snapshot(snap);
+        apply_reconcile_plan(&mut restarted, &plan).unwrap();
+        assert!(matches!(
+            restarted.snapshot().batches.first().map(|b| &b.status),
+            Some(BatchStatus::Failed { .. })
+        ));
+    }
+
+    #[test]
+    fn hand_merged_pr_while_queue_active() {
+        let mut engine = Engine::new(EngineConfig::default());
+        enqueue(20, &mut engine);
+        enqueue(21, &mut engine);
+        let snap = engine.snapshot().clone();
+        let host = HostReconcileView {
+            branch_tip: snap.target_head_revision.clone(),
+            armed_pull_requests: vec![],
+            batch_runs: vec![],
+            merged_pull_requests: vec![PullRequestId(20)],
+        };
+        let plan = reconcile_to_events(Some(&snap), &host);
+        assert!(plan
+            .events
+            .iter()
+            .any(|e| matches!(e, EngineEvent::MergeSucceeded { pr } if pr.0 == 20)));
+        apply_reconcile_plan(&mut engine, &plan).unwrap();
+        assert!(matches!(
+            engine
+                .snapshot()
+                .queue
+                .iter()
+                .find(|q| q.pr == PullRequestId(20))
+                .map(|q| &q.status),
+            Some(QueueItemStatus::Merged)
+        ));
     }
 }

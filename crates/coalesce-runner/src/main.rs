@@ -7,6 +7,9 @@ use coalesce_parser::{ParserRegistry, WorkspaceRoot};
 use coalesce_parser_python::PythonParser;
 use coalesce_parser_rust::RustParser;
 use coalesce_parser_typescript::TypeScriptParser;
+use coalesce_runner::{run_loop, state_store};
+use run_loop::{run_tick, RunOptions};
+use state_store::{load_host_file, StateStore};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -27,6 +30,17 @@ enum Commands {
     SimulateEnqueue {
         #[arg(long)]
         pr: u64,
+    },
+    /// One reconcile tick against a host view file; persists snapshot + journal under --state-dir.
+    Run {
+        #[arg(long, default_value = ".coalesce")]
+        state_dir: PathBuf,
+        #[arg(long)]
+        host: PathBuf,
+        #[arg(long)]
+        failure_fixture: Option<PathBuf>,
+        #[arg(long, default_value_t = true)]
+        dry_run: bool,
     },
 }
 
@@ -66,6 +80,32 @@ fn main() {
                 serde_json::to_string_pretty(&result.snapshot).unwrap()
             );
             println!("commands: {:?}", result.commands);
+        }
+        Commands::Run {
+            state_dir,
+            host,
+            failure_fixture,
+            dry_run,
+        } => {
+            let store = StateStore::new(&state_dir);
+            let host_view = load_host_file(&host).expect("read host view");
+            let out = run_tick(
+                &store,
+                &host_view,
+                &RunOptions {
+                    dry_run,
+                    failure_fixture: failure_fixture.as_deref(),
+                },
+            )
+            .expect("run tick");
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "commands_seen": out.command_count,
+                    "decisions": out.decisions.len(),
+                }))
+                .unwrap()
+            );
         }
     }
 }

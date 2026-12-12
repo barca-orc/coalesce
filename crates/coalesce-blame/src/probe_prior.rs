@@ -1,15 +1,15 @@
 //! Import implication → culprit belief for engine bisect probe ordering.
 
 use crate::log_evidence::{log_odds_from_signals, LogEvidenceConfig};
-use coalesce_attribution::{incorporate_log_odds, AttributionAction, AttributionConfig, CulpritBelief, CulpritSupport, PlanContext, plan_from_belief};
+use coalesce_attribution::{
+    incorporate_log_odds, plan_from_belief, AttributionAction, AttributionConfig, CulpritBelief,
+    CulpritSupport, PlanContext,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Queue suspects with import-implicated PRs first (stable), so the first bisect
 /// concentrates on the failure neighborhood before unrelated batchmates.
-pub fn probe_order_from_imports(
-    arming_order: &[u64],
-    import_implicated: &[u64],
-) -> Vec<u64> {
+pub fn probe_order_from_imports(arming_order: &[u64], import_implicated: &[u64]) -> Vec<u64> {
     let implicated: BTreeSet<_> = import_implicated.iter().copied().collect();
     let mut ordered = Vec::with_capacity(arming_order.len());
     ordered.extend(
@@ -35,12 +35,7 @@ pub fn belief_from_import_implication(
 ) -> CulpritBelief {
     let order = probe_order_from_imports(arming_order, import_implicated);
     let file_owner = BTreeMap::new();
-    let evidence = log_odds_from_signals(
-        import_implicated,
-        "",
-        &file_owner,
-        config,
-    );
+    let evidence = log_odds_from_signals(import_implicated, "", &file_owner, config);
     let prior = CulpritBelief::uniform(&order, CulpritSupport::Solo);
     incorporate_log_odds(&prior, &evidence)
 }
@@ -69,11 +64,8 @@ mod tests {
 
     #[test]
     fn singleton_implicated_gets_solo_probe() {
-        let belief = belief_from_import_implication(
-            &[301, 302],
-            &[301],
-            &LogEvidenceConfig::default(),
-        );
+        let belief =
+            belief_from_import_implication(&[301, 302], &[301], &LogEvidenceConfig::default());
         let probe = first_probe_prs(&belief, "ratchet", &AttributionConfig::default());
         assert_eq!(probe, vec![301]);
     }

@@ -30,7 +30,7 @@ cargo run -p coalesce-engine --release --example fuzz_stall_probe -- 745 0
 
 ## Residual extended failures (~15%)
 
-After drain-priority fixes (unfreeze land / restore CI before flush) and extended eviction policy (`TargetAdv`, `Dequeue`), the gate reaches **~86%** pass. Remaining failures (`find_fuzz_fail extended 1 1000`) still include roughly:
+After drain-priority fixes (unfreeze land / restore CI before flush), extended eviction policy (`TargetAdv`, `Dequeue`), cascade-eviction filtering, and **PendingFailure** front-drain, pass rate on seeds 1..1000 × bad% 0/25 is roughly **~88%** (≈242 failing runs per 2000; re-measure with `find_fuzz_fail extended 1 1000 | rg '^seed' | wc -l`). CI gate remains **≥85%**. Remaining failures still include roughly:
 
 | Symptom | Role |
 |---------|------|
@@ -38,7 +38,8 @@ After drain-priority fixes (unfreeze land / restore CI before flush) and extende
 | `harness stopped before quiescence: DrainIdle` | Drain round budget exhausted with non-terminal queue |
 | `stuck in WaitingForDependencies` | `depends_on` edge while predecessor evicted or never lands |
 | `stuck in PendingFailure` | Bisect probes not fully driven to verdict in extended profile |
-| `good PR … evicted` | Residual paths without `innocents_may_evict` / `dequeued_prs` marking (e.g. red-base without force-push flag) |
+| `good PR … evicted` | Residual paths without `innocents_may_evict` / `dequeued_prs` marking (e.g. red-base without force-push flag). **Excluded:** cascade `depends on evicted pull request …` (expected dependency eviction). |
+| `PendingFailure` hold | Harness now front-prioritizes `Flush` / unfreeze while holds drain (`pending_failure_depth`); extra drain rounds when holds remain at end of random phase. |
 
 **Core path + fixtures** remain the strictest proof (zero failures). Extended fuzz at **85%** is necessary but not sufficient for “no bugs under chaos” — investigate remaining seeds individually.
 

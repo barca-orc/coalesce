@@ -13,5 +13,6 @@ pub struct PullRequestDiff {
 /// Maps pull requests to paths touched on the PR branch (GitHub compare, GitLab diff, …).
 #[async_trait]
 pub trait PullRequestPort: Send + Sync {
-    fn changed_files(&self, pr: PullRequestId) -> BoxFuture<'_, Result<ChangedFiles, EffectsError>>;
+    fn changed_files(&self, pr: PullRequestId)
+        -> BoxFuture<'_, Result<ChangedFiles, EffectsError>>;
 }

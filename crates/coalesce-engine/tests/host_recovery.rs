@@ -58,16 +58,17 @@ fn host_restart_replays_land_acks_after_snapshot() {
         })
         .unwrap();
     let pass = engine
-        .step(EngineEvent::BatchCiPassed {
-            batch: BatchId(0),
-        })
+        .step(EngineEvent::BatchCiPassed { batch: BatchId(0) })
         .unwrap();
     assert!(!pass.snapshot.land_merge_pending.is_empty());
 
     let snap = round_trip(engine.snapshot());
     let mut restarted = HostRuntime::from_snapshot(snap.clone());
     let mut continuous = HostRuntime::from_snapshot(snap);
-    assert_eq!(restarted.land_merge_pending(), continuous.land_merge_pending());
+    assert_eq!(
+        restarted.land_merge_pending(),
+        continuous.land_merge_pending()
+    );
     restarted.drain_land_merge_acks().unwrap();
     continuous.drain_land_merge_acks().unwrap();
     assert!(restarted.may_start_speculative_tree());
@@ -98,10 +99,8 @@ fn host_adapter_defers_start_batch_while_land_merge_pending() {
         revision: Revision("a".into()),
     })
     .unwrap();
-    host.step(EngineEvent::BatchCiPassed {
-        batch: BatchId(0),
-    })
-    .unwrap();
+    host.step(EngineEvent::BatchCiPassed { batch: BatchId(0) })
+        .unwrap();
     assert!(!host.land_merge_pending().is_empty());
     assert!(!host.may_start_speculative_tree());
     let cmds = vec![EngineCommand::StartBatch {
@@ -130,10 +129,8 @@ fn engine_defers_start_batch_until_land_acks() {
         revision: Revision("t1".into()),
     })
     .unwrap();
-    host.step(EngineEvent::BatchCiPassed {
-        batch: BatchId(0),
-    })
-    .unwrap();
+    host.step(EngineEvent::BatchCiPassed { batch: BatchId(0) })
+        .unwrap();
     assert!(!host.may_start_speculative_tree());
     enqueue_host(2, &mut host);
     let cmds = host
@@ -143,7 +140,9 @@ fn engine_defers_start_batch_until_land_acks() {
         .unwrap()
         .commands;
     assert!(
-        !cmds.iter().any(|c| matches!(c, EngineCommand::StartBatch { .. })),
+        !cmds
+            .iter()
+            .any(|c| matches!(c, EngineCommand::StartBatch { .. })),
         "StartBatch must not emit while land_merge_pending: {cmds:?}"
     );
     let drain = host.drain_land_merge_acks().unwrap();

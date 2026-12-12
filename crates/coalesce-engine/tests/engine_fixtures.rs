@@ -90,9 +90,10 @@ fn parse_culprit_belief(value: &toml::Value) -> CulpritBelief {
             .iter()
             .map(|v| v.as_integer().expect("culprit_belief.order id") as u64)
             .collect();
-        let scores_v = t.get("scores").and_then(|s| s.as_array()).expect(
-            "culprit_belief.scores array when order is set",
-        );
+        let scores_v = t
+            .get("scores")
+            .and_then(|s| s.as_array())
+            .expect("culprit_belief.scores array when order is set");
         let scores: Vec<f64> = scores_v
             .iter()
             .map(|v| v.as_float().expect("culprit_belief.scores float"))
@@ -237,9 +238,7 @@ fn parse_scenario(path: &Path) -> Scenario {
         pr_status.push((pr, value.as_str().expect("status string").to_owned()));
     }
 
-    let queue_halted = expect_table
-        .get("queue_halted")
-        .and_then(|v| v.as_bool());
+    let queue_halted = expect_table.get("queue_halted").and_then(|v| v.as_bool());
 
     Scenario {
         config,
@@ -315,17 +314,17 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                 .unwrap_or(true),
             _ => true,
         };
-        return EngineEvent::FormationDeadlineElapsed { force_partial: force };
+        return EngineEvent::FormationDeadlineElapsed {
+            force_partial: force,
+        };
     }
     if let Some(v) = table.get("batch_tree_conflict") {
         let t = v.as_table().unwrap();
         return EngineEvent::BatchTreeConflict {
             batch: coalesce_engine::BatchId(
-                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32
             ),
-            drop_pr: PullRequestId(
-                t.get("drop_pr").and_then(|p| p.as_integer()).unwrap() as u64,
-            ),
+            drop_pr: PullRequestId(t.get("drop_pr").and_then(|p| p.as_integer()).unwrap() as u64),
             reason: t
                 .get("reason")
                 .and_then(|r| r.as_str())
@@ -434,11 +433,9 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
         let t = v.as_table().unwrap();
         return EngineEvent::BatchRevisionEmpty {
             batch: coalesce_engine::BatchId(
-                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32
             ),
-            drop_pr: PullRequestId(
-                t.get("drop_pr").and_then(|p| p.as_integer()).unwrap() as u64,
-            ),
+            drop_pr: PullRequestId(t.get("drop_pr").and_then(|p| p.as_integer()).unwrap() as u64),
             reason: t
                 .get("reason")
                 .and_then(|r| r.as_str())
@@ -450,7 +447,7 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
         let t = v.as_table().unwrap();
         return EngineEvent::BatchCiTimedOut {
             batch: coalesce_engine::BatchId(
-                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32
             ),
             reason: t.get("reason").and_then(|r| r.as_str()).unwrap().to_owned(),
         };
@@ -459,18 +456,13 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
         let t = v.as_table().unwrap();
         return EngineEvent::ReorderQueue {
             pr: PullRequestId(t.get("pr").and_then(|p| p.as_integer()).unwrap() as u64),
-            before: PullRequestId(
-                t.get("before").and_then(|p| p.as_integer()).unwrap() as u64,
-            ),
+            before: PullRequestId(t.get("before").and_then(|p| p.as_integer()).unwrap() as u64),
         };
     }
     if let Some(v) = table.get("target_branch_health") {
         let red = match v {
             toml::Value::Boolean(b) => *b,
-            toml::Value::Table(t) => t
-                .get("red")
-                .and_then(|b| b.as_bool())
-                .unwrap_or(true),
+            toml::Value::Table(t) => t.get("red").and_then(|b| b.as_bool()).unwrap_or(true),
             _ => true,
         };
         return EngineEvent::TargetBranchHealth { red };

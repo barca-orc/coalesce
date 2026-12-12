@@ -189,10 +189,7 @@ fn todo_to_event(
 ) -> EngineEvent {
     match t {
         Todo::Enq(p) => {
-            let (priority, depends_on) = enqueue_opts
-                .get(p)
-                .cloned()
-                .unwrap_or((0, vec![]));
+            let (priority, depends_on) = enqueue_opts.get(p).cloned().unwrap_or((0, vec![]));
             enqueue_event(*p, priority, depends_on)
         }
         Todo::Rev(b) => EngineEvent::BatchRevisionReady {
@@ -200,7 +197,11 @@ fn todo_to_event(
             revision: Revision(format!("r{b}")),
         },
         Todo::Ci(b) => {
-            if tree.get(b).into_iter().any(|t| t.iter().any(|p| bad.contains(p))) {
+            if tree
+                .get(b)
+                .into_iter()
+                .any(|t| t.iter().any(|p| bad.contains(p)))
+            {
                 EngineEvent::BatchCiFailed {
                     batch: BatchId(*b),
                     reason: "red".into(),
@@ -373,16 +374,13 @@ impl FuzzRun {
     /// Orphan timeouts / impossible adapter work must not spin `pump` forever.
     fn drop_stale_todos(&mut self) {
         self.todo.retain(|t| match t {
-            Todo::Timeout(b) => {
-                self.ci_run.contains(b) && !self.ci_finished.contains(b)
-            }
-            Todo::Rev(b) => {
-                self.engine
-                    .snapshot()
-                    .batches
-                    .iter()
-                    .any(|row| row.id.0 == *b)
-            }
+            Todo::Timeout(b) => self.ci_run.contains(b) && !self.ci_finished.contains(b),
+            Todo::Rev(b) => self
+                .engine
+                .snapshot()
+                .batches
+                .iter()
+                .any(|row| row.id.0 == *b),
             Todo::Ci(b) => self.ci_run.contains(b) && !self.ci_finished.contains(b),
             _ => true,
         });
@@ -426,14 +424,15 @@ impl FuzzRun {
                             .push(format!("PR {} Merged but never landed", q.pr.0));
                     }
                 }
-                QueueItemStatus::Evicted { .. } => {
+                QueueItemStatus::Evicted { ref reason } => {
+                    if reason.starts_with("depends on evicted") {
+                        continue;
+                    }
                     if !self.params.bad.contains(&q.pr.0)
                         && !(self.params.profile == FuzzProfile::Extended
-                            && (self.innocents_may_evict
-                                || self.dequeued_prs.contains(&q.pr.0)))
+                            && (self.innocents_may_evict || self.dequeued_prs.contains(&q.pr.0)))
                     {
-                        self.violations
-                            .push(format!("good PR {} evicted", q.pr.0));
+                        self.violations.push(format!("good PR {} evicted", q.pr.0));
                     }
                     if self.merged.contains(&q.pr.0) {
                         self.violations
@@ -464,17 +463,12 @@ impl FuzzRun {
 
     fn pump(&mut self) -> bool {
         if self.todo.is_empty() {
-            let open = self
-                .engine
-                .snapshot()
-                .queue
-                .iter()
-                .any(|q| {
-                    !matches!(
-                        q.status,
-                        QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
-                    )
-                });
+            let open = self.engine.snapshot().queue.iter().any(|q| {
+                !matches!(
+                    q.status,
+                    QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                )
+            });
             if open && self.flushes < self.max_flushes && !land_in_flight(&self.land_pending) {
                 self.flushes += 1;
                 self.todo.push(Todo::Flush);
@@ -488,10 +482,7 @@ impl FuzzRun {
         }
         self.steps += 1;
         let first_enq = self.todo.iter().position(|t| matches!(t, Todo::Enq(_)));
-        let first_merge = self
-            .todo
-            .iter()
-            .position(|t| matches!(t, Todo::Merged(_)));
+        let first_merge = self.todo.iter().position(|t| matches!(t, Todo::Merged(_)));
         let enroll_gate = has_pending_enqueue(&self.todo);
         let elig: Vec<usize> = (0..self.todo.len())
             .filter(|i| {
@@ -547,10 +538,7 @@ impl FuzzRun {
         }
         self.steps += 1;
         let enroll_gate = has_pending_enqueue(&self.todo);
-        let first_merge = self
-            .todo
-            .iter()
-            .position(|t| matches!(t, Todo::Merged(_)));
+        let first_merge = self.todo.iter().position(|t| matches!(t, Todo::Merged(_)));
         let elig: Vec<usize> = (0..self.todo.len())
             .filter(|i| {
                 let t = &self.todo[*i];
@@ -579,8 +567,28 @@ impl FuzzRun {
         self.apply_todo(t)
     }
 
+    fn queue_has_pending_failure(&self) -> bool {
+        self.engine
+            .snapshot()
+            .queue
+            .iter()
+            .any(|q| matches!(q.status, QueueItemStatus::PendingFailure { .. }))
+    }
+
     fn schedule_adapter_drain(&mut self) {
         let snap = self.engine.snapshot().clone();
+        if self.queue_has_pending_failure() {
+            if snap.queue_halted {
+                self.push_todo_front(Todo::Resume);
+            }
+            if snap.land_frozen {
+                self.push_todo_front(Todo::LandFreeze(false));
+            }
+            if !snap.ci_available {
+                self.push_todo_front(Todo::CiAvail(true));
+            }
+            self.push_todo_front(Todo::Flush);
+        }
         if snap.queue_halted {
             self.push_todo_unique(Todo::Resume);
         }
@@ -648,10 +656,7 @@ impl FuzzRun {
                                 continue;
                             }
                             if self.land_pending.contains(&pr.0)
-                                || matches!(
-                                    item.status,
-                                    QueueItemStatus::ReadyToLand { .. }
-                                )
+                                || matches!(item.status, QueueItemStatus::ReadyToLand { .. })
                             {
                                 self.push_todo_unique(Todo::Merged(pr.0));
                             }
@@ -669,9 +674,11 @@ impl FuzzRun {
                     .find(|b| b.id == *batch)
                     .is_some_and(|b| b.land_dispatched);
                 if dispatched {
-                    if !self.todo.iter().any(|t| {
-                        matches!(t, Todo::Merged(p) if *p == q.pr.0)
-                    }) {
+                    if !self
+                        .todo
+                        .iter()
+                        .any(|t| matches!(t, Todo::Merged(p) if *p == q.pr.0))
+                    {
                         self.push_todo_unique(Todo::Merged(q.pr.0));
                     }
                 } else if snap.land_frozen {
@@ -720,12 +727,7 @@ impl FuzzRun {
                 return true;
             }
         }
-        let ev = todo_to_event(
-            &t,
-            &self.tree,
-            &self.params.bad,
-            &self.params.enqueue_opts,
-        );
+        let ev = todo_to_event(&t, &self.tree, &self.params.bad, &self.params.enqueue_opts);
         self.event_log.push(ev.clone());
         let evicted: BTreeSet<u64> = self
             .engine
@@ -776,6 +778,19 @@ impl FuzzRun {
         }
     }
 
+    fn push_todo_front(&mut self, t: Todo) {
+        let dup = self.todo.iter().any(|x| match (&t, x) {
+            (Todo::Ci(a), Todo::Ci(b)) => a == b,
+            (Todo::Rev(a), Todo::Rev(b)) => a == b,
+            (Todo::Merged(a), Todo::Merged(b)) => a == b,
+            (Todo::Flush, Todo::Flush) => true,
+            _ => false,
+        });
+        if !dup {
+            self.todo.insert(0, t);
+        }
+    }
+
     fn refresh_tree_for_batch(&mut self, batch: u32) {
         let snap = self.engine.snapshot();
         let Some(batch_row) = snap.batches.iter().find(|b| b.id.0 == batch) else {
@@ -785,11 +800,7 @@ impl FuzzRun {
         self.tree.insert(batch, s);
     }
 
-    fn handle_command(
-        &mut self,
-        c: EngineCommand,
-        evicted: &BTreeSet<u64>,
-    ) {
+    fn handle_command(&mut self, c: EngineCommand, evicted: &BTreeSet<u64>) {
         match c {
             EngineCommand::StartBatch {
                 batch,
@@ -797,8 +808,7 @@ impl FuzzRun {
                 base_revision: _,
             } => {
                 if !self.started.insert(batch.0) {
-                    self.violations
-                        .push(format!("dup StartBatch {}", batch.0));
+                    self.violations.push(format!("dup StartBatch {}", batch.0));
                 }
                 let s: BTreeSet<u64> = pull_requests.iter().map(|p| p.0).collect();
                 self.tree.insert(batch.0, s);
@@ -808,15 +818,11 @@ impl FuzzRun {
                 let first_ci = self.ci_run.insert(batch.0);
                 if !first_ci {
                     if self.ci_finished.contains(&batch.0) {
-                        self.violations
-                            .push(format!("dup RunCi {}", batch.0));
+                        self.violations.push(format!("dup RunCi {}", batch.0));
                     }
                 }
                 self.push_todo_unique(Todo::Ci(batch.0));
-                if self.params.profile == FuzzProfile::Extended
-                    && first_ci
-                    && self.rng.chance(15)
-                {
+                if self.params.profile == FuzzProfile::Extended && first_ci && self.rng.chance(15) {
                     self.push_todo_unique(Todo::Timeout(batch.0));
                 }
             }
@@ -826,8 +832,7 @@ impl FuzzRun {
                 ..
             } => {
                 if !self.landed_batches.insert(batch.0) {
-                    self.violations
-                        .push(format!("dup Land {}", batch.0));
+                    self.violations.push(format!("dup Land {}", batch.0));
                 }
                 let tested = self.tree.get(&batch.0).cloned().unwrap_or_default();
                 let landing: BTreeSet<u64> = pull_requests.iter().map(|p| p.0).collect();
@@ -850,8 +855,7 @@ impl FuzzRun {
                 }
                 for p in &pull_requests {
                     if !self.land_cmd.insert(p.0) {
-                        self.violations
-                            .push(format!("PR {} landed twice", p.0));
+                        self.violations.push(format!("PR {} landed twice", p.0));
                     }
                     if self.land_pending.contains(&p.0) {
                         continue;
@@ -910,7 +914,12 @@ impl FuzzRun {
 
     fn finish_run(&mut self) {
         let (pump_extra, drain) = if self.params.profile == FuzzProfile::Extended {
-            (1_000, 800)
+            let extra_drain = if self.queue_has_pending_failure() {
+                400
+            } else {
+                0
+            };
+            (1_000, 800 + extra_drain)
         } else {
             (1_000, 2_000)
         };

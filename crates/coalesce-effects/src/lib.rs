@@ -20,9 +20,9 @@ pub use attribution_evidence::evidence_from_failed_targets;
 pub use ci::{CiPort, CiRunId, CiStatus};
 pub use ci_log::{CiLogPort, RawCiLog};
 pub use ci_outcome::{ci_failure_events, BatchFailureContext};
-pub use pull_request::{PullRequestDiff, PullRequestPort};
 pub use error::EffectsError;
 pub use notify::NotifyPort;
+pub use pull_request::{PullRequestDiff, PullRequestPort};
 pub use vcs::{LandSpec, MergeRefSpec, PullRequestHead, VcsPort};
 
 use coalesce_engine::{EngineCommand, EngineEvent};

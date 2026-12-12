@@ -37,11 +37,11 @@ fn snapshot_json_round_trip_preserves_state() {
     let json = serde_json::to_string(engine.snapshot()).expect("serialize snapshot");
     let restored: EngineSnapshot = serde_json::from_str(&json).expect("deserialize snapshot");
     let replay = Engine::from_snapshot(restored);
+    assert_eq!(replay.snapshot().queue.len(), engine.snapshot().queue.len());
     assert_eq!(
-        replay.snapshot().queue.len(),
-        engine.snapshot().queue.len()
+        replay.snapshot().batches.len(),
+        engine.snapshot().batches.len()
     );
-    assert_eq!(replay.snapshot().batches.len(), engine.snapshot().batches.len());
 }
 
 #[test]

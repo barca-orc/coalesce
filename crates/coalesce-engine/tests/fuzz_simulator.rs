@@ -84,7 +84,9 @@ fn fuzz_hardening_gate_3000() {
         "fuzz hardening {}/{} fail; first: {:?}",
         failing,
         total,
-        first.as_ref().map(|(s, p, v)| (s, p, v.iter().take(4).collect::<Vec<_>>()))
+        first
+            .as_ref()
+            .map(|(s, p, v)| (s, p, v.iter().take(4).collect::<Vec<_>>()))
     );
 }
 

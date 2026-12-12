@@ -63,9 +63,7 @@ mod tests {
             })
             .unwrap();
         engine
-            .step(EngineEvent::BatchCiPassed {
-                batch: BatchId(0),
-            })
+            .step(EngineEvent::BatchCiPassed { batch: BatchId(0) })
             .unwrap();
         let snap = engine.snapshot().clone();
         let cmd = EngineCommand::StartBatch {

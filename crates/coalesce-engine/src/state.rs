@@ -1,3 +1,4 @@
+use crate::attribution::{replan_after_probe_pass, resolve_batch_failure_with_attribution};
 use crate::bisect::{bisect_pass_key, BisectState};
 use crate::deps::{
     batch_dependencies_satisfied, dependencies_ready_for_pending, transitive_dependents,
@@ -6,10 +7,9 @@ use crate::deps::{
 use crate::error::EngineError;
 use crate::event::EngineEvent;
 use crate::ids::{BatchId, PullRequestId, Revision};
-use crate::attribution::{replan_after_probe_pass, resolve_batch_failure_with_attribution};
 use crate::machine::{BatchFailureAction, BatchFailurePolicy, CiFailureKind};
-use coalesce_attribution::{observe_probe_fail, observe_probe_pass, AttributionConfig};
 use crate::queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
+use coalesce_attribution::{observe_probe_fail, observe_probe_pass, AttributionConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 
@@ -212,7 +212,12 @@ impl Engine {
                 merge_priority_gte,
                 land_without_retest,
             } => {
-                self.set_land_freeze(frozen, merge_priority_gte, land_without_retest, &mut commands);
+                self.set_land_freeze(
+                    frozen,
+                    merge_priority_gte,
+                    land_without_retest,
+                    &mut commands,
+                );
             }
             EngineEvent::SetCiAvailable { available } => self.inner.ci_available = available,
             EngineEvent::FlushBatchFormation => {
@@ -255,9 +260,12 @@ impl Engine {
                 }
             }
             EngineEvent::BatchRevisionReady { batch, revision } => {
-                if self.inner.batches.iter().any(|b| {
-                    b.id == batch && matches!(b.status, BatchStatus::Forming)
-                }) {
+                if self
+                    .inner
+                    .batches
+                    .iter()
+                    .any(|b| b.id == batch && matches!(b.status, BatchStatus::Forming))
+                {
                     if self.batch_merge_stack_has_evicted(batch) {
                         self.abort_batch_stale(
                             batch,
@@ -492,11 +500,7 @@ impl Engine {
         commands: &mut Vec<EngineCommand>,
     ) {
         self.inner.land_frozen = frozen;
-        self.inner.land_freeze_merge_priority_gte = if frozen {
-            merge_priority_gte
-        } else {
-            None
-        };
+        self.inner.land_freeze_merge_priority_gte = if frozen { merge_priority_gte } else { None };
         if !frozen
             && land_without_retest
             && self.inner.last_tested_target_revision.as_ref()
@@ -605,14 +609,16 @@ impl Engine {
             .flat_map(|b| b.pull_requests.iter())
             .copied()
             .filter(|pr| {
-                self.inner.queue.iter().find(|q| q.pr == *pr).is_some_and(
-                    |q| {
+                self.inner
+                    .queue
+                    .iter()
+                    .find(|q| q.pr == *pr)
+                    .is_some_and(|q| {
                         !matches!(
                             q.status,
                             QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
                         )
-                    },
-                )
+                    })
             })
             .collect();
     }
@@ -672,9 +678,7 @@ impl Engine {
             .inner
             .batches
             .iter()
-            .filter(|b| {
-                matches!(b.status, BatchStatus::Testing { .. }) && !b.is_bisect_probe
-            })
+            .filter(|b| matches!(b.status, BatchStatus::Testing { .. }) && !b.is_bisect_probe)
             .filter(|b| {
                 b.pull_requests
                     .iter()
@@ -869,12 +873,7 @@ impl Engine {
         pr: PullRequestId,
         reason: String,
     ) -> Result<Vec<(PullRequestId, String)>, EngineError> {
-        if self
-            .inner
-            .queue
-            .iter()
-            .all(|q| q.pr != pr)
-        {
+        if self.inner.queue.iter().all(|q| q.pr != pr) {
             return Err(EngineError::UnknownPullRequest(pr));
         }
 
@@ -935,13 +934,19 @@ impl Engine {
         batch: BatchId,
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
-        if !self.inner.batches.iter().any(|b| {
-            b.id == batch && matches!(b.status, BatchStatus::Testing { .. })
-        }) {
+        if !self
+            .inner
+            .batches
+            .iter()
+            .any(|b| b.id == batch && matches!(b.status, BatchStatus::Testing { .. }))
+        {
             return Ok(());
         }
         if self.batch_merge_stack_has_evicted(batch) {
-            self.abort_batch_stale(batch, "ci passed but merge stack contains evicted pull request")?;
+            self.abort_batch_stale(
+                batch,
+                "ci passed but merge stack contains evicted pull request",
+            )?;
             return Ok(());
         }
         let (prs, is_probe, batch_id) = {
@@ -1058,9 +1063,7 @@ impl Engine {
                 .as_ref()
                 .map(|s| s.original_prs.clone())
                 .unwrap_or_default();
-            if originals.len() == prs.len()
-                && originals.iter().all(|pr| prs.contains(pr))
-            {
+            if originals.len() == prs.len() && originals.iter().all(|pr| prs.contains(pr)) {
                 self.inner.bisect.clear_session();
             }
         }
@@ -1082,10 +1085,7 @@ impl Engine {
         to_clear.dedup();
         for pr in to_clear {
             if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
-                if matches!(
-                    item.status,
-                    QueueItemStatus::PendingFailure { .. }
-                ) {
+                if matches!(item.status, QueueItemStatus::PendingFailure { .. }) {
                     item.status = QueueItemStatus::Pending;
                 }
             }
@@ -1259,9 +1259,12 @@ impl Engine {
             kind = CiFailureKind::Unknown;
         }
 
-        if !self.inner.batches.iter().any(|b| {
-            b.id == batch && matches!(b.status, BatchStatus::Testing { .. })
-        }) {
+        if !self
+            .inner
+            .batches
+            .iter()
+            .any(|b| b.id == batch && matches!(b.status, BatchStatus::Testing { .. }))
+        {
             return Ok(());
         }
 
@@ -1285,10 +1288,7 @@ impl Engine {
         }
 
         if kind == CiFailureKind::BrokenBase || self.inner.target_branch_red {
-            self.abort_batch_stale(
-                batch,
-                "target branch red; not blaming queued pull requests",
-            )?;
+            self.abort_batch_stale(batch, "target branch red; not blaming queued pull requests")?;
             self.inner.ci_attempts.remove(&batch);
             self.inner.queue_halted = true;
             return Ok(());
@@ -1327,9 +1327,7 @@ impl Engine {
         if self.inner.bisect.session.as_ref().is_some_and(|session| {
             session.full_retest_launched
                 && prs.len() == session.original_prs.len()
-                && prs
-                    .iter()
-                    .all(|pr| session.original_prs.contains(pr))
+                && prs.iter().all(|pr| session.original_prs.contains(pr))
         }) {
             let eviction_reason = format!(
                 "n-way interaction: all bisect probes passed but combined batch still fails; {}",
@@ -1418,10 +1416,7 @@ impl Engine {
     fn foreign_bisect_probe_active(&self) -> bool {
         self.inner.batches.iter().any(|b| {
             b.is_bisect_probe
-                && matches!(
-                    b.status,
-                    BatchStatus::Forming | BatchStatus::Testing { .. }
-                )
+                && matches!(b.status, BatchStatus::Forming | BatchStatus::Testing { .. })
                 && !self.bisect_probe_in_active_session(&b.pull_requests)
         })
     }
@@ -1508,8 +1503,7 @@ impl Engine {
                 }
                 let any = !evictions.is_empty();
                 for (pr, eviction_reason) in evictions {
-                    for (evicted_pr, cascade_reason) in self.evict(pr, eviction_reason.clone())?
-                    {
+                    for (evicted_pr, cascade_reason) in self.evict(pr, eviction_reason.clone())? {
                         commands.push(EngineCommand::NotifyEvicted {
                             pr: evicted_pr,
                             reason: cascade_reason,
@@ -1528,8 +1522,7 @@ impl Engine {
                     item.status = QueueItemStatus::Pending;
                 }
                 for (pr, eviction_reason) in evictions {
-                    for (evicted_pr, cascade_reason) in self.evict(pr, eviction_reason.clone())?
-                    {
+                    for (evicted_pr, cascade_reason) in self.evict(pr, eviction_reason.clone())? {
                         commands.push(EngineCommand::NotifyEvicted {
                             pr: evicted_pr,
                             reason: cascade_reason,
@@ -1576,9 +1569,11 @@ impl Engine {
     }
 
     fn bisect_probe_in_active_session(&self, prs: &[PullRequestId]) -> bool {
-        self.inner.bisect.session.as_ref().is_none_or(|session| {
-            prs.iter().all(|p| session.original_prs.contains(p))
-        })
+        self.inner
+            .bisect
+            .session
+            .as_ref()
+            .is_none_or(|session| prs.iter().all(|p| session.original_prs.contains(p)))
     }
 
     fn release_bisect_holds_in_segments(&mut self) {
@@ -1634,11 +1629,7 @@ impl Engine {
         })
     }
 
-    fn pr_is_member_of_testing_batch(
-        &self,
-        pr: PullRequestId,
-        except: Option<BatchId>,
-    ) -> bool {
+    fn pr_is_member_of_testing_batch(&self, pr: PullRequestId, except: Option<BatchId>) -> bool {
         self.inner.batches.iter().any(|b| {
             except.is_none_or(|id| b.id != id)
                 && !b.is_bisect_probe
@@ -1651,9 +1642,7 @@ impl Engine {
         self.inner
             .batches
             .iter()
-            .filter(|b| {
-                matches!(b.status, BatchStatus::Testing { .. }) && !b.is_bisect_probe
-            })
+            .filter(|b| matches!(b.status, BatchStatus::Testing { .. }) && !b.is_bisect_probe)
             .count()
     }
 
@@ -1668,10 +1657,7 @@ impl Engine {
             .iter()
             .filter(|b| {
                 b.is_bisect_probe
-                    && matches!(
-                        b.status,
-                        BatchStatus::Forming | BatchStatus::Testing { .. }
-                    )
+                    && matches!(b.status, BatchStatus::Forming | BatchStatus::Testing { .. })
             })
             .count()
     }
@@ -1900,7 +1886,8 @@ impl Engine {
             .iter()
             .filter(|b| matches!(b.status, BatchStatus::Testing { .. }) && !b.is_bisect_probe)
             .filter(|b| {
-                Self::earliest_queue_index(&b.queue_scope_prs(), &self.inner.queue) > failed_min_index
+                Self::earliest_queue_index(&b.queue_scope_prs(), &self.inner.queue)
+                    > failed_min_index
             })
             .map(|b| b.id)
             .collect();
@@ -1945,9 +1932,7 @@ impl Engine {
             return;
         }
         if self.inner.queue_halted || !self.inner.ci_available {
-            if !pull_requests.is_empty()
-                && (self.inner.queue_halted || !self.inner.ci_available)
-            {
+            if !pull_requests.is_empty() && (self.inner.queue_halted || !self.inner.ci_available) {
                 self.inner.bisect_segments.push_front(pull_requests);
             }
             return;
@@ -2025,9 +2010,7 @@ impl Engine {
     }
 
     fn release_orphaned_foreign_bisect_holds(&mut self, commands: &mut Vec<EngineCommand>) {
-        if self.bisect_testing_batch_count() > 0
-            || !self.inner.foreign_bisect_segments.is_empty()
-        {
+        if self.bisect_testing_batch_count() > 0 || !self.inner.foreign_bisect_segments.is_empty() {
             return;
         }
         let session_originals: HashSet<PullRequestId> = self
@@ -2055,22 +2038,15 @@ impl Engine {
         let Some(session) = self.inner.bisect.session.as_ref() else {
             return false;
         };
-        let originals: HashSet<PullRequestId> =
-            session.original_prs.iter().copied().collect();
-        if !self.inner.bisect_segments.is_empty()
-            || !self.inner.foreign_bisect_segments.is_empty()
+        let originals: HashSet<PullRequestId> = session.original_prs.iter().copied().collect();
+        if !self.inner.bisect_segments.is_empty() || !self.inner.foreign_bisect_segments.is_empty()
         {
             return true;
         }
         self.inner.batches.iter().any(|b| {
             b.is_bisect_probe
-                && matches!(
-                    b.status,
-                    BatchStatus::Forming | BatchStatus::Testing { .. }
-                )
-                && b.pull_requests
-                    .iter()
-                    .any(|pr| originals.contains(pr))
+                && matches!(b.status, BatchStatus::Forming | BatchStatus::Testing { .. })
+                && b.pull_requests.iter().any(|pr| originals.contains(pr))
         })
     }
 
@@ -2336,17 +2312,10 @@ impl Engine {
         pull_requests: Vec<PullRequestId>,
         commands: &mut Vec<EngineCommand>,
     ) {
-        let Some(batch) = self
-            .inner
-            .batches
-            .iter_mut()
-            .find(|b| b.id == batch_id)
-        else {
+        let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) else {
             return;
         };
-        if batch.start_dispatched
-            || !matches!(batch.status, BatchStatus::Forming)
-        {
+        if batch.start_dispatched || !matches!(batch.status, BatchStatus::Forming) {
             return;
         }
         if !self.inner.land_merge_pending.is_empty() {
@@ -2398,9 +2367,7 @@ impl Engine {
             .is_some_and(|b| {
                 matches!(
                     b.status,
-                    BatchStatus::Forming
-                        | BatchStatus::Testing { .. }
-                        | BatchStatus::Passed { .. }
+                    BatchStatus::Forming | BatchStatus::Testing { .. } | BatchStatus::Passed { .. }
                 )
             })
     }
@@ -2839,7 +2806,10 @@ mod tests {
             .unwrap();
         assert!(matches!(
             engine.snapshot().queue[0].status,
-            QueueItemStatus::PendingFailure { hold_successors: 1, .. }
+            QueueItemStatus::PendingFailure {
+                hold_successors: 1,
+                ..
+            }
         ));
         engine
             .step(EngineEvent::BatchRevisionReady {
@@ -2857,7 +2827,12 @@ mod tests {
             .find(|b| b.id == BatchId(2))
             .map(|b| b.pull_requests.clone())
             .unwrap_or_default();
-        assert_eq!(batch_two_prs, vec![PullRequestId(1)], "probe batch {:?}", batch_two_prs);
+        assert_eq!(
+            batch_two_prs,
+            vec![PullRequestId(1)],
+            "probe batch {:?}",
+            batch_two_prs
+        );
         engine
             .step(EngineEvent::BatchRevisionReady {
                 batch: BatchId(2),
@@ -2932,7 +2907,10 @@ mod tests {
     #[test]
     fn bisect_pass_cache_skips_duplicate_probe_start() {
         let mut engine = Engine::new(EngineConfig::default());
-        engine.inner.bisect.record_pass(&[PullRequestId(7), PullRequestId(8)]);
+        engine
+            .inner
+            .bisect
+            .record_pass(&[PullRequestId(7), PullRequestId(8)]);
         let mut commands = Vec::new();
         engine.start_probe_batch(vec![PullRequestId(8), PullRequestId(7)], &mut commands);
         assert!(
@@ -3194,14 +3172,18 @@ mod tests {
             "invalidated batch must not remain landable"
         );
         assert!(
-            fail
-                .commands
+            fail.commands
                 .iter()
                 .all(|c| !matches!(c, EngineCommand::LandTestedRevision { .. })),
             "must not land batch whose speculative base included evicted PR"
         );
         assert!(matches!(
-            after.batches.iter().find(|b| b.id == BatchId(1)).unwrap().status,
+            after
+                .batches
+                .iter()
+                .find(|b| b.id == BatchId(1))
+                .unwrap()
+                .status,
             BatchStatus::Failed { .. }
         ));
     }
@@ -3261,10 +3243,7 @@ mod tests {
             .unwrap();
         let after = engine.snapshot();
         assert!(
-            !matches!(
-                after.queue[2].status,
-                QueueItemStatus::Evicted { .. }
-            ),
+            !matches!(after.queue[2].status, QueueItemStatus::Evicted { .. }),
             "tail PR must not be evicted before base batch CI reports"
         );
         engine

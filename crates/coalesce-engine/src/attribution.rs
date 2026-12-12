@@ -32,11 +32,9 @@ pub fn belief_from_event(
 
 pub fn plan_action_to_batch_failure(action: AttributionAction) -> BatchFailureAction {
     match action {
-        AttributionAction::Evict(v) => BatchFailureAction::Evict(
-            v.into_iter()
-                .map(|(id, r)| (u64_to_pr(id), r))
-                .collect(),
-        ),
+        AttributionAction::Evict(v) => {
+            BatchFailureAction::Evict(v.into_iter().map(|(id, r)| (u64_to_pr(id), r)).collect())
+        }
         AttributionAction::Probe { probe, defer } => BatchFailureAction::Bisect {
             probe: probe.into_iter().map(u64_to_pr).collect(),
             defer: defer
@@ -70,8 +68,8 @@ pub fn resolve_batch_failure_with_attribution(
             .map(|pr| (pr, eviction_reason.clone()))
             .collect();
         let suspects = suspects_from_prs(pull_requests);
-        let b =
-            belief.unwrap_or_else(|| CulpritBelief::uniform(&suspects, CulpritSupport::Interaction));
+        let b = belief
+            .unwrap_or_else(|| CulpritBelief::uniform(&suspects, CulpritSupport::Interaction));
         return (BatchFailureAction::FavorHead { head, evictions }, b);
     }
 
@@ -80,19 +78,12 @@ pub fn resolve_batch_failure_with_attribution(
         BatchFailurePolicy::Standard | BatchFailurePolicy::BisectOnUnknown
     );
     if bisect_unknown && matches!(kind, CiFailureKind::Unknown) && pull_requests.len() > 1 {
-        let b = belief_from_event(
-            pull_requests,
-            belief,
-            evidence,
-            CulpritSupport::Solo,
-        );
+        let b = belief_from_event(pull_requests, belief, evidence, CulpritSupport::Solo);
         let action = plan_action_to_batch_failure(plan_from_belief(
             &b,
             reason,
             config,
-            PlanContext {
-                support: b.support,
-            },
+            PlanContext { support: b.support },
         ));
         return (action, b);
     }

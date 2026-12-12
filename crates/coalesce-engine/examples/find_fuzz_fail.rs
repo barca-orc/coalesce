@@ -12,7 +12,7 @@ fn main() {
         .nth(if extended { 3 } else { 2 })
         .and_then(|s| s.parse().ok())
         .unwrap_or(3000);
-  let run = |seed: u64, pct: usize| {
+    let run = |seed: u64, pct: usize| {
         if extended {
             run_fuzz_extended(seed, pct)
         } else {
@@ -37,7 +37,10 @@ fn main() {
                 }
                 eprintln!(
                     "  land_merge_pending: {:?}",
-                    snap.land_merge_pending.iter().map(|p| p.0).collect::<Vec<_>>()
+                    snap.land_merge_pending
+                        .iter()
+                        .map(|p| p.0)
+                        .collect::<Vec<_>>()
                 );
                 eprintln!(
                     "  bisect session: {:?} segs={:?} foreign={:?}",

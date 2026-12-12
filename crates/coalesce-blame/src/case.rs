@@ -1,4 +1,4 @@
-use crate::failure_classifier::{ClassifyFailureInput, CiJobObservation, FailureClass};
+use crate::failure_classifier::{CiJobObservation, ClassifyFailureInput, FailureClass};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -32,6 +32,14 @@ pub struct ObservedFailures {
     pub deterministic: Option<bool>,
     #[serde(default)]
     pub solo_on_tip_failed: HashMap<u64, Vec<String>>,
+    #[serde(default)]
+    pub legs: HashMap<String, String>,
+    #[serde(default)]
+    pub legs_run_on_pr: HashMap<u64, Vec<String>>,
+    #[serde(default)]
+    pub batch_env: HashMap<String, String>,
+    #[serde(default)]
+    pub run: Vec<String>,
 }
 
 impl ObservedFailures {

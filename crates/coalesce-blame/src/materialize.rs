@@ -4,7 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Copy `base/`, then each PR overlay in `arming_order` into `dest`.
-pub fn materialize_batch_tree(case_dir: &Path, case: &BatchBlameCase, dest: &Path) -> Result<(), ParseError> {
+pub fn materialize_batch_tree(
+    case_dir: &Path,
+    case: &BatchBlameCase,
+    dest: &Path,
+) -> Result<(), ParseError> {
     let base = case_dir.join("base");
     if !base.is_dir() {
         return Err(ParseError::IoMessage(format!(
@@ -24,7 +28,10 @@ pub fn materialize_batch_tree(case_dir: &Path, case: &BatchBlameCase, dest: &Pat
 }
 
 fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), ParseError> {
-    for entry in walkdir::WalkDir::new(from).into_iter().filter_map(|e| e.ok()) {
+    for entry in walkdir::WalkDir::new(from)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
         let rel = entry
             .path()
             .strip_prefix(from)

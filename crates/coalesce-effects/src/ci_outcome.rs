@@ -95,8 +95,5 @@ fn attribution_fields(
         log_evidence_config: ctx.log_evidence_config.clone(),
     };
     let bundle = build_failure_attribution(&input);
-    (
-        Some(bundle.belief),
-        Some(bundle.failure_evidence),
-    )
+    (Some(bundle.belief), Some(bundle.failure_evidence))
 }

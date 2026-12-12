@@ -11,8 +11,10 @@ use coalesce_effects::{
     BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, MergeRefSpec, NotifyPort,
     PullRequestHead, PullRequestPort, RawCiLog, VcsPort,
 };
+use coalesce_engine::QueueItemStatus;
 use coalesce_engine::reconcile::HostArmedPullRequest;
-use coalesce_engine::{BatchId, PullRequestId, Revision};
+use coalesce_engine::{BatchId, EngineSnapshot, PullRequestId, Revision};
+use std::collections::BTreeSet;
 use coalesce_parser::ChangedFiles;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,6 +47,34 @@ impl GitHubConnector {
 
     pub async fn target_branch_tip(&self) -> Result<Revision, EffectsError> {
         self.client.target_branch_tip().await
+    }
+
+    /// PRs the engine still tracks as landing but GitHub already merged into the target branch.
+    pub async fn merged_pull_requests_for_snapshot(
+        &self,
+        snapshot: &EngineSnapshot,
+    ) -> Result<Vec<PullRequestId>, EffectsError> {
+        let mut candidates: BTreeSet<u64> = snapshot
+            .land_merge_pending
+            .iter()
+            .map(|p| p.0)
+            .collect();
+        for item in &snapshot.queue {
+            if matches!(
+                item.status,
+                QueueItemStatus::ReadyToLand { .. } | QueueItemStatus::ReadyToMerge
+            ) {
+                candidates.insert(item.pr.0);
+            }
+        }
+        let mut merged = Vec::new();
+        for pr in candidates {
+            if self.client.pull_merged_on_target(pr).await? {
+                merged.push(PullRequestId(pr));
+            }
+        }
+        merged.sort_by_key(|p| p.0);
+        Ok(merged)
     }
 
     pub async fn list_armed_pull_requests(&self) -> Result<Vec<GitHubArmedPullRequest>, EffectsError> {

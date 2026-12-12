@@ -30,6 +30,8 @@ It returns a posterior `CulpritBelief` and `LogOddsEvidence` suitable for `Engin
 - **`DepotConnector`** — Depot Connect API (`https://api.depot.dev`, `depot.ci.v1.CIService`): `DispatchWorkflow`, run poll, per-job results, cancel, job logs. Matches `depot ci dispatch` on `.depot/workflows/…`, not GitHub Actions workflow dispatch.
 - **`MemoryConnector`** — all of the above for tests and simulators.
 
+`coalesce sync-host` also sets **`merged_pull_requests`** by probing GitHub for PRs in `land_merge_pending` / `ReadyToLand` that are already merged into the target branch.
+
 `coalesce sync-host --depot-config …` loads the engine snapshot and, for each forming/testing batch, calls Depot **`ListRuns`** (match `refs/heads/<batch_ref_prefix><id>` or commit SHA) then **`GetRunStatus`** to populate `host.json` `batch_runs[].suite` and `depot_run_id`. Reconcile can then emit `BatchCiPassed` / `BatchCiFailed` from live CI.
 
 `coalesce run` auto-syncs host when both configs are set. It constructs a `CommandDispatcher` when `--dry-run=false`: reconcile events still drive the engine; emitted commands run as StartBatch → Depot CI → land (merge includes tested `sha`). Use `--sync-host` and omit `--host` to read `.coalesce/host.json`. Production failures: pass `--failure-workspace` (repo checkout at batch revision) so Depot job rows + logs build a live `BatchBlameCase` via GitHub changed-files.

@@ -180,3 +180,27 @@ async fn github_lists_auto_merge_armed_prs() {
     assert_eq!(armed.len(), 1);
     assert_eq!(armed[0].armed.pr, PullRequestId(12));
 }
+
+#[tokio::test]
+async fn github_detects_merged_pull_for_land_ack() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/pulls/77"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "merged": true,
+            "base": { "ref": "main" }
+        })))
+        .mount(&server)
+        .await;
+
+    let gh = GitHubConnector::new(test_config(server.uri())).expect("connector");
+    let mut snap = coalesce_engine::Engine::new(coalesce_engine::EngineConfig::default())
+        .snapshot()
+        .clone();
+    snap.land_merge_pending = vec![PullRequestId(77)];
+    let merged = gh
+        .merged_pull_requests_for_snapshot(&snap)
+        .await
+        .expect("merged list");
+    assert_eq!(merged, vec![PullRequestId(77)]);
+}

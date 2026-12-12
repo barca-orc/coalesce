@@ -67,6 +67,14 @@ pub async fn sync_host(
     }
     .map_err(|e| HostSyncError::Connector(e.to_string()))?;
 
+    let mut view = view;
+    if let Some(snap) = snapshot.as_ref() {
+        view.merged_pull_requests = github
+            .merged_pull_requests_for_snapshot(snap)
+            .await
+            .map_err(|e| HostSyncError::Connector(e.to_string()))?;
+    }
+
     store
         .ensure_dir()
         .map_err(|e| HostSyncError::Connector(e.to_string()))?;

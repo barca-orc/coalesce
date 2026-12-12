@@ -143,6 +143,20 @@ impl GitHubClient {
         Ok(Revision(r.object.sha))
     }
 
+    pub async fn pull_merged_on_target(&self, pr: u64) -> Result<bool, EffectsError> {
+        #[derive(Deserialize)]
+        struct Pull {
+            merged: bool,
+            base: Base,
+        }
+        #[derive(Deserialize)]
+        struct Base {
+            r#ref: String,
+        }
+        let pull: Pull = self.get_json(&format!("/pulls/{pr}")).await?;
+        Ok(pull.merged && pull.base.r#ref == self.config.target_branch)
+    }
+
     pub async fn pull_head_sha(&self, pr: u64) -> Result<Revision, EffectsError> {
         #[derive(Deserialize)]
         struct Pull {

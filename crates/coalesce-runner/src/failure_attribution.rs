@@ -59,6 +59,8 @@ pub async fn build_blame_case_for_batch<P: PullRequestPort + ?Sized>(
         prs,
         observed: ObservedFailures {
             batch_failed: observed.batch_failed.clone(),
+            develop_failed: observed.develop_failed.clone(),
+            deterministic: observed.deterministic,
             ..ObservedFailures::default()
         },
     })

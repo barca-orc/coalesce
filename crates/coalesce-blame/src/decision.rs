@@ -90,6 +90,24 @@ pub fn decide_batch_outcome(
         }
     }
 
+    let reject: Vec<u64> = reject.into_iter().collect();
+    if reject.is_empty()
+        && failures.iter().any(|f| {
+            f.class == FailureClass::Real
+                && f.culprit_sets.is_empty()
+                && !matches!(
+                    f.cause,
+                    FailureCauseTag::DevelopRed | FailureCauseTag::Flake
+                )
+        })
+    {
+        return BatchOutcomeDecision {
+            reject: Vec::new(),
+            land: Vec::new(),
+            retry: false,
+        };
+    }
+
     let land: Vec<u64> = arming_order
         .iter()
         .copied()
@@ -97,7 +115,7 @@ pub fn decide_batch_outcome(
         .collect();
 
     BatchOutcomeDecision {
-        reject: reject.into_iter().collect(),
+        reject,
         land,
         retry: false,
     }
@@ -120,6 +138,21 @@ mod tests {
         assert!(d.retry);
         assert!(d.reject.is_empty());
         assert_eq!(d.land, vec![1, 2]);
+    }
+
+    #[test]
+    fn no_evidence_defers_to_bisect() {
+        let d = decide_batch_outcome(
+            &[101, 102],
+            &[FailureAnalysis {
+                class: FailureClass::Real,
+                cause: FailureCauseTag::PrPair,
+                culprit_sets: vec![],
+            }],
+        );
+        assert!(!d.retry);
+        assert!(d.reject.is_empty());
+        assert!(d.land.is_empty());
     }
 
     #[test]

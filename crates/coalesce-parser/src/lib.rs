@@ -10,8 +10,8 @@ mod imports;
 mod language;
 
 pub use ci_failure::{
-    failure_entry_file, scan_ci_log, FailureKind, FailureReference, LogLocation,
-    parse_failure_reference,
+    failure_entry_file, failure_reference_id, scan_ci_log, FailureKind, FailureReference,
+    LogLocation, parse_failure_reference,
 };
 pub use ci_log::{digest_ci_log, CiLogDigest};
 pub use error::ParseError;

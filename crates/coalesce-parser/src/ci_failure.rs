@@ -19,7 +19,20 @@ pub enum FailureKind {
     Unknown,
 }
 
-/// Parse a structured failure string from case fixtures.
+/// Canonical `batch_failed` key used in fixtures and live observation.
+pub fn failure_reference_id(r: &FailureReference) -> String {
+    if let Some(node) = &r.pytest_node {
+        return node.clone();
+    }
+    if let Some(path) = &r.test_file {
+        return path.to_string_lossy().into_owned();
+    }
+    if let Some(shard) = &r.shard {
+        return shard.clone();
+    }
+    String::new()
+}
+
 pub fn parse_failure_reference(raw: &str) -> FailureReference {
     let trimmed = raw.trim();
     if trimmed.starts_with("shard-") {

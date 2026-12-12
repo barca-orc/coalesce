@@ -4,6 +4,7 @@ use crate::blame::BlameResult;
 use crate::case::BatchBlameCase;
 use crate::decision::{FailureAnalysis, FailureCauseTag};
 use crate::failure_classifier::FailureClass;
+use coalesce_parser::{parse_failure_reference, FailureKind};
 
 fn arming_index(order: &[u64], pr: u64) -> usize {
     order.iter().position(|p| *p == pr).unwrap_or(0)
@@ -129,7 +130,8 @@ fn infer_culprit_sets(
         }
         return vec![vec![pr]];
     }
-    if !case.arming_order.is_empty() {
+    let reference = parse_failure_reference(failed);
+    if matches!(reference.kind, FailureKind::Shard) && case.arming_order.len() >= 2 {
         return vec![case.arming_order.clone()];
     }
     Vec::new()

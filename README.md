@@ -40,6 +40,10 @@ cargo run -p coalesce-runner -- doctor --workspace .
 cargo run -p coalesce-runner -- simulate-enqueue --pr 1
 ```
 
+## Releases
+
+Tagged builds (`v0.1.0`, …): see [docs/releases.md](docs/releases.md) for the GitHub Actions workflow (multi-platform `coalesce` + `SHA256SUMS.txt`).
+
 ## Test fixtures (next step)
 
 Add scenario repos under `tests/fixtures/` (see `tests/fixtures/README.md`). The engine and parsers should be validated against those before adding GitHub/Depot adapters.

@@ -90,8 +90,12 @@ pub async fn run_tick(
     runtime: Option<&HostRuntime>,
     observe: Option<&HostObserve>,
 ) -> Result<RunTickOutput, RunLoopError> {
-    let mut engine = Engine::new(EngineConfig::default());
-    let prior = store.restore_engine(&mut engine)?;
+    let head = store.load_snapshot_head()?;
+    let store_generation = head.as_ref().map(|h| h.generation).unwrap_or(0);
+    let prior = head.as_ref().map(|h| h.snap.clone());
+    let mut engine = head
+        .map(|h| Engine::from_snapshot(h.snap))
+        .unwrap_or_else(|| Engine::new(EngineConfig::default()));
     let mut decisions = Vec::new();
     let mut command_count = 0usize;
 
@@ -198,10 +202,13 @@ pub async fn run_tick(
     }
 
     let result_snapshot = engine.snapshot().clone();
-    store.save_snapshot(&result_snapshot)?;
+    let new_generation = store.save_snapshot_cas(&result_snapshot, store_generation)?;
     store.append_journal(&JournalLine {
         kind: "snapshot_saved".into(),
-        detail: serde_json::json!({ "queue_len": result_snapshot.queue.len() }),
+        detail: serde_json::json!({
+            "queue_len": result_snapshot.queue.len(),
+            "generation": new_generation,
+        }),
     })?;
 
     Ok(RunTickOutput {

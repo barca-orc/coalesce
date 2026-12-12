@@ -14,6 +14,26 @@ pub enum StateStoreError {
     Io(#[from] std::io::Error),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("snapshot store generation mismatch (expected {expected}, found {found})")]
+    StaleSnapshot { expected: u64, found: u64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SnapshotMeta {
+    generation: u64,
+}
+
+impl Default for SnapshotMeta {
+    fn default() -> Self {
+        Self { generation: 0 }
+    }
+}
+
+/// Snapshot plus monotonic store generation for compare-and-swap saves.
+#[derive(Debug, Clone)]
+pub struct LoadedSnapshot {
+    pub snap: EngineSnapshot,
+    pub generation: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +62,43 @@ impl StateStore {
         self.dir.join("snapshot.json")
     }
 
+    fn snapshot_meta_path(&self) -> PathBuf {
+        self.dir.join("snapshot.meta.json")
+    }
+
+    fn read_meta_under_lock(&self, _lock: &File) -> Result<SnapshotMeta, StateStoreError> {
+        let path = self.snapshot_meta_path();
+        if !path.is_file() {
+            return Ok(SnapshotMeta::default());
+        }
+        let text = fs::read_to_string(path)?;
+        Ok(serde_json::from_str(&text)?)
+    }
+
+    fn write_meta_under_lock(&self, meta: &SnapshotMeta) -> Result<(), StateStoreError> {
+        let text = serde_json::to_string(meta)?;
+        fs::write(self.snapshot_meta_path(), text)?;
+        Ok(())
+    }
+
+    fn with_snapshot_lock<R>(
+        &self,
+        f: impl FnOnce(&File) -> Result<R, StateStoreError>,
+    ) -> Result<R, StateStoreError> {
+        self.ensure_dir()?;
+        let lock_path = self.dir.join("snapshot.lock");
+        let lock = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(&lock_path)?;
+        #[cfg(unix)]
+        fs2::FileExt::lock_exclusive(&lock).map_err(|e| StateStoreError::Io(e.into()))?;
+        let out = f(&lock);
+        #[cfg(unix)]
+        let _ = fs2::FileExt::unlock(&lock);
+        out
+    }
+
     pub fn host_path(&self) -> PathBuf {
         self.dir.join("host.json")
     }
@@ -51,34 +108,59 @@ impl StateStore {
     }
 
     pub fn load_snapshot(&self) -> Result<Option<EngineSnapshot>, StateStoreError> {
-        let path = self.snapshot_path();
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let text = fs::read_to_string(path)?;
-        Ok(Some(serde_json::from_str(&text)?))
+        Ok(self.load_snapshot_head()?.map(|h| h.snap))
+    }
+
+    /// Load snapshot and store generation (0 when no snapshot file yet).
+    pub fn load_snapshot_head(&self) -> Result<Option<LoadedSnapshot>, StateStoreError> {
+        self.with_snapshot_lock(|lock| {
+            let path = self.snapshot_path();
+            if !path.is_file() {
+                return Ok(None);
+            }
+            let meta = self.read_meta_under_lock(lock)?;
+            let text = fs::read_to_string(path)?;
+            let snap = serde_json::from_str(&text)?;
+            Ok(Some(LoadedSnapshot {
+                snap,
+                generation: meta.generation,
+            }))
+        })
     }
 
     pub fn save_snapshot(&self, snap: &EngineSnapshot) -> Result<(), StateStoreError> {
-        self.ensure_dir()?;
-        let text = serde_json::to_string_pretty(snap)?;
-        let lock_path = self.dir.join("snapshot.lock");
-        let lock = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .open(&lock_path)?;
-        #[cfg(unix)]
-        {
-            fs2::FileExt::lock_exclusive(&lock).map_err(|e| StateStoreError::Io(e.into()))?;
-        }
-        let tmp = self.snapshot_path().with_extension("json.tmp");
-        fs::write(&tmp, &text)?;
-        fs::rename(tmp, self.snapshot_path())?;
-        #[cfg(unix)]
-        {
-            let _ = fs2::FileExt::unlock(&lock);
-        }
+        let generation = self
+            .load_snapshot_head()?
+            .map(|h| h.generation)
+            .unwrap_or(0);
+        self.save_snapshot_cas(snap, generation)?;
         Ok(())
+    }
+
+    /// Persist only if the on-disk generation still matches `expected_generation`.
+    pub fn save_snapshot_cas(
+        &self,
+        snap: &EngineSnapshot,
+        expected_generation: u64,
+    ) -> Result<u64, StateStoreError> {
+        self.with_snapshot_lock(|lock| {
+            let meta = self.read_meta_under_lock(lock)?;
+            if meta.generation != expected_generation {
+                return Err(StateStoreError::StaleSnapshot {
+                    expected: expected_generation,
+                    found: meta.generation,
+                });
+            }
+            let text = serde_json::to_string_pretty(snap)?;
+            let tmp = self.snapshot_path().with_extension("json.tmp");
+            fs::write(&tmp, &text)?;
+            fs::rename(tmp, self.snapshot_path())?;
+            let next = SnapshotMeta {
+                generation: expected_generation.saturating_add(1),
+            };
+            self.write_meta_under_lock(&next)?;
+            Ok(next.generation)
+        })
     }
 
     pub fn load_host(&self) -> Result<HostReconcileView, StateStoreError> {
@@ -132,4 +214,24 @@ impl StateStore {
 pub fn load_host_file(path: &Path) -> Result<HostReconcileView, StateStoreError> {
     let text = fs::read_to_string(path)?;
     Ok(serde_json::from_str(&text)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use coalesce_engine::Engine;
+
+    #[test]
+    fn snapshot_cas_rejects_stale_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path());
+        let engine = Engine::new(coalesce_engine::EngineConfig::default());
+        let snap = engine.snapshot().clone();
+        let g1 = store.save_snapshot_cas(&snap, 0).unwrap();
+        assert_eq!(g1, 1);
+        let err = store.save_snapshot_cas(&snap, 0).unwrap_err();
+        assert!(matches!(err, StateStoreError::StaleSnapshot { .. }));
+        let g2 = store.save_snapshot_cas(&snap, 1).unwrap();
+        assert_eq!(g2, 2);
+    }
 }

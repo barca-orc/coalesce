@@ -55,5 +55,5 @@ After land-order fix for misordered dependency waiters, stale-`Enq` drain unbloc
 |------|---------|
 | `fuzz_hardening_gate_3000` | Core: **0** failures |
 | `fuzz_extended_event_gate_1000` | Extended: pass rate ≥ **90%** |
-| `fuzz_extended_regression_seeds_clean` | Seeds **485**, **745** extended must be clean |
+| `fuzz_extended_regression_seeds_clean` | Seeds **485**, **745**, **915** extended must be clean |
 | `fuzz_extended_control_plane_event_coverage` | Extended generator emits required event kinds |

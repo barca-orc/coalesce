@@ -134,7 +134,7 @@ fn fuzz_extended_control_plane_event_coverage() {
     }
 }
 
-/// Extended profile: control-plane events interleaved (gate rises toward 85% as bugs are fixed).
+/// Extended profile: control-plane events interleaved (gate ≥90% as bugs are fixed).
 #[test]
 fn fuzz_extended_event_gate_1000() {
     const MIN_PASS_RATE: f64 = 0.90;

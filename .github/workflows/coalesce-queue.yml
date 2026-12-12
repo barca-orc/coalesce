@@ -69,9 +69,9 @@ jobs:
         id: mode
         run: |
           case "${{ github.event.inputs.write_mode || 'dry_run' }}" in
-            live) echo "args=--no-dry-run" >> "$GITHUB_OUTPUT" ;;
-            shadow) echo "args=--no-dry-run --shadow" >> "$GITHUB_OUTPUT" ;;
-            shadow_simulate) echo "args=--no-dry-run --shadow-simulate" >> "$GITHUB_OUTPUT" ;;
+            live) echo "args=" >> "$GITHUB_OUTPUT" ;;
+            shadow) echo "args=--shadow" >> "$GITHUB_OUTPUT" ;;
+            shadow_simulate) echo "args=--shadow-simulate" >> "$GITHUB_OUTPUT" ;;
             *) echo "args=--dry-run" >> "$GITHUB_OUTPUT" ;;
           esac
 

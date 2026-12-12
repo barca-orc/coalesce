@@ -1,0 +1,41 @@
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = { pr = 99, priority = 100 }
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "hotfix99+pr1" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 99
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+flush_batch_formation = true
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "pr2" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+merge_succeeded = 2
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"
+pr_99 = "merged"

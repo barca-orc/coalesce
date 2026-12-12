@@ -96,7 +96,11 @@ impl Engine {
         let mut run_maybe_start_batch = true;
 
         match event {
-            EngineEvent::Enqueue { pr } => self.enqueue(pr)?,
+            EngineEvent::Enqueue {
+                pr,
+                priority,
+                integration_deferred,
+            } => self.enqueue(pr, priority, integration_deferred)?,
             EngineEvent::FlushBatchFormation => self.flush_batch_formation(&mut commands)?,
             EngineEvent::Dequeue { pr, reason } => {
                 if !self.dequeue_from_testing_batch(pr) {
@@ -140,14 +144,28 @@ impl Engine {
         })
     }
 
-    fn enqueue(&mut self, pr: PullRequestId) -> Result<(), EngineError> {
+    fn enqueue(
+        &mut self,
+        pr: PullRequestId,
+        priority: u32,
+        integration_deferred: bool,
+    ) -> Result<(), EngineError> {
         if self.inner.queue.iter().any(|q| q.pr == pr) {
             return Ok(());
         }
-        self.inner.queue.push(QueueItem {
+        let item = QueueItem {
             pr,
             status: QueueItemStatus::Pending,
-        });
+            priority,
+            integration_deferred,
+        };
+        let insert_at = self
+            .inner
+            .queue
+            .iter()
+            .position(|q| q.priority < priority)
+            .unwrap_or(self.inner.queue.len());
+        self.inner.queue.insert(insert_at, item);
         Ok(())
     }
 
@@ -585,6 +603,8 @@ mod tests {
         let result = engine
             .step(EngineEvent::Enqueue {
                 pr: PullRequestId(1),
+                priority: 0,
+                integration_deferred: false,
             })
             .expect("enqueue");
 
@@ -600,6 +620,42 @@ mod tests {
     }
 
     #[test]
+    fn priority_enqueue_orders_hotfix_first() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 2,
+            max_parallel_batches: 1,
+            max_ci_attempts: 1,
+            ..EngineConfig::default()
+        });
+        engine
+            .step(EngineEvent::Enqueue {
+                pr: PullRequestId(1),
+                priority: 0,
+                integration_deferred: false,
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::Enqueue {
+                pr: PullRequestId(2),
+                priority: 0,
+                integration_deferred: false,
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::Enqueue {
+                pr: PullRequestId(99),
+                priority: 100,
+                integration_deferred: false,
+            })
+            .unwrap();
+        let order: Vec<_> = engine.snapshot().queue.iter().map(|q| q.pr).collect();
+        assert_eq!(
+            order,
+            vec![PullRequestId(99), PullRequestId(1), PullRequestId(2)]
+        );
+    }
+
+    #[test]
     fn batch_pass_then_ci_ready_merges() {
         let mut engine = Engine::new(EngineConfig {
             max_batch_size: 1,
@@ -609,6 +665,8 @@ mod tests {
         engine
             .step(EngineEvent::Enqueue {
                 pr: PullRequestId(42),
+                priority: 0,
+                integration_deferred: false,
             })
             .unwrap();
         engine

@@ -21,6 +21,12 @@ pub enum QueueItemStatus {
 pub struct QueueItem {
     pub pr: PullRequestId,
     pub status: QueueItemStatus,
+    /// Higher values are merged before lower (hotfix / priority lanes).
+    #[serde(default)]
+    pub priority: u32,
+    /// PR-level CI was skipped; integration runs only in merge queue (A1 waived).
+    #[serde(default)]
+    pub integration_deferred: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

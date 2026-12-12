@@ -1,0 +1,20 @@
+# A1 waived: PR enqueued with integration_deferred; only MQ batch CI matters.
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+enqueue = { pr = 1, integration_deferred = true }
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "mq-integration" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"
+pr_1_integration_deferred = true

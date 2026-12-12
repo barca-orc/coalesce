@@ -42,13 +42,21 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Engine impact:** Documented on `EngineEvent::FlushBatchFormation`.
 
-## A6 — FIFO queue
+## A6 — Queue ordering & priority
 
-**Assumption:** `Pending` items are batched in strict queue order.
+**Assumption:** Among `Pending` PRs, higher `priority` on `Enqueue` is batched before lower (hotfix lane). Equal priority is FIFO.
 
-**Reality:** Priority labels, hotfix lanes, and manual reordering exist.
+**Reality:** Some systems use strict FIFO only.
 
-**Engine impact:** No priority field yet; order is `Vec` insertion order.
+**Engine impact:** `Enqueue { priority }` (default `0`).
+
+## A11 — Integration-only in merge queue
+
+**Assumption:** `integration_deferred` on enqueue records that PR-level CI was skipped; the engine does not block enqueue — integration is expected on batch CI only.
+
+**Reality:** Branch protection may forbid this; adapter enforces before `Enqueue`.
+
+**Engine impact:** Metadata on `QueueItem` only (no separate gating).
 
 ## A7 — Target branch moves
 

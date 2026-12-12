@@ -208,14 +208,37 @@ Standard merge-queue cases to drive **fixture TOMLs** under `tests/fixtures/engi
 
 ---
 
-## P2 — Still open
+## P2 — Edge cases & scale ✅
 
-| ID | Question |
-|----|----------|
-| `misclassified_interaction` | Tail PR breaks solo but CI sends `Interaction` — document wrong eviction. |
-| `priority_lane` | Hotfix PR jumps queue — breaks A6. |
-| `integration_only_in_mq` | No A1; enqueue before per-PR integration — widen CI adapter. |
-| `max_batch_size_n` | Parameterized N>3 (same mechanics as `batch_size_three_drains_four`). |
+### `misclassified_interaction` ✅
+
+| | |
+|--|--|
+| **Story** | Sole bad PR / good tail, but CI sends `Interaction` → no bisect; tail evicted without solo proof |
+| **Fixture** | `misclassified_interaction/` (+ README) |
+
+### `priority_lane_hotfix` ✅
+
+| | |
+|--|--|
+| **Story** | Hotfix `priority=100` batches before FIFO PRs `[1,2]` → first batch `[99,1]` |
+| **Assumptions** | A6 (priority ordering) |
+| **Fixture** | `priority_lane_hotfix` |
+
+### `integration_only_in_mq` ✅
+
+| | |
+|--|--|
+| **Story** | `integration_deferred` enqueue; merge after MQ CI only |
+| **Assumptions** | A11 (waives A1 at metadata level) |
+| **Fixture** | `integration_only_in_mq` |
+
+### `batch_size_five_drains_seven` ✅
+
+| | |
+|--|--|
+| **Story** | `max_batch_size = 5`, seven PRs → `[1..5]` then flush `[6,7]` |
+| **Fixture** | `batch_size_five_drains_seven` |
 
 ---
 

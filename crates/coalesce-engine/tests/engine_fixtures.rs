@@ -43,6 +43,7 @@ struct Scenario {
 struct Expectation {
     pr_status: Vec<(u64, String)>,
     queue_len: Option<usize>,
+    integration_deferred: Vec<(u64, bool)>,
 }
 
 fn parse_policy(value: &str) -> BatchFailurePolicy {
@@ -100,9 +101,20 @@ fn parse_scenario(path: &Path) -> Scenario {
     let expect_table = doc.get("expect").expect("expect").as_table().unwrap();
     let mut pr_status = Vec::new();
     let mut queue_len = None;
+    let mut integration_deferred = Vec::new();
     for (key, value) in expect_table {
         if key == "queue_len" {
             queue_len = Some(value.as_integer().expect("queue_len") as usize);
+            continue;
+        }
+        if let Some(pr) = key
+            .strip_prefix("pr_")
+            .and_then(|rest| rest.strip_suffix("_integration_deferred"))
+        {
+            integration_deferred.push((
+                pr.parse::<u64>().expect("pr id"),
+                value.as_bool().expect("integration_deferred bool"),
+            ));
             continue;
         }
         let pr = key
@@ -119,14 +131,28 @@ fn parse_scenario(path: &Path) -> Scenario {
         expect: Expectation {
             pr_status,
             queue_len,
+            integration_deferred,
         },
     }
 }
 
 fn parse_step(table: &toml::Table) -> EngineEvent {
-    if let Some(pr) = table.get("enqueue").and_then(|v| v.as_integer()) {
-        return EngineEvent::Enqueue {
-            pr: PullRequestId(pr as u64),
+    if let Some(v) = table.get("enqueue") {
+        return match v {
+            toml::Value::Integer(pr) => EngineEvent::Enqueue {
+                pr: PullRequestId(*pr as u64),
+                priority: 0,
+                integration_deferred: false,
+            },
+            toml::Value::Table(t) => EngineEvent::Enqueue {
+                pr: PullRequestId(t.get("pr").and_then(|p| p.as_integer()).unwrap() as u64),
+                priority: t.get("priority").and_then(|p| p.as_integer()).unwrap_or(0) as u32,
+                integration_deferred: t
+                    .get("integration_deferred")
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(false),
+            },
+            _ => panic!("invalid enqueue step"),
         };
     }
     if table.contains_key("flush_batch_formation") {
@@ -240,6 +266,17 @@ fn run_scenario(path: &Path, scenario: Scenario) {
     }
     if let Some(len) = scenario.expect.queue_len {
         assert_eq!(snapshot.queue.len(), len, "{path:?} queue length mismatch");
+    }
+    for (pr, expected) in scenario.expect.integration_deferred {
+        let item = snapshot
+            .queue
+            .iter()
+            .find(|q| q.pr == PullRequestId(pr))
+            .unwrap_or_else(|| panic!("{path:?} missing PR {pr}"));
+        assert_eq!(
+            item.integration_deferred, expected,
+            "{path:?} PR {pr} integration_deferred"
+        );
     }
 }
 

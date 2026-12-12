@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 pub enum EngineEvent {
     Enqueue {
         pr: PullRequestId,
+        #[serde(default)]
+        priority: u32,
+        #[serde(default)]
+        integration_deferred: bool,
     },
     /// Start CI on the current forming batch even if below `max_batch_size`.
     FlushBatchFormation,

@@ -52,6 +52,8 @@ fn main() {
             let result = engine
                 .step(EngineEvent::Enqueue {
                     pr: PullRequestId(pr),
+                    priority: 0,
+                    integration_deferred: false,
                 })
                 .expect("simulate enqueue");
             println!(

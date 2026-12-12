@@ -18,6 +18,8 @@ mod state;
 pub mod fuzz_harness;
 /// Checkpoint / land-ack host loop (tier B recovery).
 pub mod host_runtime;
+/// Host observable state → [`EngineEvent`] planner (cold start / stale snapshot).
+pub mod reconcile;
 
 pub use bisect::{BisectPassKey, BisectSession, BisectState};
 pub use error::EngineError;
@@ -30,5 +32,9 @@ pub use machine::{
 pub use queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
 pub use coalesce_attribution::{
     CulpritBelief, CulpritSupport, LogOddsEvidence,
+};
+pub use reconcile::{
+    apply_reconcile_plan, reconcile_to_events, HostArmedPullRequest, HostBatchRun,
+    HostReconcileView, HostSuiteState, ReconcilePlan,
 };
 pub use state::{Engine, EngineCommand, EngineConfig, EngineSnapshot, StepResult};

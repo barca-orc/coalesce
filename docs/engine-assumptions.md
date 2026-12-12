@@ -122,6 +122,12 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Engine impact:** `land_dispatched` on batches; land **ordering** uses batch **members** only; parallel trees via **`Batch::speculative_base`**; CI failure **defers blaming tail members** while a speculative-base PR is still **`Testing`** on its owner batch; unrelated parallel bisects use **`foreign_bisect_segments`**; eviction invalidates dependent stacks; CI on stacks with evicted PRs aborts; bisect idle drain respects **`session_bisect_in_flight`**. Fuzz: `tests/fuzz_simulator.rs` — smoke/regression require **zero** critical violations; only `land batch … != branch+landing` is simulator adapter noise (not `tree contains evicted PR`).
 
+## A15 — Host reconcile (shadow cold start)
+
+**Assumption:** The runner may restart with **no** in-memory engine, or with a **stale** snapshot, while the host still knows: target **branch tip**, **armed** queue PRs, speculative **batch branches** (revision + suite outcome), and which PRs are **already merged** on the branch.
+
+**Engine impact:** Pure planner `reconcile_to_events` in `coalesce_engine::reconcile` returns an ordered `ReconcilePlan` of `EngineEvent`s (tip advance → enqueue missing → `MergeSucceeded` for host-merged land acks → `BatchRevisionReady` / CI pass-fail). Adapters replay through `Engine::step`; no I/O in the planner.
+
 ## A10 — Dequeue while in batch
 
 **Forming:** PR is removed from the forming batch (`detach_from_forming_batch`); empty forming batches are dropped.

@@ -75,17 +75,17 @@ fn has_pending_enqueue(todo: &[Todo]) -> bool {
 fn todo_drain_priority(t: &Todo) -> u8 {
     match t {
         Todo::Merged(_) => 0,
-        Todo::Ci(_) => 1,
-        Todo::Rev(_) => 2,
-        Todo::Flush => 3,
-        Todo::Resume => 4,
-        Todo::LandFreeze(false) => 5,
-        Todo::TargetHealth(false) => 6,
-        Todo::CiAvail(true) => 7,
+        Todo::Resume
+        | Todo::LandFreeze(false)
+        | Todo::TargetHealth(false)
+        | Todo::CiAvail(true) => 1,
+        Todo::Ci(_) => 2,
+        Todo::Rev(_) => 3,
+        Todo::Flush => 4,
         Todo::CiAvail(false) | Todo::LandFreeze(true) | Todo::TargetHealth(true) => 20,
         Todo::Timeout(_) => 21,
         Todo::Dequeue(_) | Todo::Reorder { .. } => 15,
-        Todo::ForcePush => 18,
+        Todo::ForcePush | Todo::TargetAdv => 18,
         _ => 15,
     }
 }
@@ -272,8 +272,38 @@ struct FuzzRun {
     event_log: Vec<EngineEvent>,
     /// Force-push / red-base style events that can evict non-bad PRs in extended runs.
     innocents_may_evict: bool,
+    /// PRs removed via `Dequeue` in extended runs (eviction is expected).
+    dequeued_prs: BTreeSet<u64>,
     /// Progress guard when the todo list has work but nothing is eligible.
     pump_no_elig_spins: usize,
+    stop: FuzzStopReason,
+    no_elig_hint: Option<String>,
+}
+
+/// Why a fuzz run stopped before the queue reached a terminal state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FuzzStopReason {
+    RandomPhaseDone,
+    PumpStepCap,
+    EngineStepCap,
+    NoEligibleSpinCap,
+    DrainIdle,
+}
+
+#[derive(Clone, Debug)]
+pub struct FuzzFinishMeta {
+    pub stop: FuzzStopReason,
+    pub steps: usize,
+    pub todo_remaining: usize,
+    pub non_terminal_pr_status: Vec<(u64, String)>,
+    pub no_elig_hint: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FuzzPerfectDrainMeta {
+    pub steps: usize,
+    pub all_terminal: bool,
+    pub non_terminal_pr_status: Vec<(u64, String)>,
 }
 
 impl FuzzRun {
@@ -308,8 +338,82 @@ impl FuzzRun {
             max_flushes,
             event_log: Vec::new(),
             innocents_may_evict: false,
+            dequeued_prs: BTreeSet::new(),
             pump_no_elig_spins: 0,
+            stop: FuzzStopReason::RandomPhaseDone,
+            no_elig_hint: None,
         }
+    }
+
+    fn non_terminal_prs(&self) -> Vec<(u64, String)> {
+        self.engine
+            .snapshot()
+            .queue
+            .iter()
+            .filter(|q| {
+                !matches!(
+                    q.status,
+                    QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                )
+            })
+            .map(|q| (q.pr.0, format!("{:?}", q.status)))
+            .collect()
+    }
+
+    fn finish_meta(&self) -> FuzzFinishMeta {
+        FuzzFinishMeta {
+            stop: self.stop,
+            steps: self.steps,
+            todo_remaining: self.todo.len(),
+            non_terminal_pr_status: self.non_terminal_prs(),
+            no_elig_hint: self.no_elig_hint.clone(),
+        }
+    }
+
+    /// Orphan timeouts / impossible adapter work must not spin `pump` forever.
+    fn drop_stale_todos(&mut self) {
+        self.todo.retain(|t| match t {
+            Todo::Timeout(b) => {
+                self.ci_run.contains(b) && !self.ci_finished.contains(b)
+            }
+            Todo::Rev(b) => {
+                self.engine
+                    .snapshot()
+                    .batches
+                    .iter()
+                    .any(|row| row.id.0 == *b)
+            }
+            Todo::Ci(b) => self.ci_run.contains(b) && !self.ci_finished.contains(b),
+            _ => true,
+        });
+    }
+
+    fn record_no_elig_hint(&mut self) {
+        let enroll_gate = has_pending_enqueue(&self.todo);
+        let land = land_in_flight(&self.land_pending);
+        let kinds: Vec<&str> = self
+            .todo
+            .iter()
+            .map(|t| match t {
+                Todo::Enq(_) => "Enq",
+                Todo::Rev(_) => "Rev",
+                Todo::Ci(_) => "Ci",
+                Todo::Merged(_) => "Merged",
+                Todo::Flush => "Flush",
+                Todo::Dequeue(_) => "Dequeue",
+                Todo::Reorder { .. } => "Reorder",
+                Todo::TargetAdv => "TargetAdv",
+                Todo::ForcePush => "ForcePush",
+                Todo::TargetHealth(_) => "TargetHealth",
+                Todo::CiAvail(_) => "CiAvail",
+                Todo::LandFreeze(_) => "LandFreeze",
+                Todo::Resume => "Resume",
+                Todo::Timeout(_) => "Timeout",
+            })
+            .collect();
+        self.no_elig_hint = Some(format!(
+            "enroll_gate={enroll_gate} land={land} todo={kinds:?}"
+        ));
     }
 
     fn finalize_violations(mut self) -> Vec<String> {
@@ -325,7 +429,8 @@ impl FuzzRun {
                 QueueItemStatus::Evicted { .. } => {
                     if !self.params.bad.contains(&q.pr.0)
                         && !(self.params.profile == FuzzProfile::Extended
-                            && self.innocents_may_evict)
+                            && (self.innocents_may_evict
+                                || self.dequeued_prs.contains(&q.pr.0)))
                     {
                         self.violations
                             .push(format!("good PR {} evicted", q.pr.0));
@@ -344,6 +449,15 @@ impl FuzzRun {
         if !self.land_pending.is_empty() {
             self.violations
                 .push(format!("land still pending {:?}", self.land_pending));
+        }
+        if self.params.profile == FuzzProfile::Extended
+            && self.stop != FuzzStopReason::RandomPhaseDone
+            && !self.non_terminal_prs().is_empty()
+        {
+            self.violations.push(format!(
+                "harness stopped before quiescence: {:?}",
+                self.stop
+            ));
         }
         self.violations
     }
@@ -369,6 +483,7 @@ impl FuzzRun {
             }
         }
         if self.steps > self.max_steps {
+            self.stop = FuzzStopReason::EngineStepCap;
             return false;
         }
         self.steps += 1;
@@ -399,6 +514,8 @@ impl FuzzRun {
             self.pump_no_elig_spins += 1;
             const MAX_NO_ELIG_SPINS: usize = 256;
             if self.pump_no_elig_spins > MAX_NO_ELIG_SPINS {
+                self.record_no_elig_hint();
+                self.stop = FuzzStopReason::NoEligibleSpinCap;
                 return false;
             }
             if land_in_flight(&self.land_pending) {
@@ -409,9 +526,11 @@ impl FuzzRun {
                 return !self.todo.is_empty();
             }
             if self.params.profile == FuzzProfile::Extended {
+                self.drop_stale_todos();
                 self.schedule_adapter_drain();
                 return !self.todo.is_empty();
             }
+            self.drop_stale_todos();
             return false;
         }
         self.pump_no_elig_spins = 0;
@@ -449,6 +568,7 @@ impl FuzzRun {
             })
             .collect();
         if elig.is_empty() {
+            self.drop_stale_todos();
             return false;
         }
         let idx = *elig
@@ -532,6 +652,12 @@ impl FuzzRun {
                     }) {
                         self.push_todo_unique(Todo::Merged(q.pr.0));
                     }
+                } else if snap.land_frozen {
+                    self.push_todo_unique(Todo::LandFreeze(false));
+                } else if !snap.ci_available {
+                    self.push_todo_unique(Todo::CiAvail(true));
+                } else if snap.queue_halted {
+                    self.push_todo_unique(Todo::Resume);
                 } else {
                     self.push_todo_unique(Todo::Flush);
                 }
@@ -552,8 +678,16 @@ impl FuzzRun {
     }
 
     fn apply_todo(&mut self, t: Todo) -> bool {
-        if matches!(t, Todo::ForcePush | Todo::TargetHealth(true)) {
+        if matches!(
+            t,
+            Todo::ForcePush | Todo::TargetHealth(true) | Todo::TargetAdv
+        ) {
             self.innocents_may_evict = true;
+        }
+        if let Todo::Dequeue(p) = &t {
+            if !self.params.bad.contains(p) {
+                self.dequeued_prs.insert(*p);
+            }
         }
         if let Todo::Merged(p) = &t {
             if !self.land_pending.contains(p) && self.merged.contains(p) {
@@ -704,37 +838,98 @@ impl FuzzRun {
         }
     }
 
-    fn drain_to_quiescent(&mut self, max_rounds: usize) {
+    fn drain_to_quiescent(&mut self, max_rounds: usize) -> bool {
         self.flushes = 0;
         self.max_flushes = self.max_flushes.max(40);
         let mut idle = 0usize;
+        let mut made_progress = false;
         for _ in 0..max_rounds {
             self.schedule_adapter_drain();
             if self.pump_deterministic() {
+                made_progress = true;
                 idle = 0;
                 continue;
             }
             if self.todo.is_empty() {
                 idle += 1;
                 if idle >= 3 {
-                    break;
+                    if !self.non_terminal_prs().is_empty() {
+                        self.stop = FuzzStopReason::DrainIdle;
+                    }
+                    return made_progress;
                 }
                 self.schedule_adapter_drain();
             } else {
                 idle = 0;
             }
         }
+        if !self.non_terminal_prs().is_empty() {
+            self.stop = FuzzStopReason::DrainIdle;
+        }
+        made_progress
+    }
+
+    fn finish_run_with_limits(&mut self, pump_extra: usize, drain_rounds: usize) {
+        let pump_cap = self.max_steps.saturating_add(pump_extra);
+        while self.pump() {
+            if self.steps >= pump_cap {
+                self.stop = FuzzStopReason::PumpStepCap;
+                break;
+            }
+        }
+        if self.stop == FuzzStopReason::RandomPhaseDone {
+            self.drain_to_quiescent(drain_rounds);
+        }
     }
 
     fn finish_run(&mut self) {
-        let pump_cap = self.max_steps.saturating_add(1_000);
-        while self.pump() && self.steps < pump_cap {}
-        let rounds = if self.params.profile == FuzzProfile::Extended {
-            400
+        let (pump_extra, drain) = if self.params.profile == FuzzProfile::Extended {
+            (1_000, 400)
         } else {
-            2_000
+            (1_000, 2_000)
         };
-        self.drain_to_quiescent(rounds);
+        self.finish_run_with_limits(pump_extra, drain);
+    }
+
+    fn run_random_phase_only(&mut self, pump_extra: usize) {
+        let pump_cap = self.max_steps.saturating_add(pump_extra);
+        while self.pump() {
+            if self.steps >= pump_cap {
+                self.stop = FuzzStopReason::PumpStepCap;
+                break;
+            }
+        }
+    }
+
+    fn perfect_drain_from_here(&mut self, max_steps: usize) -> FuzzPerfectDrainMeta {
+        let start = self.steps;
+        let mut idle = 0usize;
+        while self.steps.saturating_sub(start) < max_steps {
+            let before = serde_json::to_string(self.engine.snapshot()).ok();
+            self.schedule_adapter_drain();
+            if self.pump_deterministic() {
+                idle = 0;
+                continue;
+            }
+            if self.todo.is_empty() && self.non_terminal_prs().is_empty() {
+                break;
+            }
+            let after = serde_json::to_string(self.engine.snapshot()).ok();
+            if self.todo.is_empty() && before == after {
+                idle += 1;
+                if idle >= 2 {
+                    break;
+                }
+            } else {
+                idle = 0;
+            }
+        }
+        let left = self.non_terminal_prs();
+        FuzzPerfectDrainMeta {
+            steps: self.steps.saturating_sub(start),
+            all_terminal: left.is_empty(),
+            non_terminal_pr_status: left,
+        }
     }
 
     fn run_to_end(mut self) -> Vec<String> {
@@ -798,7 +993,10 @@ impl FuzzRun {
             max_flushes: 20,
             event_log: Vec::new(),
             innocents_may_evict: false,
+            dequeued_prs: BTreeSet::new(),
             pump_no_elig_spins: 0,
+            stop: FuzzStopReason::RandomPhaseDone,
+            no_elig_hint: None,
         }
     }
 }
@@ -826,6 +1024,33 @@ pub fn fuzz_core_final_snapshot(seed: u64, nbad_pct: usize) -> EngineSnapshot {
     FuzzRun::new(seed, nbad_pct, FuzzProfile::Core).into_snapshot()
 }
 
+pub fn fuzz_extended_final_snapshot(seed: u64, nbad_pct: usize) -> EngineSnapshot {
+    FuzzRun::new(seed, nbad_pct, FuzzProfile::Extended).into_snapshot()
+}
+
+/// How an extended run ended (harness limits vs drain), without scoring violations.
+pub fn fuzz_extended_finish_meta(
+    seed: u64,
+    nbad_pct: usize,
+    pump_extra: usize,
+    drain_rounds: usize,
+) -> FuzzFinishMeta {
+    let mut run = FuzzRun::new(seed, nbad_pct, FuzzProfile::Extended);
+    run.finish_run_with_limits(pump_extra, drain_rounds);
+    run.finish_meta()
+}
+
+/// After the random event order, drive only deterministic adapter reactions.
+pub fn fuzz_extended_perfect_drain_steps(
+    seed: u64,
+    nbad_pct: usize,
+    drain_cap: usize,
+) -> FuzzPerfectDrainMeta {
+    let mut run = FuzzRun::new(seed, nbad_pct, FuzzProfile::Extended);
+    run.run_random_phase_only(1_000);
+    run.perfect_drain_from_here(drain_cap)
+}
+
 pub fn run_fuzz_extended(seed: u64, nbad_pct: usize) -> Vec<String> {
     run_fuzz_profile(seed, nbad_pct, FuzzProfile::Extended)
 }
@@ -835,6 +1060,16 @@ pub fn fuzz_extended_event_log(seed: u64, nbad_pct: usize) -> Vec<EngineEvent> {
     let mut run = FuzzRun::new(seed, nbad_pct, FuzzProfile::Extended);
     run.finish_run();
     run.event_log
+}
+
+/// Extended profile event log + config for durability replay tests.
+pub fn fuzz_extended_event_log_with_config(
+    seed: u64,
+    nbad_pct: usize,
+) -> (EngineConfig, Vec<EngineEvent>) {
+    let mut run = FuzzRun::new(seed, nbad_pct, FuzzProfile::Extended);
+    run.finish_run();
+    (run.params.cfg.clone(), run.event_log)
 }
 
 /// Recorded events for durability replay tests.

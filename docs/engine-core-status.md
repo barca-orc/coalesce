@@ -20,7 +20,7 @@ See **[`engine-completion-rubric.md`](engine-completion-rubric.md)** for the 9/1
 | Red base (no wrongful evict) | `base_branch_red_*` fixtures |
 | Durability / replay | `all_engine_fixtures_replay_from_midpoint`, `durability_replay`, `fuzz_checkpoint_replay_matches_continuous` |
 | Core property fuzz | `fuzz_smoke_sample` (seeds 1..200), `fuzz_hardening_gate_3000` (**0** failures, seeds 1..3000 × bad% 0/25), `PR landed twice` harness check |
-| Extended event fuzz | `fuzz_extended_event_gate_1000` (≥**57%**, target **85%**); `fuzz_extended_control_plane_event_coverage` (timeout, target move, freeze, dequeue, reorder, red base, CI down) |
+| Extended event fuzz | `fuzz_extended_event_gate_1000` (≥**85%**); ~15% residual — see [`fuzz-extended-evidence.md`](fuzz-extended-evidence.md). Coverage: `fuzz_extended_control_plane_event_coverage` |
 | Host land-ack restart | `host_recovery::host_restart_replays_land_acks_after_snapshot` |
 | Host reconcile (cold / stale) | `reconcile::tests`, `reconcile_to_events` + A15 in `engine-assumptions.md` |
 | Adapter A14 (simulator) | `fuzz_harness` land-in-flight + tested/landing parity; `adapter_contract` + `StartBatch::base_revision` |
@@ -33,6 +33,6 @@ See **[`engine-completion-rubric.md`](engine-completion-rubric.md)** for the 9/1
 
 ## Open work toward 9/10 on all axes
 
-1. Raise `fuzz_extended_event_gate_1000` to **85%** (fix extended-interaction bugs; dup `RunCi` / `PendingFailure` stalls).
-3. Implement host recovery loop (checkpoint + command drain + event catch-up).
-4. Optional: engine snapshot field for “land in flight” so adapters can defer `StartBatch` without guessing.
+1. **Extended fuzz:** triage remaining ~15% failures (likely bisect / pending-failure drain and edge evictions). Hang on seed 745 was harness stale-`Timeout` spin — see `fuzz-extended-evidence.md`.
+2. Host recovery loop beyond snapshot + land ack (effects drain, catch-up).
+3. `fuzz_extended_finish_meta` / `fuzz_stall_probe` for regression on harness spin vs engine stall.

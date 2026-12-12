@@ -2,8 +2,9 @@
 //! Run: `cargo test -p coalesce-engine fuzz_simulator` or `cargo run -p coalesce-engine --example fuzz`.
 
 use coalesce_engine::fuzz_harness::{
-    fuzz_event_log, fuzz_extended_event_log, replay_engine_equivalent, run_fuzz,
-    run_fuzz_extended,
+    fuzz_event_log, fuzz_extended_event_log, fuzz_extended_event_log_with_config,
+    fuzz_extended_finish_meta, replay_engine_equivalent, run_fuzz, run_fuzz_extended,
+    FuzzStopReason,
 };
 use coalesce_engine::EngineEvent;
 use std::collections::BTreeSet;
@@ -134,7 +135,7 @@ fn fuzz_extended_control_plane_event_coverage() {
 /// Extended profile: control-plane events interleaved (gate rises toward 85% as bugs are fixed).
 #[test]
 fn fuzz_extended_event_gate_1000() {
-    const MIN_PASS_RATE: f64 = 0.57;
+    const MIN_PASS_RATE: f64 = 0.85;
     let total = 1000usize * 2;
     let mut failing = 0usize;
     for seed in 1..=1000u64 {
@@ -155,6 +156,35 @@ fn fuzz_extended_event_gate_1000() {
     );
 }
 
+/// Seed 745: extended hang was harness spin on a stale `Timeout` todo (queue already terminal).
+#[test]
+fn fuzz_extended_seed_745_does_not_spin_on_stale_timeout() {
+    let meta = fuzz_extended_finish_meta(745, 0, 1_000, 400);
+    assert_ne!(
+        meta.stop,
+        FuzzStopReason::NoEligibleSpinCap,
+        "hint: {:?}",
+        meta.no_elig_hint
+    );
+    assert!(
+        meta.non_terminal_pr_status.is_empty(),
+        "{:?}",
+        meta.non_terminal_pr_status
+    );
+}
+
+#[test]
+fn fuzz_extended_seed_10_lands_after_unfreeze_drain() {
+    for pct in [0usize, 25] {
+        let crit = critical_violations(run_fuzz_extended(10, pct));
+        assert!(
+            crit.is_empty(),
+            "extended seed 10 bad%={pct}: {:?}",
+            crit.iter().take(5).collect::<Vec<_>>(),
+        );
+    }
+}
+
 #[test]
 fn fuzz_extended_regression_seeds_clean() {
     for seed in [485u64, 745] {
@@ -164,6 +194,24 @@ fn fuzz_extended_regression_seeds_clean() {
                 crit.is_empty(),
                 "extended seed {seed} bad%={pct}: {:?}",
                 crit.iter().take(5).collect::<Vec<_>>(),
+            );
+        }
+    }
+}
+
+#[test]
+fn fuzz_extended_checkpoint_replay_sample() {
+    for seed in [10u64, 485, 745] {
+        for pct in [0usize, 25] {
+            let (cfg, events) = fuzz_extended_event_log_with_config(seed, pct);
+            if events.len() < 2 {
+                continue;
+            }
+            let mid = events.len() / 2;
+            assert!(
+                replay_engine_equivalent(&cfg, &events, mid),
+                "extended replay diverged seed={seed} pct={pct} at {mid}/{}",
+                events.len()
             );
         }
     }

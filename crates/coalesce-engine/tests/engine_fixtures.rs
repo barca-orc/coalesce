@@ -3,7 +3,7 @@
 use coalesce_attribution::AttributionConfig;
 use coalesce_engine::{
     BatchFailurePolicy, CiFailureKind, CulpritBelief, CulpritSupport, Engine, EngineConfig,
-    EngineEvent, LogOddsEvidence, PullRequestId, QueueItemStatus, Revision,
+    EngineEvent, EngineSnapshot, LogOddsEvidence, PullRequestId, QueueItemStatus, Revision,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -563,5 +563,50 @@ fn all_engine_fixtures() {
     for path in discover_scenarios() {
         eprintln!("fixture: {}", path.display());
         run_scenario(&path, parse_scenario(&path));
+    }
+}
+
+fn snapshot_round_trip(snap: &EngineSnapshot) -> EngineSnapshot {
+    let json = serde_json::to_string(snap).expect("serialize snapshot");
+    serde_json::from_str(&json).expect("deserialize snapshot")
+}
+
+fn assert_snapshots_equivalent(path: &Path, left: &EngineSnapshot, right: &EngineSnapshot) {
+    assert_eq!(
+        serde_json::to_value(left).expect("json left"),
+        serde_json::to_value(right).expect("json right"),
+        "snapshot mismatch after JSON replay — {path:?}"
+    );
+}
+
+fn run_scenario_replay_from_midpoint(path: &Path, scenario: &Scenario) {
+    if scenario.steps.is_empty() {
+        return;
+    }
+    let checkpoint = scenario.steps.len() / 2;
+    let mut continuous = Engine::new(scenario.config.clone());
+    let mut from_checkpoint = Engine::new(scenario.config.clone());
+    for (idx, event) in scenario.steps.iter().enumerate() {
+        continuous
+            .step(event.clone())
+            .unwrap_or_else(|e| panic!("{path:?} continuous step {idx} failed: {e:?}"));
+        if idx == checkpoint {
+            from_checkpoint = Engine::from_snapshot(snapshot_round_trip(continuous.snapshot()));
+        }
+        if idx > checkpoint {
+            from_checkpoint
+                .step(event.clone())
+                .unwrap_or_else(|e| panic!("{path:?} replay step {idx} failed: {e:?}"));
+        }
+    }
+    assert_snapshots_equivalent(path, continuous.snapshot(), from_checkpoint.snapshot());
+}
+
+/// Durability: mid-scenario snapshot + remainder of event log == continuous run.
+#[test]
+fn all_engine_fixtures_replay_from_midpoint() {
+    for path in discover_scenarios() {
+        let scenario = parse_scenario(&path);
+        run_scenario_replay_from_midpoint(&path, &scenario);
     }
 }

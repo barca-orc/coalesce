@@ -33,7 +33,9 @@ languages = ["rust"]
 ```
 
 Engine scenarios live under `engine/<name>/scenario.toml` and are executed by
-`coalesce-engine` integration tests (`tests/engine_fixtures.rs`).
+`coalesce-engine` integration tests (`tests/engine_fixtures.rs`). Each scenario is
+also replayed from a mid-scenario JSON snapshot (`all_engine_fixtures_replay_from_midpoint`).
+See [`docs/engine-durability.md`](../../docs/engine-durability.md).
 
 **Catalog:** prioritized cases and assumptions are in
 [`docs/engine-scenarios.md`](../../docs/engine-scenarios.md).

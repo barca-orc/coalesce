@@ -1,0 +1,17 @@
+# Catalog #41 — CI reports broken base explicitly (`CiFailureKind::BrokenBase`).
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "red-tip+p1" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "default branch failing", kind = "broken_base" }
+
+[expect]
+queue_halted = true
+pr_1 = "pending"

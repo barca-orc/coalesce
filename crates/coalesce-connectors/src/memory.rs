@@ -74,7 +74,11 @@ impl VcsPort for MemoryConnector {
         Ok(Revision(state.next_revision.to_string()))
     }
 
-    async fn merge_pull_request(&self, _pr: PullRequestId) -> Result<(), EffectsError> {
+    async fn merge_pull_request(
+        &self,
+        _pr: PullRequestId,
+        _expected_revision: Option<&Revision>,
+    ) -> Result<(), EffectsError> {
         Ok(())
     }
 

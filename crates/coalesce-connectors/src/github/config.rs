@@ -9,6 +9,9 @@ pub struct GitHubConfig {
     pub target_branch: String,
     /// Only list open PRs with this label as armed queue candidates.
     pub armed_label: Option<String>,
+    /// Include open PRs with GitHub auto-merge enabled (typical merge-queue arm).
+    #[serde(default)]
+    pub armed_auto_merge: bool,
     /// Prefix for speculative batch refs (e.g. `coalesce/batch-3`).
     #[serde(default = "default_batch_prefix")]
     pub batch_ref_prefix: String,
@@ -41,6 +44,7 @@ impl GitHubConfig {
             repo: repo.into(),
             target_branch: default_target_branch(),
             armed_label: None,
+            armed_auto_merge: false,
             batch_ref_prefix: default_batch_prefix(),
             ci_workflow: None,
             token: None,

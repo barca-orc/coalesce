@@ -7,7 +7,8 @@ use coalesce_parser::{ParserRegistry, WorkspaceRoot};
 use coalesce_parser_python::PythonParser;
 use coalesce_parser_rust::RustParser;
 use coalesce_parser_typescript::TypeScriptParser;
-use coalesce_runner::{replay, run_loop, state_store};
+use coalesce_runner::{host_sync, replay, run_loop, state_store};
+use host_sync::sync_github_host;
 use replay::scoreboard_from_store;
 use run_loop::{run_tick, RunOptions};
 use state_store::{load_host_file, StateStore};
@@ -47,6 +48,13 @@ enum Commands {
     Replay {
         #[arg(long, default_value = ".coalesce")]
         state_dir: PathBuf,
+    },
+    /// Write `.coalesce/host.json` from GitHub (tip + armed PRs).
+    SyncHost {
+        #[arg(long, default_value = ".coalesce")]
+        state_dir: PathBuf,
+        #[arg(long)]
+        github_config: PathBuf,
     },
 }
 
@@ -117,6 +125,16 @@ fn main() {
             let store = StateStore::new(&state_dir);
             let board = scoreboard_from_store(&store).expect("replay scoreboard");
             println!("{}", serde_json::to_string_pretty(&board).unwrap());
+        }
+        Commands::SyncHost {
+            state_dir,
+            github_config,
+        } => {
+            let rt = tokio::runtime::Runtime::new().expect("tokio");
+            let store = StateStore::new(&state_dir);
+            rt.block_on(sync_github_host(&store, &github_config))
+                .expect("sync host from GitHub");
+            println!("wrote {}", store.host_path().display());
         }
     }
 }

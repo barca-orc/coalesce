@@ -1,5 +1,6 @@
 use coalesce_connectors::{GitHubConfig, GitHubConnector};
 use coalesce_effects::{NotifyPort, PullRequestPort, VcsPort};
+use wiremock::matchers::body_partial_json;
 use coalesce_engine::{BatchId, PullRequestId, Revision};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -113,4 +114,69 @@ async fn github_creates_batch_ref_and_posts_reject_comment() {
     gh.queue_evicted(PullRequestId(5), "tests red")
         .await
         .expect("comment");
+}
+
+#[tokio::test]
+async fn github_merge_includes_tested_sha() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/queue/pulls/9/merge"))
+        .and(body_partial_json(serde_json::json!({
+            "merge_method": "squash",
+            "sha": "testedsha"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "merged": true })))
+        .mount(&server)
+        .await;
+
+    let gh = GitHubConnector::new(test_config(server.uri())).expect("connector");
+    gh.merge_pull_request(PullRequestId(9), Some(&Revision("testedsha".into())))
+        .await
+        .expect("merge");
+}
+
+#[tokio::test]
+async fn github_lists_auto_merge_armed_prs() {
+    let server = MockServer::start().await;
+    let mut cfg = test_config(server.uri());
+    cfg.armed_label = None;
+    cfg.armed_auto_merge = true;
+
+    Mock::given(method("GET"))
+        .and(path_regex(r"/repos/acme/queue/pulls(\?.*)?$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "number": 12,
+                "mergeable_state": "clean",
+                "labels": [],
+                "auto_merge": { "enabled_by": { "login": "bot" } }
+            },
+            {
+                "number": 13,
+                "mergeable_state": "clean",
+                "labels": [],
+                "auto_merge": null
+            }
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/pulls/12"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "head": { "sha": "sha12" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/commits/sha12/status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "state": "success"
+        })))
+        .mount(&server)
+        .await;
+
+    let gh = GitHubConnector::new(cfg).expect("connector");
+    let armed = gh.list_armed_pull_requests().await.expect("list");
+    assert_eq!(armed.len(), 1);
+    assert_eq!(armed[0].armed.pr, PullRequestId(12));
 }

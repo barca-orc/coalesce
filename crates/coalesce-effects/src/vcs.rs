@@ -29,7 +29,12 @@ pub struct LandSpec {
 pub trait VcsPort: Send + Sync {
     async fn create_speculative_merge(&self, spec: MergeRefSpec) -> Result<Revision, EffectsError>;
 
-    async fn merge_pull_request(&self, pr: PullRequestId) -> Result<(), EffectsError>;
+    /// When set, host must merge only if the PR head matches the tested revision (GitHub `sha`).
+    async fn merge_pull_request(
+        &self,
+        pr: PullRequestId,
+        expected_revision: Option<&Revision>,
+    ) -> Result<(), EffectsError>;
 
     fn fetch_pull_request_head(
         &self,

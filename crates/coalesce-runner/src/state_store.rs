@@ -62,7 +62,22 @@ impl StateStore {
     pub fn save_snapshot(&self, snap: &EngineSnapshot) -> Result<(), StateStoreError> {
         self.ensure_dir()?;
         let text = serde_json::to_string_pretty(snap)?;
-        fs::write(self.snapshot_path(), text)?;
+        let lock_path = self.dir.join("snapshot.lock");
+        let lock = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(&lock_path)?;
+        #[cfg(unix)]
+        {
+            fs2::FileExt::lock_exclusive(&lock).map_err(|e| StateStoreError::Io(e.into()))?;
+        }
+        let tmp = self.snapshot_path().with_extension("json.tmp");
+        fs::write(&tmp, &text)?;
+        fs::rename(tmp, self.snapshot_path())?;
+        #[cfg(unix)]
+        {
+            let _ = fs2::FileExt::unlock(&lock);
+        }
         Ok(())
     }
 

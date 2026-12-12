@@ -108,8 +108,13 @@ impl VcsPort for GitHubConnector {
         Ok(spec.base_revision)
     }
 
-    async fn merge_pull_request(&self, pr: PullRequestId) -> Result<(), EffectsError> {
-        self.client.merge_pull(pr.0).await
+    async fn merge_pull_request(
+        &self,
+        pr: PullRequestId,
+        expected_revision: Option<&Revision>,
+    ) -> Result<(), EffectsError> {
+        let sha = expected_revision.map(|r| r.0.as_str());
+        self.client.merge_pull(pr.0, sha).await
     }
 
     fn fetch_pull_request_head(

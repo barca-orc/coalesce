@@ -1,13 +1,13 @@
-//! [Depot](https://depot.dev) remote CI via **`pr-checks.yml`** workflow dispatch (GitHub Actions API).
+//! [Depot CI](https://depot.dev/docs/api/ci/reference) via Connect RPC (`depot ci dispatch`), not GitHub Actions.
 
 mod client;
 mod config;
 
-pub use client::{JobRow, RunSnapshot};
+pub use client::{JobStatus, RunStatusResponse};
 pub use config::DepotConfig;
 
 use async_trait::async_trait;
-use client::{ci_run_id, parse_ci_run_id, DepotWorkflowClient};
+use client::{ci_run_id, map_terminal_run_status, parse_ci_run_id, DepotCiClient};
 use coalesce_effects::{
     BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, RawCiLog,
 };
@@ -16,15 +16,13 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct DepotConnector {
-    client: Arc<DepotWorkflowClient>,
-    last_ref: Arc<tokio::sync::Mutex<Option<String>>>,
+    client: Arc<DepotCiClient>,
 }
 
 impl DepotConnector {
     pub fn new(config: DepotConfig) -> Result<Self, EffectsError> {
         Ok(Self {
-            client: Arc::new(DepotWorkflowClient::new(config)?),
-            last_ref: Arc::new(tokio::sync::Mutex::new(None)),
+            client: Arc::new(DepotCiClient::new(config)?),
         })
     }
 
@@ -33,30 +31,15 @@ impl DepotConnector {
         self.client.cancel_run(id).await
     }
 
-    pub async fn per_job_results(&self, run: &CiRunId) -> Result<Vec<JobRow>, EffectsError> {
+    pub async fn per_job_results(&self, run: &CiRunId) -> Result<Vec<client::JobStatus>, EffectsError> {
         let id = parse_ci_run_id(&run.0).ok_or_else(|| EffectsError::Ci("bad run id".into()))?;
-        self.client.job_results(id).await
+        let status = self.client.run_status(id).await?;
+        Ok(status
+            .workflows
+            .into_iter()
+            .flat_map(|w| w.jobs)
+            .collect())
     }
-}
-
-fn map_run_to_status(snap: RunSnapshot) -> Result<Option<CiStatus>, EffectsError> {
-    if snap.status != "completed" {
-        return Ok(None);
-    }
-    let conclusion = snap.conclusion.unwrap_or_default();
-    let status = match conclusion.as_str() {
-        "success" => CiStatus::Passed,
-        "cancelled" => CiStatus::Cancelled {
-            reason: "workflow cancelled".into(),
-        },
-        "timed_out" => CiStatus::Transient {
-            reason: "workflow timed out".into(),
-        },
-        _ => CiStatus::Failed {
-            reason: format!("workflow conclusion: {conclusion}"),
-        },
-    };
-    Ok(Some(status))
 }
 
 #[async_trait]
@@ -67,12 +50,11 @@ impl CiPort for DepotConnector {
         revision: Revision,
     ) -> Result<CiRunId, EffectsError> {
         let git_ref = revision.0.clone();
-        self.client
-            .dispatch_pr_checks(&git_ref, batch.0)
+        let run_id = self
+            .client
+            .dispatch_workflow(&git_ref, batch.0)
             .await?;
-        *self.last_ref.lock().await = Some(git_ref.clone());
-        let run_id = self.client.find_latest_run_id_for_ref(&git_ref).await?;
-        Ok(CiRunId(ci_run_id(run_id)))
+        Ok(CiRunId(ci_run_id(&run_id)))
     }
 
     fn poll_until_complete(&self, run: &CiRunId) -> BoxFuture<'_, Result<CiStatus, EffectsError>> {
@@ -80,14 +62,18 @@ impl CiPort for DepotConnector {
         let run_key = run.0.clone();
         Box::pin(async move {
             let id = parse_ci_run_id(&run_key).ok_or_else(|| EffectsError::Ci("bad run id".into()))?;
-            for _ in 0..120 {
+            for _ in 0..240 {
                 let snap = client.run_status(id).await?;
-                if let Some(done) = map_run_to_status(snap)? {
-                    return Ok(done);
+                if let Some(terminal) = map_terminal_run_status(&snap) {
+                    return Ok(match terminal {
+                        Ok(()) => CiStatus::Passed,
+                        Err(reason) if reason == "cancelled" => CiStatus::Cancelled { reason },
+                        Err(reason) => CiStatus::Failed { reason },
+                    });
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
-            Err(EffectsError::Ci("workflow poll timeout".into()))
+            Err(EffectsError::Ci("Depot CI poll timeout".into()))
         })
     }
 }
@@ -96,7 +82,21 @@ impl CiPort for DepotConnector {
 impl CiLogPort for DepotConnector {
     async fn fetch_run_log(&self, run: &CiRunId) -> Result<RawCiLog, EffectsError> {
         let id = parse_ci_run_id(&run.0).ok_or_else(|| EffectsError::Ci("bad run id".into()))?;
-        let text = self.client.download_run_log(id).await?;
+        let status = self.client.run_status(id).await?;
+        let job = status
+            .workflows
+            .iter()
+            .flat_map(|w| w.jobs.iter())
+            .find(|j| j.status == "failed" || j.status == "finished")
+            .or_else(|| {
+                status
+                    .workflows
+                    .iter()
+                    .flat_map(|w| w.jobs.iter())
+                    .next()
+            })
+            .ok_or_else(|| EffectsError::Ci("no jobs on Depot run".into()))?;
+        let text = self.client.job_attempt_logs(&job.job_id).await?;
         Ok(RawCiLog::from_str(text))
     }
 

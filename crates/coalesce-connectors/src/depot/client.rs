@@ -1,30 +1,30 @@
 use crate::depot::config::DepotConfig;
 use coalesce_effects::EffectsError;
-use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 
-const API_VERSION: &str = "application/vnd.github+json";
+const CONNECT_VERSION: &str = "1";
 
 #[derive(Clone)]
-pub struct DepotWorkflowClient {
+pub struct DepotCiClient {
     http: Client,
     config: DepotConfig,
     token: String,
 }
 
-impl DepotWorkflowClient {
+impl DepotCiClient {
     pub fn new(config: DepotConfig) -> Result<Self, EffectsError> {
         let token = config
             .token
             .clone()
-            .or_else(|| std::env::var("GITHUB_TOKEN").ok())
             .or_else(|| std::env::var("DEPOT_TOKEN").ok())
             .filter(|t| !t.is_empty())
             .ok_or_else(|| {
                 EffectsError::Ci(
-                    "Depot workflow dispatch needs GITHUB_TOKEN or DEPOT_TOKEN".into(),
+                    "Depot CI needs DEPOT_TOKEN (organization token) in config or env".into(),
                 )
             })?;
         Ok(Self {
@@ -34,55 +34,34 @@ impl DepotWorkflowClient {
         })
     }
 
-    fn api_url(&self, path: &str) -> String {
+    fn rpc_url(&self, method: &str) -> String {
         format!(
-            "{}/repos/{}/{}{}",
+            "{}/depot.ci.v1.CIService/{}",
             self.config.api_base.trim_end_matches('/'),
-            self.config.owner,
-            self.config.repo,
-            path
+            method
         )
     }
 
-    async fn post_empty(&self, path: &str, body: serde_json::Value) -> Result<(), EffectsError> {
+    async fn post_rpc<T: for<'de> Deserialize<'de>>(
+        &self,
+        method: &str,
+        body: serde_json::Value,
+    ) -> Result<T, EffectsError> {
         let res = self
             .http
-            .post(self.api_url(path))
+            .post(self.rpc_url(method))
             .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(ACCEPT, API_VERSION)
-            .header(USER_AGENT, "coalesce-depot-connector")
+            .header(CONTENT_TYPE, "application/json")
+            .header("Connect-Protocol-Version", CONNECT_VERSION)
             .json(&body)
             .send()
             .await
             .map_err(|e| EffectsError::Ci(e.to_string()))?;
         if !res.status().is_success() {
+            let status = res.status();
+            let text = res.text().await.unwrap_or_default();
             return Err(EffectsError::Ci(format!(
-                "workflow POST {}: {}",
-                path,
-                res.status()
-            )));
-        }
-        Ok(())
-    }
-
-    async fn get_json<T: for<'de> Deserialize<'de>>(
-        &self,
-        path: &str,
-    ) -> Result<T, EffectsError> {
-        let res = self
-            .http
-            .get(self.api_url(path))
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(ACCEPT, API_VERSION)
-            .header(USER_AGENT, "coalesce-depot-connector")
-            .send()
-            .await
-            .map_err(|e| EffectsError::Ci(e.to_string()))?;
-        if !res.status().is_success() {
-            return Err(EffectsError::Ci(format!(
-                "workflow GET {}: {}",
-                path,
-                res.status()
+                "Depot {method}: {status} {text}"
             )));
         }
         res.json()
@@ -90,111 +69,123 @@ impl DepotWorkflowClient {
             .map_err(|e| EffectsError::Ci(e.to_string()))
     }
 
-    pub async fn dispatch_pr_checks(
+    pub async fn dispatch_workflow(
         &self,
         git_ref: &str,
         batch_id: u32,
-    ) -> Result<(), EffectsError> {
-        let workflow = &self.config.workflow_file;
-        let path = format!("/actions/workflows/{workflow}/dispatches");
-        self.post_empty(
-            &path,
-            json!({
-                "ref": git_ref,
-                "inputs": {
-                    "batch_id": batch_id.to_string(),
-                    "depot_project": self.config.project_id,
+    ) -> Result<String, EffectsError> {
+        let mut inputs: BTreeMap<String, String> = BTreeMap::new();
+        inputs.insert("batch_id".into(), batch_id.to_string());
+        inputs.insert("depot_project".into(), self.config.project_id.clone());
+        #[derive(Deserialize)]
+        struct Dispatched {
+            #[serde(rename = "runId")]
+            run_id: String,
+        }
+        let out: Dispatched = self
+            .post_rpc(
+                "DispatchWorkflow",
+                json!({
+                    "repo": self.config.repo_slug(),
+                    "workflow": self.config.workflow_path,
+                    "ref": git_ref,
+                    "inputs": inputs,
+                }),
+            )
+            .await?;
+        Ok(out.run_id)
+    }
+
+    pub async fn run_status(&self, run_id: &str) -> Result<RunStatusResponse, EffectsError> {
+        self.post_rpc("GetRunStatus", json!({ "runId": run_id }))
+            .await
+    }
+
+    pub async fn cancel_run(&self, run_id: &str) -> Result<(), EffectsError> {
+        let _: serde_json::Value = self
+            .post_rpc("CancelRun", json!({ "runId": run_id }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn job_attempt_logs(&self, job_id: &str) -> Result<String, EffectsError> {
+        #[derive(Deserialize)]
+        struct Line {
+            body: String,
+        }
+        #[derive(Deserialize)]
+        struct Page {
+            lines: Vec<Line>,
+            #[serde(rename = "nextPageToken")]
+            next_page_token: Option<String>,
+            #[serde(rename = "hasMore")]
+            has_more: bool,
+        }
+        let mut token: Option<String> = None;
+        let mut out = String::new();
+        loop {
+            let mut body = json!({ "jobId": job_id, "pageSize": 500 });
+            if let Some(t) = &token {
+                body["pageToken"] = json!(t);
+            }
+            let page: Page = self.post_rpc("GetJobAttemptLogs", body).await?;
+            for line in page.lines {
+                out.push_str(&line.body);
+                if !line.body.ends_with('\n') {
+                    out.push('\n');
                 }
-            }),
-        )
-        .await
-    }
-
-    pub async fn find_latest_run_id_for_ref(&self, git_ref: &str) -> Result<u64, EffectsError> {
-        #[derive(Deserialize)]
-        struct Runs {
-            workflow_runs: Vec<RunRow>,
+            }
+            if page.has_more {
+                token = page.next_page_token;
+                if token.is_none() {
+                    break;
+                }
+            } else {
+                break;
+            }
         }
-        #[derive(Deserialize)]
-        struct RunRow {
-            id: u64,
-            head_branch: Option<String>,
-        }
-        let path = format!("/actions/runs?branch={git_ref}&per_page=5");
-        let page: Runs = self.get_json(&path).await?;
-        page.workflow_runs
-            .into_iter()
-            .find(|r| r.head_branch.as_deref() == Some(git_ref))
-            .map(|r| r.id)
-            .ok_or_else(|| EffectsError::Ci(format!("no workflow run for ref {git_ref}")))
+        Ok(out)
     }
-
-    pub async fn run_status(&self, run_id: u64) -> Result<RunSnapshot, EffectsError> {
-        #[derive(Deserialize)]
-        struct Run {
-            status: String,
-            conclusion: Option<String>,
-        }
-        let run: Run = self.get_json(&format!("/actions/runs/{run_id}")).await?;
-        Ok(RunSnapshot {
-            status: run.status,
-            conclusion: run.conclusion,
-        })
-    }
-
-    pub async fn job_results(&self, run_id: u64) -> Result<Vec<JobRow>, EffectsError> {
-        #[derive(Deserialize)]
-        struct Jobs {
-            jobs: Vec<JobRow>,
-        }
-        let page: Jobs = self.get_json(&format!("/actions/runs/{run_id}/jobs")).await?;
-        Ok(page.jobs)
-    }
-
-    pub async fn cancel_run(&self, run_id: u64) -> Result<(), EffectsError> {
-        let path = format!("/actions/runs/{run_id}/cancel");
-        self.post_empty(&path, json!({})).await
-    }
-
-    pub async fn download_run_log(&self, run_id: u64) -> Result<String, EffectsError> {
-        let res = self
-            .http
-            .get(self.api_url(&format!("/actions/runs/{run_id}/logs")))
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(ACCEPT, API_VERSION)
-            .header(USER_AGENT, "coalesce-depot-connector")
-            .send()
-            .await
-            .map_err(|e| EffectsError::Ci(e.to_string()))?;
-        if !res.status().is_success() {
-            return Err(EffectsError::Ci(format!(
-                "workflow logs: {}",
-                res.status()
-            )));
-        }
-        res.text()
-            .await
-            .map_err(|e| EffectsError::Ci(e.to_string()))
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct RunSnapshot {
-    pub status: String,
-    pub conclusion: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct JobRow {
-    pub name: String,
+pub struct RunStatusResponse {
     pub status: String,
-    pub conclusion: Option<String>,
+    #[serde(default)]
+    pub workflows: Vec<WorkflowStatus>,
 }
 
-pub fn ci_run_id(run_id: u64) -> String {
-    format!("gh-actions-{run_id}")
+#[derive(Clone, Debug, Deserialize)]
+pub struct WorkflowStatus {
+    #[serde(default)]
+    pub jobs: Vec<JobStatus>,
 }
 
-pub fn parse_ci_run_id(run: &str) -> Option<u64> {
-    run.strip_prefix("gh-actions-")?.parse().ok()
+#[derive(Clone, Debug, Deserialize)]
+pub struct JobStatus {
+    #[serde(rename = "jobId")]
+    pub job_id: String,
+    #[serde(rename = "jobKey", default)]
+    pub job_key: String,
+    #[serde(rename = "jobDisplayName", default)]
+    pub job_display_name: String,
+    pub status: String,
+}
+
+pub fn ci_run_id(run_id: &str) -> String {
+    format!("depot-run-{run_id}")
+}
+
+pub fn parse_ci_run_id(run: &str) -> Option<&str> {
+    run.strip_prefix("depot-run-")
+}
+
+pub fn map_terminal_run_status(resp: &RunStatusResponse) -> Option<Result<(), String>> {
+    match resp.status.as_str() {
+        "queued" | "running" => None,
+        "finished" => Some(Ok(())),
+        "cancelled" => Some(Err("cancelled".into())),
+        "failed" => Some(Err("failed".into())),
+        other => Some(Err(format!("run status: {other}"))),
+    }
 }

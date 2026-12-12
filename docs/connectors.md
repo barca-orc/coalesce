@@ -26,8 +26,8 @@ It returns a posterior `CulpritBelief` and `LogOddsEvidence` suitable for `Engin
 
 ## Connector crates
 
-- **`GitHubConnector`** — `VcsPort`, `PullRequestPort`, `NotifyPort`; REST for tip, armed PRs, batch refs, merge, comments. Actions `CiPort` still TBD.
-- **`DepotConnector`** — dispatches `pr-checks.yml` via GitHub Actions API, polls run + per-job results, cancel, logs (`DEPOT_TOKEN` / `GITHUB_TOKEN`).
+- **`GitHubConnector`** — `VcsPort`, `PullRequestPort`, `NotifyPort`; REST for tip, batch refs, merge (with optional tested `sha`), comments. Armed queue: `armed_label` and/or `armed_auto_merge` (GitHub auto-merge enabled). `coalesce sync-host` writes `HostReconcileView` to `.coalesce/host.json`.
+- **`DepotConnector`** — Depot Connect API (`https://api.depot.dev`, `depot.ci.v1.CIService`): `DispatchWorkflow`, run poll, per-job results, cancel, job logs. Matches `depot ci dispatch` on `.depot/workflows/…`, not GitHub Actions workflow dispatch.
 - **`MemoryConnector`** — all of the above for tests and simulators.
 
 The runner binary should construct connectors from config and pass them to `CommandDispatcher` (extended in a follow-up to use `CiLogPort` on `RunCi` when attribution is enabled).

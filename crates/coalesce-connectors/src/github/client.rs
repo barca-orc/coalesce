@@ -156,14 +156,12 @@ impl GitHubClient {
         Ok(Revision(pull.head.sha))
     }
 
-    pub async fn merge_pull(&self, pr: u64) -> Result<(), EffectsError> {
-        self.put_empty(
-            &format!("/pulls/{pr}/merge"),
-            json!({
-                "merge_method": "squash",
-            }),
-        )
-        .await
+    pub async fn merge_pull(&self, pr: u64, expected_sha: Option<&str>) -> Result<(), EffectsError> {
+        let mut body = json!({ "merge_method": "squash" });
+        if let Some(sha) = expected_sha {
+            body["sha"] = json!(sha);
+        }
+        self.put_empty(&format!("/pulls/{pr}/merge"), body).await
     }
 
     pub async fn create_branch_ref(&self, ref_suffix: &str, sha: &str) -> Result<(), EffectsError> {
@@ -208,6 +206,7 @@ impl GitHubClient {
             number: u64,
             mergeable_state: Option<String>,
             labels: Vec<Label>,
+            auto_merge: Option<serde_json::Value>,
         }
         #[derive(Deserialize)]
         struct Label {
@@ -217,10 +216,19 @@ impl GitHubClient {
             .get_json("/pulls?state=open&per_page=100")
             .await?;
         let label = self.config.armed_label.as_deref();
+        let auto_merge = self.config.armed_auto_merge;
         Ok(rows
             .into_iter()
             .filter(|row| {
-                label.is_none_or(|want| row.labels.iter().any(|l| l.name == want))
+                let by_label =
+                    label.is_some_and(|want| row.labels.iter().any(|l| l.name == want));
+                let by_auto = auto_merge && row.auto_merge.is_some();
+                match (label, auto_merge) {
+                    (None, false) => true,
+                    (Some(_), false) => by_label,
+                    (None, true) => by_auto,
+                    (Some(_), true) => by_label || by_auto,
+                }
             })
             .map(|row| ListedPull {
                 number: row.number,

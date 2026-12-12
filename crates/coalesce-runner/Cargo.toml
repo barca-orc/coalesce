@@ -17,8 +17,11 @@ path = "src/main.rs"
 
 [dependencies]
 coalesce-blame = { workspace = true }
+coalesce-connectors = { workspace = true }
 coalesce-engine = { workspace = true }
 coalesce-effects = { workspace = true }
+fs2 = "0.4"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 coalesce-parser = { workspace = true }
 coalesce-parser-python = { workspace = true }
 coalesce-parser-rust = { workspace = true }

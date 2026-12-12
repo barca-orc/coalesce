@@ -4,8 +4,34 @@ use serde::{Deserialize, Serialize};
 pub struct GitHubConfig {
     pub owner: String,
     pub repo: String,
+    /// Target branch tip (default `main`).
+    #[serde(default = "default_target_branch")]
+    pub target_branch: String,
+    /// Only list open PRs with this label as armed queue candidates.
+    pub armed_label: Option<String>,
+    /// Prefix for speculative batch refs (e.g. `coalesce/batch-3`).
+    #[serde(default = "default_batch_prefix")]
+    pub batch_ref_prefix: String,
     /// Optional workflow file name for dispatch (repository-relative).
     pub ci_workflow: Option<String>,
+    /// PAT or app installation token; falls back to `GITHUB_TOKEN` env.
+    #[serde(default)]
+    pub token: Option<String>,
+    /// REST base (`https://api.github.com` or wiremock in tests).
+    #[serde(default = "default_api_base")]
+    pub api_base: String,
+}
+
+fn default_target_branch() -> String {
+    "main".into()
+}
+
+fn default_batch_prefix() -> String {
+    "coalesce/batch-".into()
+}
+
+fn default_api_base() -> String {
+    "https://api.github.com".into()
 }
 
 impl GitHubConfig {
@@ -13,7 +39,17 @@ impl GitHubConfig {
         Self {
             owner: owner.into(),
             repo: repo.into(),
+            target_branch: default_target_branch(),
+            armed_label: None,
+            batch_ref_prefix: default_batch_prefix(),
             ci_workflow: None,
+            token: None,
+            api_base: default_api_base(),
         }
+    }
+
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
     }
 }

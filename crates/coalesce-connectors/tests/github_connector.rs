@@ -1,0 +1,116 @@
+use coalesce_connectors::{GitHubConfig, GitHubConnector};
+use coalesce_effects::{NotifyPort, PullRequestPort, VcsPort};
+use coalesce_engine::{BatchId, PullRequestId, Revision};
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn test_config(base: String) -> GitHubConfig {
+    GitHubConfig {
+        api_base: base,
+        owner: "acme".into(),
+        repo: "queue".into(),
+        armed_label: Some("merge-queue".into()),
+        token: Some("test-token".into()),
+        ..GitHubConfig::new("acme", "queue")
+    }
+}
+
+#[tokio::test]
+async fn github_reads_target_tip_and_pr_head() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/git/ref/heads/main"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "object": { "sha": "abc123" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/pulls/42"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "head": { "sha": "deadbeef" }
+        })))
+        .mount(&server)
+        .await;
+
+    let gh = GitHubConnector::new(test_config(server.uri())).expect("connector");
+    assert_eq!(
+        gh.target_branch_tip().await.unwrap(),
+        Revision("abc123".into())
+    );
+    let head = gh
+        .fetch_pull_request_head(PullRequestId(42))
+        .await
+        .expect("head");
+    assert_eq!(head.revision.0, "deadbeef");
+}
+
+#[tokio::test]
+async fn github_lists_labeled_armed_prs() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"/repos/acme/queue/pulls(\?.*)?$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {
+                "number": 7,
+                "mergeable_state": "clean",
+                "labels": [{ "name": "merge-queue" }]
+            },
+            {
+                "number": 8,
+                "mergeable_state": "clean",
+                "labels": [{ "name": "other" }]
+            }
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "head": { "sha": "sha7" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/commits/sha7/status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "state": "success"
+        })))
+        .mount(&server)
+        .await;
+
+    let gh = GitHubConnector::new(test_config(server.uri())).expect("connector");
+    let armed = gh.list_armed_pull_requests().await.expect("list");
+    assert_eq!(armed.len(), 1);
+    assert_eq!(armed[0].armed.pr, PullRequestId(7));
+    assert!(armed[0].checks_green);
+}
+
+#[tokio::test]
+async fn github_creates_batch_ref_and_posts_reject_comment() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/queue/git/refs"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/queue/issues/5/comments"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({ "id": 1 })))
+        .mount(&server)
+        .await;
+
+    let gh = GitHubConnector::new(test_config(server.uri())).expect("connector");
+    let rev = gh
+        .create_speculative_merge(coalesce_effects::MergeRefSpec {
+            batch: BatchId(2),
+            pull_requests: vec![PullRequestId(5)],
+            base_revision: Revision("base00".into()),
+        })
+        .await
+        .expect("create ref");
+    assert_eq!(rev.0, "base00");
+    gh.queue_evicted(PullRequestId(5), "tests red")
+        .await
+        .expect("comment");
+}

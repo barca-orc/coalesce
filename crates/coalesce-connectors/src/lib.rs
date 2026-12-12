@@ -8,5 +8,5 @@ pub mod github;
 pub mod memory;
 
 pub use depot::{DepotConfig, DepotConnector};
-pub use github::{GitHubConfig, GitHubConnector};
+pub use github::{GitHubArmedPullRequest, GitHubConfig, GitHubConnector};
 pub use memory::MemoryConnector;

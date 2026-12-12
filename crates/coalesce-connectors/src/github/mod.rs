@@ -1,51 +1,126 @@
 //! GitHub: VCS, Actions CI, PR metadata, and workflow logs.
 
+mod client;
 mod config;
 
 pub use config::GitHubConfig;
 
 use async_trait::async_trait;
+use client::GitHubClient as Api;
 use coalesce_effects::{
-    CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, MergeRefSpec, PullRequestHead, PullRequestPort,
-    RawCiLog, VcsPort,
+    BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, MergeRefSpec, NotifyPort,
+    PullRequestHead, PullRequestPort, RawCiLog, VcsPort,
 };
+use coalesce_engine::reconcile::HostArmedPullRequest;
 use coalesce_engine::{BatchId, PullRequestId, Revision};
 use coalesce_parser::ChangedFiles;
-use coalesce_effects::BoxFuture;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-/// GitHub App / token-backed connector (API wiring lands in follow-up PRs).
+/// Pull request suitable for [`HostReconcileView::armed_pull_requests`].
 #[derive(Clone, Debug)]
+pub struct GitHubArmedPullRequest {
+    pub armed: HostArmedPullRequest,
+    pub head_sha: Revision,
+    pub checks_green: bool,
+}
+
+#[derive(Clone)]
 pub struct GitHubConnector {
-    pub config: GitHubConfig,
+    config: GitHubConfig,
+    client: Arc<Api>,
 }
 
 impl GitHubConnector {
-    pub fn new(config: GitHubConfig) -> Self {
-        Self { config }
+    pub fn new(config: GitHubConfig) -> Result<Self, EffectsError> {
+        Ok(Self {
+            client: Arc::new(Api::new(config.clone())?),
+            config,
+        })
+    }
+
+    pub fn config(&self) -> &GitHubConfig {
+        &self.config
+    }
+
+    pub async fn target_branch_tip(&self) -> Result<Revision, EffectsError> {
+        self.client.target_branch_tip().await
+    }
+
+    pub async fn list_armed_pull_requests(&self) -> Result<Vec<GitHubArmedPullRequest>, EffectsError> {
+        let mut out = Vec::new();
+        for row in self.client.list_open_pulls().await? {
+            let pr = PullRequestId(row.number);
+            let head_sha = self.client.pull_head_sha(row.number).await?;
+            let checks_green = self
+                .client
+                .combined_status_ok(head_sha.0.as_str())
+                .await
+                .unwrap_or(false);
+            let prerequisites_met = row.mergeable_state.as_deref() != Some("dirty");
+            out.push(GitHubArmedPullRequest {
+                armed: HostArmedPullRequest {
+                    pr,
+                    priority: 0,
+                    lane: String::new(),
+                    integration_deferred: false,
+                    prerequisites_met,
+                    depends_on: Vec::new(),
+                    arm_generation: 0,
+                },
+                head_sha,
+                checks_green,
+            });
+        }
+        out.sort_by_key(|a| a.armed.pr.0);
+        Ok(out)
+    }
+
+    pub async fn post_rejection_comment(
+        &self,
+        pr: PullRequestId,
+        reason: &str,
+    ) -> Result<(), EffectsError> {
+        self.client
+            .post_issue_comment(pr.0, &format!("**Merge queue:** rejected — {reason}"))
+            .await
+    }
+
+    fn batch_ref_name(&self, batch: BatchId) -> String {
+        format!("{}{}", self.config.batch_ref_prefix, batch.0)
     }
 
     fn not_wired(feature: &str) -> EffectsError {
-        EffectsError::Vcs(format!(
-            "GitHubConnector::{feature} not implemented — add Octokit/`gh api` client here"
+        EffectsError::Ci(format!(
+            "GitHubConnector::{feature} not implemented — wire Actions dispatch in backlog #9 follow-up"
         ))
     }
 }
 
 #[async_trait]
 impl VcsPort for GitHubConnector {
-    async fn create_speculative_merge(&self, _spec: MergeRefSpec) -> Result<Revision, EffectsError> {
-        Err(Self::not_wired("create_speculative_merge"))
+    async fn create_speculative_merge(&self, spec: MergeRefSpec) -> Result<Revision, EffectsError> {
+        let ref_name = self.batch_ref_name(spec.batch);
+        self.client
+            .create_branch_ref(&ref_name, spec.base_revision.0.as_str())
+            .await?;
+        // Multi-PR tree build on the batch ref is host/git work; CI runs at branch tip.
+        Ok(spec.base_revision)
     }
 
-    async fn merge_pull_request(&self, _pr: PullRequestId) -> Result<(), EffectsError> {
-        Err(Self::not_wired("merge_pull_request"))
+    async fn merge_pull_request(&self, pr: PullRequestId) -> Result<(), EffectsError> {
+        self.client.merge_pull(pr.0).await
     }
 
     fn fetch_pull_request_head(
         &self,
-        _pr: PullRequestId,
+        pr: PullRequestId,
     ) -> BoxFuture<'_, Result<PullRequestHead, EffectsError>> {
-        Box::pin(async { Err(Self::not_wired("fetch_pull_request_head")) })
+        let client = Arc::clone(&self.client);
+        Box::pin(async move {
+            let revision = client.pull_head_sha(pr.0).await?;
+            Ok(PullRequestHead { pr, revision })
+        })
     }
 }
 
@@ -56,36 +131,35 @@ impl CiPort for GitHubConnector {
         _batch: BatchId,
         _revision: Revision,
     ) -> Result<CiRunId, EffectsError> {
-        Err(EffectsError::Ci(
-            "GitHubConnector::trigger_batch not implemented".into(),
-        ))
+        Err(Self::not_wired("trigger_batch"))
     }
 
     fn poll_until_complete(&self, _run: &CiRunId) -> BoxFuture<'_, Result<CiStatus, EffectsError>> {
-        Box::pin(async {
-            Err(EffectsError::Ci(
-                "GitHubConnector::poll_until_complete not implemented".into(),
-            ))
-        })
+        Box::pin(async { Err(Self::not_wired("poll_until_complete")) })
     }
 }
 
 #[async_trait]
 impl CiLogPort for GitHubConnector {
     async fn fetch_run_log(&self, _run: &CiRunId) -> Result<RawCiLog, EffectsError> {
-        Err(EffectsError::Ci(
-            "GitHubConnector::fetch_run_log not implemented (Actions log download)".into(),
-        ))
+        Err(Self::not_wired("fetch_run_log"))
     }
 }
 
 #[async_trait]
 impl PullRequestPort for GitHubConnector {
-    fn changed_files(&self, _pr: PullRequestId) -> BoxFuture<'_, Result<ChangedFiles, EffectsError>> {
-        Box::pin(async {
-            Err(EffectsError::Vcs(
-                "GitHubConnector::changed_files not implemented (compare API)".into(),
-            ))
+    fn changed_files(&self, pr: PullRequestId) -> BoxFuture<'_, Result<ChangedFiles, EffectsError>> {
+        let client = Arc::clone(&self.client);
+        Box::pin(async move {
+            let paths = client.pull_changed_paths(pr.0).await?;
+            Ok(ChangedFiles::from_paths(paths.into_iter().map(PathBuf::from)))
         })
+    }
+}
+
+#[async_trait]
+impl NotifyPort for GitHubConnector {
+    async fn queue_evicted(&self, pr: PullRequestId, reason: &str) -> Result<(), EffectsError> {
+        self.post_rejection_comment(pr, reason).await
     }
 }

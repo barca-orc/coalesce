@@ -12,7 +12,7 @@ Progress: push **one item at a time** to `main`.
 | 6 | Failure classifier (base / flake / real) | done |
 | 7 | Blame → probe order | done |
 | 8 | 12-case tests assert decision | done |
-| 9 | GitHub connector | |
+| 9 | GitHub connector | done (REST: tip, armed PRs, batch ref, merge, comment, changed files; Actions CI TBD) |
 | 10 | Depot connector | |
 | 11 | `coalesce run` binary + state store | |
 | 12 | Replay scoreboard command | |

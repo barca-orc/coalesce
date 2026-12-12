@@ -4,13 +4,16 @@ use crate::command_exec::{drain_command_queue, CommandExecError, HostDispatcher}
 use crate::decision_apply::{
     engine_events_from_decision, pending_decisions_from_journal,
 };
+use crate::failure_attribution::{attribution_bundle_for_batch, merge_attribution_into_failed};
 use crate::failure_observe::failure_pipeline_from_depot_run;
 use crate::failure_pipeline::{journal_failure_pipeline, run_failure_pipeline, FailurePipelineError};
 use coalesce_connectors::ci_run_id_from_depot_host;
+use coalesce_connectors::observed_from_depot_jobs;
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use coalesce_blame::BatchOutcomeDecision;
-use coalesce_effects::CommandDispatcher;
+use coalesce_effects::{CiLogPort, CiRunId, CommandDispatcher, EffectsError};
 use coalesce_engine::{reconcile_to_events, Engine, EngineConfig, EngineEvent};
+use coalesce_engine::reconcile::HostReconcileView;
 use std::path::Path;
 use thiserror::Error;
 
@@ -24,6 +27,68 @@ pub enum RunLoopError {
     Failure(#[from] FailurePipelineError),
     #[error("command exec: {0}")]
     Commands(#[from] CommandExecError),
+    #[error("effects: {0}")]
+    Effects(#[from] EffectsError),
+    #[error("failure attribution: {0}")]
+    Attribution(#[from] crate::failure_attribution::FailureAttributionError),
+}
+
+async fn enrich_batch_ci_failed_from_host(
+    store: &StateStore,
+    event: EngineEvent,
+    host: &HostReconcileView,
+    observe: &HostObserve,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
+) -> Result<EngineEvent, RunLoopError> {
+    let EngineEvent::BatchCiFailed {
+        batch,
+        culprit_belief,
+        ..
+    } = &event
+    else {
+        return Ok(event);
+    };
+    if culprit_belief.is_some() {
+        return Ok(event);
+    }
+    let Some(workspace) = opts.failure_workspace else {
+        return Ok(event);
+    };
+    let Some(run_key) = ci_run_id_from_depot_host(host, *batch) else {
+        return Ok(event);
+    };
+    let run = CiRunId(run_key);
+    let jobs = observe.depot.per_job_results(&run).await?;
+    let log_text = observe
+        .depot
+        .fetch_run_log(&run)
+        .await
+        .map(|l| l.text)
+        .unwrap_or_default();
+    let observed = observed_from_depot_jobs(&jobs, &log_text);
+    let Some(bundle) = attribution_bundle_for_batch(
+        &observe.github,
+        engine.snapshot(),
+        *batch,
+        &observed,
+        &log_text,
+        workspace,
+    )
+    .await?
+    else {
+        return Ok(event);
+    };
+    store.append_journal(&JournalLine {
+        kind: "failure_attribution".into(),
+        detail: serde_json::json!({
+            "batch": batch.0,
+            "source": "reconcile_host",
+            "order": bundle.belief.order,
+            "scores": bundle.belief.scores,
+        }),
+    })?;
+    Ok(merge_attribution_into_failed(event, &bundle))
 }
 
 #[derive(Debug)]
@@ -140,7 +205,12 @@ pub async fn run_tick(
     })?;
 
     for event in &plan.events {
-        if let EngineEvent::BatchCiFailed { batch, reason, .. } = event {
+        let event = if let Some(obs) = observe.as_ref() {
+            enrich_batch_ci_failed_from_host(store, event.clone(), host, obs, &engine, opts).await?
+        } else {
+            event.clone()
+        };
+        if let EngineEvent::BatchCiFailed { batch, reason, .. } = &event {
             if let Some(fixture) = opts.failure_fixture {
                 let pipeline = run_failure_pipeline(fixture)?;
                 journal_failure_pipeline(store, *batch, &pipeline, reason)?;
@@ -176,7 +246,7 @@ pub async fn run_tick(
                 }
             }
         }
-        let step = engine.step(event.clone())?;
+        let step = engine.step(event)?;
         if let Some(rt) = runtime {
             command_count += drain_command_queue(
                 &mut engine,

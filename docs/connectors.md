@@ -12,7 +12,7 @@ Host I/O stays at the edge. The engine, attribution crate, blame crate, and pars
 | `PullRequestPort` | Changed paths on the PR branch (compare API) |
 | `NotifyPort` | User-visible queue messages |
 
-Log parsing never lives in connectors: fetch text via `CiLogPort`, then call `coalesce_parser::digest_ci_log` / `coalesce_blame::log_odds_from_signals`.
+Log parsing never lives in connectors: fetch text via `CiLogPort`, then call `coalesce_parser::digest_ci_log` / `coalesce_blame::log_odds_from_signals`. With `--failure-workspace`, the runner builds `culprit_belief` via `build_failure_attribution` (imports + log + changed-files owners) on `BatchCiFailed` before `engine.step`, and journals `failure_attribution`.
 
 ## Pure attribution assembly
 

@@ -1,6 +1,7 @@
 //! Execute [`EngineCommand`]s via [`CommandDispatcher`] and feed resulting events back into the engine.
 
 use crate::adapter_gate::{defer_speculative_tree_if_needed, try_release_deferred};
+use crate::failure_attribution::{attribution_bundle_for_batch, merge_attribution_into_failed};
 use crate::failure_case::blame_case_for_batch;
 use crate::failure_pipeline::{
     journal_failure_pipeline, run_failure_pipeline, run_failure_pipeline_on_case,
@@ -40,16 +41,49 @@ fn journal_command(
     Ok(())
 }
 
-async fn maybe_analyze_depot_failure(
+fn journal_failure_observed(
     store: &StateStore,
-    github: &GitHubConnector,
-    depot: &DepotConnector,
-    engine: &Engine,
-    run: &CiRunId,
     batch: coalesce_engine::BatchId,
-    reason: &str,
-    opts: &RunOptions<'_>,
-) -> Result<Option<crate::failure_pipeline::FailurePipelineResult>, CommandExecError> {
+    run: &CiRunId,
+    observed: &coalesce_connectors::ObservedCiFailure,
+) -> Result<(), EffectsError> {
+    store
+        .append_journal(&JournalLine {
+            kind: "failure_observed".into(),
+            detail: serde_json::json!({
+                "batch": batch.0,
+                "run": run.0,
+                "batch_failed": observed.batch_failed,
+                "log_len": observed.log_excerpt.len(),
+            }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    Ok(())
+}
+
+fn journal_failure_attribution(
+    store: &StateStore,
+    batch: coalesce_engine::BatchId,
+    bundle: &coalesce_effects::FailureAttributionBundle,
+) -> Result<(), EffectsError> {
+    store
+        .append_journal(&JournalLine {
+            kind: "failure_attribution".into(),
+            detail: serde_json::json!({
+                "batch": batch.0,
+                "order": bundle.belief.order,
+                "scores": bundle.belief.scores,
+                "evidence_deltas": bundle.failure_evidence.deltas,
+            }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    Ok(())
+}
+
+async fn depot_observed_failure(
+    depot: &DepotConnector,
+    run: &CiRunId,
+) -> Result<(coalesce_connectors::ObservedCiFailure, String), EffectsError> {
     use coalesce_connectors::observed_from_depot_jobs;
 
     let jobs = depot.per_job_results(run).await?;
@@ -59,17 +93,28 @@ async fn maybe_analyze_depot_failure(
         .map(|l| l.text)
         .unwrap_or_default();
     let observed = observed_from_depot_jobs(&jobs, &log_text);
-    store.append_journal(&JournalLine {
-        kind: "failure_observed".into(),
-        detail: serde_json::json!({
-            "batch": batch.0,
-            "run": run.0,
-            "batch_failed": observed.batch_failed,
-        }),
-    })?;
+    Ok((observed, log_text))
+}
 
+async fn maybe_analyze_depot_failure(
+    store: &StateStore,
+    github: &GitHubConnector,
+    engine: &Engine,
+    _run: &CiRunId,
+    batch: coalesce_engine::BatchId,
+    reason: &str,
+    observed: &coalesce_connectors::ObservedCiFailure,
+    opts: &RunOptions<'_>,
+) -> Result<Option<crate::failure_pipeline::FailurePipelineResult>, CommandExecError> {
     if let Some(workspace) = opts.failure_workspace {
-        let case = blame_case_for_batch(github, engine.snapshot(), batch, &observed).await?;
+        let case = blame_case_for_batch(
+            github,
+            engine.snapshot(),
+            batch,
+            observed,
+            Some(workspace),
+        )
+        .await?;
         let pipeline = run_failure_pipeline_on_case(workspace, case)?;
         journal_failure_pipeline(store, batch, &pipeline, reason)?;
         return Ok(Some(pipeline));
@@ -101,49 +146,85 @@ async fn dispatch_run_ci(
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
 
     let status = CiPort::poll_until_complete(depot, &run).await?;
-    let events = match status {
-        coalesce_effects::CiStatus::Passed => vec![EngineEvent::BatchCiPassed { batch }],
+    let (mut events, observed, log_text) = match status {
+        coalesce_effects::CiStatus::Passed => (vec![EngineEvent::BatchCiPassed { batch }], None, String::new()),
         coalesce_effects::CiStatus::Failed { reason } => {
-            vec![EngineEvent::BatchCiFailed {
-                batch,
-                reason: reason.clone(),
-                kind: coalesce_engine::CiFailureKind::Unknown,
-                culprit_belief: None,
-                failure_evidence: None,
-            }]
+            let (observed, log_text) = depot_observed_failure(depot, &run).await?;
+            journal_failure_observed(store, batch, &run, &observed)?;
+            (
+                vec![EngineEvent::BatchCiFailed {
+                    batch,
+                    reason: reason.clone(),
+                    kind: coalesce_engine::CiFailureKind::Unknown,
+                    culprit_belief: None,
+                    failure_evidence: None,
+                }],
+                Some(observed),
+                log_text,
+            )
         }
         coalesce_effects::CiStatus::Cancelled { reason } => {
-            vec![EngineEvent::BatchCiFailed {
-                batch,
-                reason: reason.clone(),
-                kind: coalesce_engine::CiFailureKind::Unknown,
-                culprit_belief: None,
-                failure_evidence: None,
-            }]
+            let (observed, log_text) = depot_observed_failure(depot, &run).await?;
+            journal_failure_observed(store, batch, &run, &observed)?;
+            (
+                vec![EngineEvent::BatchCiFailed {
+                    batch,
+                    reason: reason.clone(),
+                    kind: coalesce_engine::CiFailureKind::Unknown,
+                    culprit_belief: None,
+                    failure_evidence: None,
+                }],
+                Some(observed),
+                log_text,
+            )
         }
-        coalesce_effects::CiStatus::Transient { reason } => {
+        coalesce_effects::CiStatus::Transient { reason } => (
             vec![EngineEvent::BatchCiFailed {
                 batch,
                 reason: reason.clone(),
                 kind: coalesce_engine::CiFailureKind::Transient,
                 culprit_belief: None,
                 failure_evidence: None,
-            }]
-        }
+            }],
+            None,
+            String::new(),
+        ),
     };
 
-    if events
-        .first()
-        .map(|e| matches!(e, EngineEvent::BatchCiFailed { .. }))
-        .unwrap_or(false)
-    {
-        let reason = match &events[0] {
-            EngineEvent::BatchCiFailed { reason, .. } => reason.as_str(),
-            _ => "ci failed",
-        };
-        let _ = maybe_analyze_depot_failure(store, github, depot, engine, &run, batch, reason, opts)
+    if let Some(observed) = observed.as_ref() {
+        if let Some(workspace) = opts.failure_workspace {
+            if let Ok(Some(bundle)) = attribution_bundle_for_batch(
+                github,
+                engine.snapshot(),
+                batch,
+                observed,
+                &log_text,
+                workspace,
+            )
+            .await
+            {
+                events[0] = merge_attribution_into_failed(events[0].clone(), &bundle);
+                journal_failure_attribution(store, batch, &bundle)?;
+            }
+        }
+        if opts.failure_workspace.is_some() || opts.failure_fixture.is_some() {
+            let reason = match &events[0] {
+                EngineEvent::BatchCiFailed { reason, .. } => reason.as_str(),
+                _ => "ci failed",
+            };
+            let _ = maybe_analyze_depot_failure(
+                store,
+                github,
+                engine,
+                &run,
+                batch,
+                reason,
+                observed,
+                opts,
+            )
             .await
             .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        }
     }
 
     Ok(events)

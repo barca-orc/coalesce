@@ -34,8 +34,14 @@ pub async fn failure_pipeline_from_depot_run(
         .map(|l| l.text)
         .unwrap_or_default();
     let observed = observed_from_depot_jobs(&jobs, &log_text);
-    let case = blame_case_for_batch(github, engine.snapshot(), batch, &observed)
-        .await
+    let case = blame_case_for_batch(
+        github,
+        engine.snapshot(),
+        batch,
+        &observed,
+        Some(workspace),
+    )
+    .await
         .map_err(|e| {
             FailurePipelineError::Io(std::io::Error::new(
                 std::io::ErrorKind::Other,

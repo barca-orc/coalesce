@@ -1,39 +1,27 @@
 //! Build [`BatchBlameCase`] from engine snapshot + host observations (shadow-run #6).
 
-use coalesce_blame::{BatchBlameCase, ObservedFailures, PullRequestMeta};
-use coalesce_connectors::{GitHubConnector, ObservedCiFailure};
+use crate::failure_attribution::{self, FailureAttributionError};
+use coalesce_blame::BatchBlameCase;
+use coalesce_connectors::ObservedCiFailure;
 use coalesce_effects::{EffectsError, PullRequestPort};
 use coalesce_engine::{BatchId, EngineSnapshot};
-pub async fn blame_case_for_batch(
-    github: &GitHubConnector,
+use std::path::Path;
+
+fn map_attr_err(e: FailureAttributionError) -> EffectsError {
+    match e {
+        FailureAttributionError::Effects(e) => e,
+        FailureAttributionError::Parse(e) => EffectsError::Ci(e.to_string()),
+    }
+}
+
+pub async fn blame_case_for_batch<P: PullRequestPort + ?Sized>(
+    pr_port: &P,
     snapshot: &EngineSnapshot,
     batch: BatchId,
     observed: &ObservedCiFailure,
+    workspace: Option<&Path>,
 ) -> Result<BatchBlameCase, EffectsError> {
-    let batch_row = snapshot
-        .batches
-        .iter()
-        .find(|b| b.id == batch)
-        .ok_or_else(|| EffectsError::Ci(format!("unknown batch {}", batch.0)))?;
-    let arming_order: Vec<u64> = batch_row.pull_requests.iter().map(|p| p.0).collect();
-    let mut prs = Vec::with_capacity(arming_order.len());
-    for pr in &batch_row.pull_requests {
-        let changed = github.changed_files(*pr).await?;
-        prs.push(PullRequestMeta {
-            number: pr.0,
-            title: String::new(),
-            changed_files: changed.paths.clone(),
-        });
-    }
-  Ok(BatchBlameCase {
-        id: format!("live-batch-{}", batch.0),
-        language: String::new(),
-        summary: String::new(),
-        arming_order,
-        prs,
-        observed: ObservedFailures {
-            batch_failed: observed.batch_failed.clone(),
-            ..ObservedFailures::default()
-        },
-    })
+    failure_attribution::build_blame_case_for_batch(pr_port, snapshot, batch, observed, workspace)
+        .await
+        .map_err(map_attr_err)
 }

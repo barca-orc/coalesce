@@ -3,10 +3,8 @@
 
 use clap::{Parser, Subcommand};
 use coalesce_engine::{Engine, EngineConfig, EngineEvent, PullRequestId};
-use coalesce_parser::{ParserRegistry, WorkspaceRoot};
-use coalesce_parser_python::PythonParser;
-use coalesce_parser_rust::RustParser;
-use coalesce_parser_typescript::TypeScriptParser;
+use coalesce_parser::WorkspaceRoot;
+use coalesce_runner::parser_registry::default_registry;
 use coalesce_runner::{host_sync, replay, run_loop, state_store};
 use host_sync::sync_host as sync_host_view;
 use replay::scoreboard_from_store;
@@ -195,10 +193,3 @@ fn main() {
     }
 }
 
-fn default_registry() -> ParserRegistry {
-    let mut registry = ParserRegistry::new();
-    registry.register(Box::new(RustParser));
-    registry.register(Box::new(PythonParser));
-    registry.register(Box::new(TypeScriptParser));
-    registry
-}

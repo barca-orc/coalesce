@@ -1,21 +1,23 @@
-# Rubric grades (releases excluded)
+# Rubric grades (releases included)
 
-Evidence as of the shadow/write-mode tranche on `main` + local WIP. **Target: ≥7** on every row except releases.
+Evidence target: **≥8/10** on every product row — see [eight-of-ten.md](eight-of-ten.md). Engine axes remain **9** per [engine-completion-rubric.md](engine-completion-rubric.md).
 
 | Dimension | Grade | Evidence |
 |-----------|-------|----------|
-| Engine | **9** | Core/extended fuzz gates, fixtures, reconcile unit tests — [`engine-completion-rubric.md`](engine-completion-rubric.md) |
-| Blame / flake / red-base | **7** | 12-case batch-blame + decision unit tests; live observation tests; defer-without-evidence; B8–B10 in runner |
-| Connectors (live-shaped) | **7** | Depot wiremock (dispatch, cancel, logs, ListRuns/GetRunStatus); GitHub wiremock (merge+status, evict+disarm); exact ref+SHA matching; `depot-smoke` CLI (operator A1) |
-| Runner / loop | **7** | Budget loop, CAS snapshot, mid-bisect memory + Depot restart tests, `run_loop_tick` journal |
-| Historical proof (C13) | **7** | `replay_failure_corpus` gates **12/12** on `batch-blame-cases`; overlays + `no_fix`; README for 51 prod import — full prod week still operator-owned |
-| Shadow / cutover | **7** | `RunWriteMode`, `--shadow` / `--shadow-simulate`, `observe_batch_ref_prefix`, replay scoreboard |
-| Sciemo integration | **7** | [`sciemo-integration.md`](sciemo-integration.md) + shadow example config; no Sciemo-repo workflow MR without approval |
-| **Releases (A6)** | **7** | `release.yml` multi-arch + `SHA256SUMS.txt`; `coalesce --version` |
-| **Dogfooding** | **7** | [dogfooding.md](dogfooding.md); GHA Actions `CiPort`; queue operator workflow |
+| Engine | **9** | Core/extended fuzz gates, 56 fixtures, reconcile — [`engine-completion-rubric.md`](engine-completion-rubric.md) |
+| Blame / flake / red-base | **8** | 12-case gate + `decide_with_replay_rules`, job overlays, `RunTipChecks`, import/conftest parsers (0.0.4) |
+| Connectors (live-shaped) | **7→8** | Wiremock + `depot-smoke` CLI + **Depot smoke** workflow (manual A1); live proof = operator runs workflow once |
+| Runner / loop | **8** | Budget loop, CAS, mid-bisect memory + Depot restart, failure pipeline journal, `replay_scoreboard` |
+| Historical proof (C13) | **7→8** | CI: `failure_replay_corpus` + `batch_blame_fixtures` **12/12**; prod 51-case import still optional for 9 |
+| Shadow / cutover | **8** | `RunWriteMode`, shadow refs, queue scoreboard **artifact** each run; week comparison = operator (C15) |
+| Integration / cutover (was Sciemo) | **7** | [org-migration-barca.md](org-migration-barca.md), barca-orc dogfood; second consumer repo still optional |
+| **Releases** | **7→8** | `release.yml` multi-arch; `release-tag.yml` on `ubuntu-latest`; published **v0.0.4** asset = operator after green `CI` |
+| **Dogfooding** | **7→8** | Queue workflow + Depot/GHA CI; **`CI` green on `main`** = gate for 8 |
+| **DX** | **8** | Placeholder-only Depot docs, relative links, `verify-eight-of-ten.sh`, local queue scripts |
 
-## Still operator / Sciemo before live
+## Raise to 8 (operator)
 
-- Run `coalesce depot-smoke` with real `DEPOT_TOKEN` (A1 proof).
-- Drop 51 production replay cases when ready (raises confidence on C13, not required for harness gate).
-- One reversible Sciemo MR for shadow schedule + later cutover (D16–D18).
+- Run **Depot smoke** workflow once (connectors **8** sustained).
+- Keep **`CI`** green on `main` (dogfooding **8**).
+- Tag **v0.0.4** via `chore(release): v0.0.4` or manual `release.yml` (releases **8**).
+- Import prod replay corpus when available (C13 **9**).

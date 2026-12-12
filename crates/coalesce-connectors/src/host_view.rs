@@ -9,7 +9,7 @@ use crate::github::{GitHubConfig, GitHubConnector};
 use coalesce_effects::EffectsError;
 use coalesce_effects::{CiLogPort, CiRunId};
 use coalesce_engine::reconcile::{HostBatchRun, HostReconcileView, HostSuiteState};
-use coalesce_engine::{BatchId, BatchStatus, EngineSnapshot, PullRequestId, Revision};
+use coalesce_engine::{BatchId, BatchStatus, EngineSnapshot, Revision};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -177,7 +177,7 @@ pub async fn depot_batch_runs_for_snapshot(
             BatchStatus::Testing { revision } => Some(revision.clone()),
             _ => None,
         };
-        let pull_requests: Vec<PullRequestId> = batch_row.pull_requests.iter().copied().collect();
+        let pull_requests = batch_row.pull_requests.clone();
         let depot_run_id = resolve_depot_run_id(
             batch_row.id.0,
             revision.as_ref(),
@@ -269,7 +269,7 @@ pub async fn github_actions_batch_runs_for_snapshot(
             BatchStatus::Testing { revision } => Some(revision.clone()),
             _ => None,
         };
-        let pull_requests: Vec<PullRequestId> = batch_row.pull_requests.iter().copied().collect();
+        let pull_requests = batch_row.pull_requests.clone();
         let depot_run_id = journal_hints
             .iter()
             .find(|h| h.batch == batch_row.id.0)

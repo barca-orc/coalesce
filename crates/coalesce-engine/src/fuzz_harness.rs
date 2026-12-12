@@ -151,10 +151,12 @@ fn build_extra_todos(rng: &mut Rng, n: u64) -> Vec<Todo> {
 fn params_from_seed(seed: u64, nbad_pct: usize, profile: FuzzProfile) -> (FuzzParams, Rng) {
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let n = 2 + rng.below(5) as u64;
-    let mut cfg = EngineConfig::default();
-    cfg.solo_unknown_tip_validation = false;
-    cfg.max_batch_size = 1 + rng.below(3);
-    cfg.max_parallel_batches = 1 + rng.below(3);
+    let mut cfg = EngineConfig {
+        solo_unknown_tip_validation: false,
+        max_batch_size: 1 + rng.below(3),
+        max_parallel_batches: 1 + rng.below(3),
+        ..EngineConfig::default()
+    };
     if profile == FuzzProfile::Extended && rng.chance(40) {
         cfg.pending_failure_depth = 1;
     }
@@ -905,10 +907,8 @@ impl FuzzRun {
             }
             EngineCommand::RunCi { batch, .. } => {
                 let first_ci = self.ci_run.insert(batch.0);
-                if !first_ci {
-                    if self.ci_finished.contains(&batch.0) {
-                        self.violations.push(format!("dup RunCi {}", batch.0));
-                    }
+                if !first_ci && self.ci_finished.contains(&batch.0) {
+                    self.violations.push(format!("dup RunCi {}", batch.0));
                 }
                 self.push_todo_unique(Todo::Ci(batch.0));
                 if self.params.profile == FuzzProfile::Extended && first_ci && self.rng.chance(15) {

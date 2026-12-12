@@ -433,7 +433,7 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
             .unwrap_or_default();
         return EngineEvent::TipValidationComplete {
             batch: coalesce_engine::BatchId(
-                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32
             ),
             batch_failed,
             tip_failed,

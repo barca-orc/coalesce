@@ -14,10 +14,6 @@ pub fn parse_gha_ci_run_id(run: &str) -> Option<u64> {
     run.strip_prefix(GHA_RUN_PREFIX)?.parse().ok()
 }
 
-pub fn gha_run_storage_id(run_id: u64) -> String {
-    gha_ci_run_id(run_id)
-}
-
 /// Poll check runs on a commit until all complete or timeout.
 pub async fn poll_checks_for_sha(
     client: &GitHubClient,

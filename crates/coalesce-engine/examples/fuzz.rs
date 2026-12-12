@@ -38,9 +38,11 @@ enum Todo {
 fn run(seed: u64, nbad_pct: usize, verbose: bool) -> Vec<String> {
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let n = 2 + rng.below(5) as u64;
-    let mut cfg = EngineConfig::default();
-    cfg.max_batch_size = 1 + rng.below(3);
-    cfg.max_parallel_batches = 1 + rng.below(3);
+    let cfg = EngineConfig {
+        max_batch_size: 1 + rng.below(3),
+        max_parallel_batches: 1 + rng.below(3),
+        ..EngineConfig::default()
+    };
     let hdr = format!(
         "seed={seed} n={n} size={} par={}",
         cfg.max_batch_size, cfg.max_parallel_batches

@@ -364,6 +364,7 @@ impl GitHubClient {
         #[derive(Deserialize)]
         struct RunRow {
             id: u64,
+            #[allow(dead_code)]
             status: String,
         }
         let path = format!("/actions/runs?branch={branch}&per_page=5&event=workflow_dispatch");

@@ -18,15 +18,10 @@ pub enum StateStoreError {
     StaleSnapshot { expected: u64, found: u64 },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SnapshotMeta {
+    #[serde(default)]
     generation: u64,
-}
-
-impl Default for SnapshotMeta {
-    fn default() -> Self {
-        Self { generation: 0 }
-    }
 }
 
 /// Snapshot plus monotonic store generation for compare-and-swap saves.
@@ -89,10 +84,11 @@ impl StateStore {
         let lock_path = self.dir.join("snapshot.lock");
         let lock = OpenOptions::new()
             .create(true)
+            .truncate(true)
             .write(true)
             .open(&lock_path)?;
         #[cfg(unix)]
-        fs2::FileExt::lock_exclusive(&lock).map_err(|e| StateStoreError::Io(e.into()))?;
+        fs2::FileExt::lock_exclusive(&lock).map_err(StateStoreError::Io)?;
         let out = f(&lock);
         #[cfg(unix)]
         let _ = fs2::FileExt::unlock(&lock);

@@ -33,10 +33,12 @@ fn is_failed(status: &str) -> bool {
 pub fn merge_job_observations(observed: &mut ObservedFailures, file: &JobObservationFile) {
     let mut develop = observed.develop_failed.clone();
     for job in &file.jobs {
-        if is_failed(&job.batch) && is_failed(&job.tip) && !job.name.is_empty() {
-            if !develop.contains(&job.name) {
-                develop.push(job.name.clone());
-            }
+        if is_failed(&job.batch)
+            && is_failed(&job.tip)
+            && !job.name.is_empty()
+            && !develop.contains(&job.name)
+        {
+            develop.push(job.name.clone());
         }
     }
     for t in &file.tip_failed_tests {
@@ -96,8 +98,10 @@ mod tests {
             }],
             tip_failed_tests: vec![],
         };
-        let mut obs = ObservedFailures::default();
-        obs.batch_failed = vec!["tests/test_a.py::test_a".into()];
+        let mut obs = ObservedFailures {
+            batch_failed: vec!["tests/test_a.py::test_a".into()],
+            ..ObservedFailures::default()
+        };
         merge_job_observations(&mut obs, &file);
         assert!(obs
             .develop_failed

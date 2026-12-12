@@ -132,10 +132,11 @@ pub fn reconcile_to_events(
             }
         }
         for item in &snap.queue {
-            if merged.contains(&item.pr) && !matches!(item.status, QueueItemStatus::Merged) {
-                if !snap.land_merge_pending.contains(&item.pr) {
-                    events.push(EngineEvent::MergeSucceeded { pr: item.pr });
-                }
+            if merged.contains(&item.pr)
+                && !matches!(item.status, QueueItemStatus::Merged)
+                && !snap.land_merge_pending.contains(&item.pr)
+            {
+                events.push(EngineEvent::MergeSucceeded { pr: item.pr });
             }
         }
     }
@@ -311,9 +312,10 @@ mod tests {
 
     #[test]
     fn stale_snapshot_merge_acks_from_host_merged() {
-        let mut cfg = EngineConfig::default();
-        cfg.max_batch_size = 2;
-        let mut engine = Engine::new(cfg);
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 2,
+            ..EngineConfig::default()
+        });
         enqueue(1, &mut engine);
         enqueue(2, &mut engine);
         engine
@@ -361,9 +363,10 @@ mod tests {
 
     #[test]
     fn suite_passed_emits_batch_ci_passed() {
-        let mut cfg = EngineConfig::default();
-        cfg.max_batch_size = 1;
-        let mut engine = Engine::new(cfg);
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
         enqueue(1, &mut engine);
         engine
             .step(EngineEvent::BatchRevisionReady {
@@ -394,9 +397,10 @@ mod tests {
 
     #[test]
     fn restart_mid_bisect_applies_failed_suite() {
-        let mut cfg = EngineConfig::default();
-        cfg.max_batch_size = 2;
-        let mut engine = Engine::new(cfg);
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 2,
+            ..EngineConfig::default()
+        });
         enqueue(10, &mut engine);
         enqueue(11, &mut engine);
         engine

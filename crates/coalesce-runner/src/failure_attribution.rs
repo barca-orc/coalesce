@@ -40,8 +40,7 @@ pub async fn build_blame_case_for_batch<P: PullRequestPort + ?Sized>(
         })?;
     let arming_order: Vec<u64> = batch_row.pull_requests.iter().map(|p| p.0).collect();
     let language = workspace
-        .map(|w| infer_blame_language(&WorkspaceRoot(w.to_path_buf())))
-        .flatten()
+        .and_then(|w| infer_blame_language(&WorkspaceRoot(w.to_path_buf())))
         .unwrap_or_default();
     let mut prs = Vec::with_capacity(arming_order.len());
     for pr in &batch_row.pull_requests {
@@ -115,7 +114,7 @@ pub async fn attribution_bundle_for_batch<P: PullRequestPort + ?Sized>(
         suspect_prs,
         file_owner,
         import_implicated,
-        ci_log: RawCiLog::from_str(log_text),
+        ci_log: RawCiLog::from_text(log_text),
         log_evidence_config: coalesce_blame::LogEvidenceConfig::default(),
     };
     Ok(Some(build_failure_attribution(&input)))

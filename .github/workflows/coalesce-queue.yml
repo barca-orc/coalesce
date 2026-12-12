@@ -91,4 +91,14 @@ jobs:
             ${{ steps.mode.outputs.args }}
 
       - name: Replay scoreboard
-        run: ./target/release/coalesce replay --state-dir .coalesce
+        id: scoreboard
+        run: |
+          ./target/release/coalesce replay --state-dir .coalesce | tee .coalesce/scoreboard.json
+
+      - name: Upload shadow scoreboard (C15)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coalesce-scoreboard-${{ github.run_id }}
+          path: .coalesce/scoreboard.json
+          if-no-files-found: ignore

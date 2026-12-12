@@ -130,7 +130,7 @@ impl CiLogPort for MemoryConnector {
             .logs_by_run
             .get(&run.0)
             .cloned()
-            .map(RawCiLog::from_str)
+            .map(RawCiLog::from_text)
             .ok_or_else(|| EffectsError::Ci(format!("no log for run {}", run.0)))
     }
 
@@ -140,7 +140,7 @@ impl CiLogPort for MemoryConnector {
             .logs_by_batch
             .get(&batch.0)
             .cloned()
-            .map(RawCiLog::from_str)
+            .map(RawCiLog::from_text)
             .ok_or_else(|| EffectsError::Ci(format!("no log for batch {}", batch.0)))
     }
 }

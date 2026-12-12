@@ -83,9 +83,10 @@ pub fn analyze_failure_from_evidence(
         FailureCauseTag::OwnFailure
     } else if implicated.len() == 1 && solo_on_tip_lists_failure(case, implicated[0], failed) {
         FailureCauseTag::StaleBase
-    } else if implicated.len() == 1 && case.arming_order.len() > 1 {
-        FailureCauseTag::PrPair
-    } else if implicated.len() >= 2 || implicated.is_empty() {
+    } else if (implicated.len() == 1 && case.arming_order.len() > 1)
+        || implicated.len() >= 2
+        || implicated.is_empty()
+    {
         FailureCauseTag::PrPair
     } else {
         FailureCauseTag::OwnFailure

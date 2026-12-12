@@ -26,10 +26,7 @@ pub async fn failure_pipeline_from_depot_run(
         .per_job_results(&run)
         .await
         .map_err(|e: EffectsError| {
-            FailurePipelineError::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                e.to_string(),
-            ))
+            FailurePipelineError::Io(std::io::Error::other(e.to_string()))
         })?;
     let log_text = depot
         .fetch_run_log(&run)
@@ -46,11 +43,6 @@ pub async fn failure_pipeline_from_depot_run(
         Some(workspace),
     )
     .await
-    .map_err(|e| {
-        FailurePipelineError::Io(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            e.to_string(),
-        ))
-    })?;
+    .map_err(|e| FailurePipelineError::Io(std::io::Error::other(e.to_string())))?;
     run_failure_pipeline_on_case(workspace, case)
 }

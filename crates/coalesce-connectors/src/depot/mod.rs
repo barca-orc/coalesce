@@ -109,7 +109,7 @@ impl CiLogPort for DepotConnector {
             .or_else(|| status.workflows.iter().flat_map(|w| w.jobs.iter()).next())
             .ok_or_else(|| EffectsError::Ci("no jobs on Depot run".into()))?;
         let text = self.client.job_attempt_logs(&job.job_id).await?;
-        Ok(RawCiLog::from_str(text))
+        Ok(RawCiLog::from_text(text))
     }
 
     async fn fetch_batch_log(&self, _batch: BatchId) -> Result<RawCiLog, EffectsError> {

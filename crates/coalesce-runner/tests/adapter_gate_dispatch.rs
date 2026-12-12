@@ -11,9 +11,10 @@ use coalesce_runner::write_mode::RunWriteMode;
 
 #[tokio::test]
 async fn start_batch_deferred_until_merge_ack() {
-    let mut cfg = EngineConfig::default();
-    cfg.max_batch_size = 1;
-    let mut engine = Engine::new(cfg);
+    let mut engine = Engine::new(EngineConfig {
+        max_batch_size: 1,
+        ..EngineConfig::default()
+    });
     engine
         .step(EngineEvent::Enqueue {
             pr: PullRequestId(1),

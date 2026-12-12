@@ -1157,9 +1157,7 @@ impl Engine {
                 replanned_bisect = true;
             }
         }
-        if !replanned_bisect {
-            self.continue_bisect_queue(commands);
-        } else if !self.inner.bisect_segments.is_empty() {
+        if !replanned_bisect || !self.inner.bisect_segments.is_empty() {
             self.continue_bisect_queue(commands);
         }
         if is_probe && !self.bisect_probe_in_active_session(&prs) {
@@ -1586,6 +1584,7 @@ impl Engine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_batch_failure_resolution(
         &mut self,
         batch: Option<BatchId>,
@@ -1619,6 +1618,7 @@ impl Engine {
         self.apply_batch_failure_action(batch, action, prs, reason, kind, belief, commands)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_batch_failure_action(
         &mut self,
         batch: Option<BatchId>,
@@ -1992,7 +1992,7 @@ impl Engine {
                     && Self::batch_references_pr(b, pr)
                     && matches!(
                         b.status,
-                        BatchStatus::Forming { .. }
+                        BatchStatus::Forming
                             | BatchStatus::Testing { .. }
                             | BatchStatus::Passed { .. }
                     )
@@ -2037,7 +2037,7 @@ impl Engine {
                     && b.pull_requests.contains(&pr)
                     && matches!(
                         b.status,
-                        BatchStatus::Forming { .. }
+                        BatchStatus::Forming
                             | BatchStatus::Testing { .. }
                             | BatchStatus::Passed { .. }
                     )

@@ -25,6 +25,7 @@ pub type HostDispatcher = CommandDispatcher<GitHubConnector, DepotConnector, Git
 pub type GitHubActionsDispatcher =
     CommandDispatcher<GitHubConnector, GitHubConnector, GitHubConnector>;
 
+#[allow(clippy::large_enum_variant)]
 pub enum HostDispatcherKind {
     Depot(HostDispatcher),
     Actions(GitHubActionsDispatcher),
@@ -151,6 +152,7 @@ async fn ci_observed_failure(
 }
 
 /// One same-tree CI redispatch after failure (checklist B8).
+#[allow(clippy::too_many_arguments)]
 async fn maybe_redispatch_for_flake(
     store: &StateStore,
     ci: &HostCi<'_>,
@@ -199,6 +201,7 @@ async fn maybe_redispatch_for_flake(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn maybe_analyze_depot_failure(
     store: &StateStore,
     github: &GitHubConnector,
@@ -233,6 +236,7 @@ async fn maybe_analyze_depot_failure(
 }
 
 /// Run `RunCi` through Depot so we can journal the run id for log/blame follow-up.
+#[allow(clippy::too_many_arguments)]
 async fn dispatch_run_ci(
     store: &StateStore,
     github: &GitHubConnector,

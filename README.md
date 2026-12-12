@@ -44,7 +44,7 @@ cargo run -p coalesce-runner -- simulate-enqueue --pr 1
 
 Tagged builds (`v0.1.0`, …): see [docs/releases.md](docs/releases.md) for the GitHub Actions workflow (multi-platform `coalesce` + `SHA256SUMS.txt`).
 
-This repo dogfoods coalesce as its merge queue — [docs/merge-queue-on-coalesce.md](docs/merge-queue-on-coalesce.md) (the **barca** app repo does not use coalesce). Hosted in **[barca-orc](https://github.com/barca-orc/coalesce)**; Depot org setup: [docs/depot-barca-org.md](docs/depot-barca-org.md).
+This repo dogfoods coalesce as its merge queue — [docs/merge-queue-on-coalesce.md](docs/merge-queue-on-coalesce.md) (the **barca** app repo does not use coalesce). Hosted in **[barca-orc](https://github.com/barca-orc/coalesce)**; Depot setup: [docs/depot-barca-org.md](docs/depot-barca-org.md). **Quality bar:** [docs/eight-of-ten.md](docs/eight-of-ten.md) (`./scripts/verify-eight-of-ten.sh`).
 
 ## Test fixtures (next step)
 

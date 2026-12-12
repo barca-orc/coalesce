@@ -23,3 +23,11 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      - name: failure replay gate (C13 harness)
+        run: |
+          cargo test -p coalesce-runner --test failure_replay_corpus
+          cargo test -p coalesce-blame --test batch_blame_fixtures
+      - name: engine fuzz gates
+        run: |
+          cargo test -p coalesce-engine --test fuzz_simulator fuzz_hardening_gate_3000
+          cargo test -p coalesce-engine --test fuzz_simulator fuzz_extended_event_gate_1000

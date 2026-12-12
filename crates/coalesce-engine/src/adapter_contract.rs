@@ -56,9 +56,10 @@ mod tests {
 
     #[test]
     fn start_batch_blocked_while_land_pending() {
-        let mut cfg = EngineConfig::default();
-        cfg.max_batch_size = 1;
-        let mut engine = Engine::new(cfg);
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
         engine
             .step(EngineEvent::Enqueue {
                 pr: PullRequestId(1),

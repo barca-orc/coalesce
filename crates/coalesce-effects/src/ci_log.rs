@@ -14,7 +14,7 @@ pub struct RawCiLog {
 }
 
 impl RawCiLog {
-    pub fn from_str(text: impl Into<String>) -> Self {
+    pub fn from_text(text: impl Into<String>) -> Self {
         Self { text: text.into() }
     }
 }

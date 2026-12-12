@@ -41,9 +41,10 @@ fn enqueue_host(pr: u64, host: &mut HostRuntime) {
 
 #[test]
 fn host_restart_replays_land_acks_after_snapshot() {
-    let mut cfg = EngineConfig::default();
-    cfg.max_batch_size = 2;
-    let mut engine = Engine::new(cfg);
+    let mut engine = Engine::new(EngineConfig {
+        max_batch_size: 2,
+        ..EngineConfig::default()
+    });
     enqueue(1, &mut engine);
     enqueue(2, &mut engine);
     engine
@@ -80,9 +81,10 @@ fn host_restart_replays_land_acks_after_snapshot() {
 
 #[test]
 fn host_adapter_defers_start_batch_while_land_merge_pending() {
-    let mut cfg = EngineConfig::default();
-    cfg.max_batch_size = 1;
-    let mut host = HostRuntime::new(Engine::new(cfg));
+    let mut host = HostRuntime::new(Engine::new(EngineConfig {
+        max_batch_size: 1,
+        ..EngineConfig::default()
+    }));
     host.step(EngineEvent::Enqueue {
         pr: PullRequestId(1),
         priority: 0,
@@ -119,10 +121,11 @@ fn host_adapter_defers_start_batch_while_land_merge_pending() {
 
 #[test]
 fn engine_defers_start_batch_until_land_acks() {
-    let mut cfg = EngineConfig::default();
-    cfg.max_batch_size = 1;
-    cfg.max_parallel_batches = 2;
-    let mut host = HostRuntime::new(Engine::new(cfg));
+    let mut host = HostRuntime::new(Engine::new(EngineConfig {
+        max_batch_size: 1,
+        max_parallel_batches: 2,
+        ..EngineConfig::default()
+    }));
     enqueue_host(1, &mut host);
     host.step(EngineEvent::BatchRevisionReady {
         batch: BatchId(0),

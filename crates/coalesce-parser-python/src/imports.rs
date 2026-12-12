@@ -261,9 +261,9 @@ fn relative_parent_module(relative_file: &Path, level: u32, module: &str) -> Str
             }
         }
         if let Some(stem) = dir.file_name().and_then(|s| s.to_str()) {
-            if stem != "" && !dotted.is_empty() {
+            if !stem.is_empty() && !dotted.is_empty() {
                 dotted = format!("{stem}.{dotted}");
-            } else if stem != "" {
+            } else if !stem.is_empty() {
                 dotted = stem.to_string();
             }
         }

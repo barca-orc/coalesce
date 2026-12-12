@@ -252,7 +252,7 @@ fn main() {
                                         })?;
                                 }
                                 load_host_file(&hp)
-                                    .map_err(|e| coalesce_runner::run_loop::RunLoopError::State(e))
+                                    .map_err(coalesce_runner::run_loop::RunLoopError::State)
                             }
                         },
                     ))

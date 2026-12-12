@@ -59,9 +59,10 @@ async fn memory_connector_drains_start_batch_through_passed_ci() {
 
 #[tokio::test]
 async fn mid_bisect_checkpoint_dispatches_run_ci_via_memory() {
-    let mut cfg = EngineConfig::default();
-    cfg.max_batch_size = 2;
-    let mut engine = Engine::new(cfg);
+    let mut engine = Engine::new(EngineConfig {
+        max_batch_size: 2,
+        ..EngineConfig::default()
+    });
     for pr in [1u64, 2] {
         engine
             .step(EngineEvent::Enqueue {

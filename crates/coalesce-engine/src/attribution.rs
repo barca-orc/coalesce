@@ -45,6 +45,7 @@ pub fn plan_action_to_batch_failure(action: AttributionAction) -> BatchFailureAc
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_batch_failure_with_attribution(
     pull_requests: &[PullRequestId],
     reason: &str,

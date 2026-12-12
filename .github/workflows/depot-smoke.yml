@@ -1,0 +1,50 @@
+# Manual A1 proof: live Depot dispatch on a throwaway ref (production-readiness A1).
+name: Depot smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      git_ref:
+        description: "Git ref for depot ci run (e.g. main)"
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Require Depot secrets
+        run: |
+          if [ -z "${{ secrets.DEPOT_TOKEN }}" ] || [ -z "${{ secrets.DEPOT_PROJECT_ID }}" ]; then
+            echo "::error::Set DEPOT_TOKEN and DEPOT_PROJECT_ID repo secrets"
+            exit 1
+          fi
+      - name: Build coalesce
+        run: cargo build --release -p coalesce-runner
+      - name: Depot config
+        env:
+          DEPOT_PROJECT_ID: ${{ secrets.DEPOT_PROJECT_ID }}
+        run: |
+          mkdir -p config
+          cat > config/coalesce.depot.json <<EOF
+          {
+            "project_id": "${DEPOT_PROJECT_ID}",
+            "owner": "barca-orc",
+            "repo": "coalesce",
+            "workflow_path": "pr-checks.yml"
+          }
+          EOF
+      - name: depot-smoke
+        env:
+          DEPOT_TOKEN: ${{ secrets.DEPOT_TOKEN }}
+        run: |
+          ./target/release/coalesce depot-smoke \
+            --depot-config config/coalesce.depot.json \
+            --git-ref "${{ inputs.git_ref }}"

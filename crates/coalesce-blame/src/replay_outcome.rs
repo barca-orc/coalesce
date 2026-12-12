@@ -235,11 +235,7 @@ fn filter_import_only_rejects(
         }
     }
     if allowed.len() < decision.reject.len() {
-        decision.reject = decision
-            .reject
-            .into_iter()
-            .filter(|p| allowed.contains(p))
-            .collect();
+        decision.reject.retain(|p| allowed.contains(p));
         decision.land = case
             .arming_order
             .iter()

@@ -913,7 +913,10 @@ impl Engine {
             .find(|b| b.id == batch)
             .is_some_and(|b| b.is_bisect_probe);
         let mut replanned_bisect = false;
-        if is_probe && self.inner.bisect.session.is_some() {
+        if is_probe
+            && self.inner.bisect.session.is_some()
+            && self.bisect_probe_in_active_session(&prs)
+        {
             let use_score_replan = {
                 let session = self.inner.bisect.session.as_mut().unwrap();
                 let probe_ids: Vec<u64> = prs.iter().map(|p| p.0).collect();
@@ -922,8 +925,8 @@ impl Engine {
             };
             if use_score_replan {
                 let (action, plan_reason, plan_kind, belief) = {
+                    self.clear_bisect_segments();
                     let session = self.inner.bisect.session.as_mut().unwrap();
-                    self.inner.bisect_segments.clear();
                     let plan_reason = session.reason.clone();
                     let plan_kind = session.kind;
                     let action = replan_after_probe_pass(
@@ -1248,7 +1251,10 @@ impl Engine {
             return Ok(());
         }
 
-        if is_probe {
+        if is_probe
+            && self.inner.bisect.session.is_some()
+            && self.bisect_probe_in_active_session(&prs)
+        {
             if let Some(session) = self.inner.bisect.session.as_mut() {
                 let probe_ids: Vec<u64> = prs.iter().map(|p| p.0).collect();
                 session.belief = observe_probe_fail(&session.belief, &probe_ids);
@@ -1335,7 +1341,7 @@ impl Engine {
         match action {
             BatchFailureAction::Evict(evictions) => {
                 if self.inner.bisect.session.is_none() {
-                    self.inner.bisect_segments.clear();
+                    self.clear_bisect_segments();
                 }
                 let any = !evictions.is_empty();
                 for (pr, eviction_reason) in evictions {
@@ -1348,8 +1354,10 @@ impl Engine {
                     }
                 }
                 self.record_batch_failure_outcome(any);
-                self.inner.bisect.clear_session();
-                self.continue_bisect_queue(commands);
+                if self.bisect_probe_in_active_session(prs) {
+                    self.inner.bisect.clear_session();
+                    self.continue_bisect_queue(commands);
+                }
             }
             BatchFailureAction::FavorHead { head, evictions } => {
                 let evicted_any = !evictions.is_empty();
@@ -1369,6 +1377,7 @@ impl Engine {
                 self.inner.bisect.clear_session();
             }
             BatchFailureAction::Bisect { probe, defer } => {
+                let batch_in_active_session = self.bisect_probe_in_active_session(prs);
                 if self.inner.bisect.session.is_none() {
                     self.inner
                         .bisect
@@ -1377,15 +1386,47 @@ impl Engine {
                 for segment in &defer {
                     for pr in segment {
                         if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
-                            item.status = QueueItemStatus::BisectHeld;
+                            if batch_in_active_session {
+                                item.status = QueueItemStatus::BisectHeld;
+                            } else if !matches!(
+                                item.status,
+                                QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                            ) {
+                                item.status = QueueItemStatus::Pending;
+                            }
                         }
                     }
-                    self.inner.bisect_segments.push_back(segment.clone());
+                    if batch_in_active_session {
+                        self.inner.bisect_segments.push_back(segment.clone());
+                    }
                 }
                 self.start_probe_batch(probe, commands);
             }
         }
         Ok(())
+    }
+
+    fn bisect_probe_in_active_session(&self, prs: &[PullRequestId]) -> bool {
+        self.inner.bisect.session.as_ref().is_none_or(|session| {
+            prs.iter().all(|p| session.original_prs.contains(p))
+        })
+    }
+
+    fn release_bisect_holds_in_segments(&mut self) {
+        for segment in &self.inner.bisect_segments {
+            for pr in segment {
+                if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
+                    if matches!(item.status, QueueItemStatus::BisectHeld) {
+                        item.status = QueueItemStatus::Pending;
+                    }
+                }
+            }
+        }
+    }
+
+    fn clear_bisect_segments(&mut self) {
+        self.release_bisect_holds_in_segments();
+        self.inner.bisect_segments.clear();
     }
 
     fn continue_bisect_queue(&mut self, commands: &mut Vec<EngineCommand>) {
@@ -1664,9 +1705,12 @@ impl Engine {
         }
         let mut promoted = false;
         for item in &mut self.inner.queue {
-            if item.status == QueueItemStatus::ReadyToMerge {
-                item.status = QueueItemStatus::Pending;
-                promoted = true;
+            match item.status {
+                QueueItemStatus::ReadyToMerge | QueueItemStatus::BisectHeld => {
+                    item.status = QueueItemStatus::Pending;
+                    promoted = true;
+                }
+                _ => {}
             }
         }
         if promoted {

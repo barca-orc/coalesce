@@ -215,7 +215,7 @@ pub fn run_fuzz(seed: u64, nbad_pct: usize) -> Vec<String> {
 
 #[test]
 fn fuzz_regression_seeds_clean() {
-    for seed in [3u64, 10, 11] {
+    for seed in [3u64, 10, 11, 118] {
         for pct in [0usize, 25] {
             let v = run_fuzz(seed, pct);
             let crit = critical_violations(&v);

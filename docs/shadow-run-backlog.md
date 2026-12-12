@@ -5,7 +5,7 @@ Progress: push **one item at a time** to `main`.
 | # | Item | Status |
 |---|------|--------|
 | 1 | Fix double landing (seed 383); harness PR land check + adapter fixture | done |
-| 2 | 3k gate zero failures; honest status docs | |
+| 2 | 3k gate zero failures; honest status docs | done |
 | 3 | Widen random-order fuzz events | |
 | 4 | Reconcile entry point (host view → events) | |
 | 5 | Land-before-tree in types | |

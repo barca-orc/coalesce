@@ -25,7 +25,7 @@ fn fuzz_no_duplicate_pr_land_across_batches() {
 
 #[test]
 fn fuzz_regression_seeds_clean() {
-    for seed in [3u64, 10, 11, 30, 118, 383, 485, 745] {
+    for seed in [3u64, 10, 11, 30, 118, 383, 485, 745, 2088] {
         for pct in [0usize, 25] {
             let crit = critical_violations(run_fuzz(seed, pct));
             assert!(
@@ -60,27 +60,27 @@ fn fuzz_smoke_sample() {
     );
 }
 
-/// Core profile: ≥95% of seeds 1..3000 at bad% 0 and 25 pass all checks (9/10 core + bisect bar).
+/// Core profile: zero failures on seeds 1..3000 at bad% 0 and 25 (shadow-run backlog #2).
 #[test]
 fn fuzz_hardening_gate_3000() {
-    const MIN_PASS_RATE: f64 = 0.95;
     let total = 3000usize * 2;
     let mut failing = 0usize;
+    let mut first: Option<(u64, usize, Vec<String>)> = None;
     for seed in 1..=3000u64 {
         for pct in [0usize, 25] {
-            if !critical_violations(run_fuzz(seed, pct)).is_empty() {
+            let crit = critical_violations(run_fuzz(seed, pct));
+            if !crit.is_empty() {
                 failing += 1;
+                first.get_or_insert((seed, pct, crit));
             }
         }
     }
-    let pass_rate = (total - failing) as f64 / total as f64;
     assert!(
-        pass_rate >= MIN_PASS_RATE,
-        "fuzz hardening {:.1}% pass ({}/{} fail); need ≥{:.0}%",
-        pass_rate * 100.0,
+        failing == 0,
+        "fuzz hardening {}/{} fail; first: {:?}",
         failing,
         total,
-        MIN_PASS_RATE * 100.0
+        first.as_ref().map(|(s, p, v)| (s, p, v.iter().take(4).collect::<Vec<_>>()))
     );
 }
 

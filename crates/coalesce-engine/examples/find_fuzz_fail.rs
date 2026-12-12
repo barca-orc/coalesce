@@ -22,6 +22,23 @@ fn main() {
                     "  land_merge_pending: {:?}",
                     snap.land_merge_pending.iter().map(|p| p.0).collect::<Vec<_>>()
                 );
+                eprintln!(
+                    "  bisect session: {:?} segs={:?} foreign={:?}",
+                    snap.bisect.session.as_ref().map(|s| &s.original_prs),
+                    snap.bisect_segments,
+                    snap.foreign_bisect_segments
+                );
+                for b in &snap.batches {
+                    if b.is_bisect_probe
+                        && matches!(
+                            b.status,
+                            coalesce_engine::BatchStatus::Forming
+                                | coalesce_engine::BatchStatus::Testing { .. }
+                        )
+                    {
+                        eprintln!("  active probe batch {} {:?}", b.id.0, b.status);
+                    }
+                }
             }
         }
     }

@@ -4,7 +4,7 @@ Tracks the seven dimensions from merge-queue engine readiness reviews. **9/10** 
 
 | Axis | 9/10 bar | Evidence in repo |
 |------|-----------|------------------|
-| Core queue path | ≥95% random-order pass; zero regressions on pinned seeds; no dup commands | `fuzz_hardening_gate_3000` (**95%**), `fuzz_smoke_sample`, `fuzz_regression_seeds_clean` |
+| Core queue path | Zero failures on 3k×2 core fuzz; no duplicate PR lands; pinned regressions clean | `fuzz_hardening_gate_3000` (**100%**), `fuzz_smoke_sample`, `fuzz_regression_seeds_clean`, `fuzz_no_duplicate_pr_land_across_batches` |
 | Failure / bisect | Same gates under core fuzz; overlapping-bisect seeds pinned | Seeds 30, 118, 485, 745; fixtures `bisect_*`, `pending_failure_*` |
 | Scenario breadth | All engine-owned catalog rows (#1–68 engine slice) implemented | `docs/case-coverage.md` (56 fixtures); gaps: adapter-only 🔌 rows |
 | Evidence for breadth | **Extended** random-order fuzz covers control-plane + enqueue variants; gate ≥85% | `fuzz_extended_event_gate_1000` (**57%** floor, target 85%); `FuzzProfile::Extended` + adapter drain in `fuzz_harness` |

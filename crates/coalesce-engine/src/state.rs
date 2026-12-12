@@ -313,6 +313,7 @@ impl Engine {
             self.maybe_start_batch(&mut commands);
         }
         self.drain_ready_to_merge_probes(&mut commands);
+        self.kick_foreign_bisect_if_idle(&mut commands);
         self.resume_primary_bisect_when_foreign_idle(&mut commands);
         self.dispatch_lands(&mut commands);
         self.refresh_land_merge_pending();
@@ -1422,6 +1423,17 @@ impl Engine {
         })
     }
 
+    /// Start a queued foreign bisect segment when no foreign probe is in flight.
+    fn kick_foreign_bisect_if_idle(&mut self, commands: &mut Vec<EngineCommand>) {
+        if self.foreign_bisect_probe_active() {
+            return;
+        }
+        if self.inner.foreign_bisect_segments.is_empty() {
+            return;
+        }
+        self.continue_foreign_bisect_queue(commands);
+    }
+
     /// Primary bisect session can stall while foreign bisect probes run; resume defer queue when foreign is idle.
     fn resume_primary_bisect_when_foreign_idle(&mut self, commands: &mut Vec<EngineCommand>) {
         if self.inner.bisect.session.is_none() {
@@ -2042,12 +2054,9 @@ impl Engine {
         };
         let originals: HashSet<PullRequestId> =
             session.original_prs.iter().copied().collect();
-        if !self.inner.bisect_segments.is_empty() {
-            return true;
-        }
-        if self.inner.queue.iter().any(|q| {
-            matches!(q.status, QueueItemStatus::BisectHeld) && originals.contains(&q.pr)
-        }) {
+        if !self.inner.bisect_segments.is_empty()
+            || !self.inner.foreign_bisect_segments.is_empty()
+        {
             return true;
         }
         self.inner.batches.iter().any(|b| {

@@ -19,7 +19,7 @@ See **[`engine-completion-rubric.md`](engine-completion-rubric.md)** for the 9/1
 | Failure attribution (parallel base defer) | Seed 30 regression + `parallel_stack_failure_defers_until_base_batch_verdict` |
 | Red base (no wrongful evict) | `base_branch_red_*` fixtures |
 | Durability / replay | `all_engine_fixtures_replay_from_midpoint`, `durability_replay`, `fuzz_checkpoint_replay_matches_continuous` |
-| Core property fuzz | `fuzz_smoke_sample` (0 violations, seeds 1..200), `fuzz_hardening_gate_3000` (≥**95%**) |
+| Core property fuzz | `fuzz_smoke_sample` (seeds 1..200), `fuzz_hardening_gate_3000` (**0** failures, seeds 1..3000 × bad% 0/25), `PR landed twice` harness check |
 | Extended event fuzz | `fuzz_extended_event_gate_1000` (≥**57%**, target **85%**) |
 | Host land-ack restart | `host_recovery::host_restart_replays_land_acks_after_snapshot` |
 | Adapter A14 (simulator) | `fuzz_harness` land-in-flight + tested/landing parity |
@@ -32,7 +32,6 @@ See **[`engine-completion-rubric.md`](engine-completion-rubric.md)** for the 9/1
 
 ## Open work toward 9/10 on all axes
 
-1. Raise `fuzz_hardening_gate_3000` to **95%** and fix remaining core seeds.
-2. Raise `fuzz_extended_event_gate_1000` to **85%** (fix extended-interaction bugs; dup `RunCi` / `PendingFailure` stalls).
+1. Raise `fuzz_extended_event_gate_1000` to **85%** (fix extended-interaction bugs; dup `RunCi` / `PendingFailure` stalls).
 3. Implement host recovery loop (checkpoint + command drain + event catch-up).
 4. Optional: engine snapshot field for “land in flight” so adapters can defer `StartBatch` without guessing.

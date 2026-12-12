@@ -1,5 +1,6 @@
 //! Execute [`EngineCommand`]s via [`CommandDispatcher`] and feed resulting events back into the engine.
 
+use crate::adapter_gate::{defer_speculative_tree_if_needed, try_release_deferred};
 use crate::failure_case::blame_case_for_batch;
 use crate::failure_pipeline::{
     journal_failure_pipeline, run_failure_pipeline, run_failure_pipeline_on_case,
@@ -179,11 +180,22 @@ pub async fn drain_command_queue(
     initial: Vec<EngineCommand>,
 ) -> Result<usize, CommandExecError> {
     let mut pending: VecDeque<EngineCommand> = initial.into();
+    let mut deferred_tree: Option<EngineCommand> = None;
     let mut executed = 0usize;
 
-    while let Some(cmd) = pending.pop_front() {
+    loop {
+        if let Some(cmd) = try_release_deferred(&mut deferred_tree, engine) {
+            pending.push_front(cmd);
+        }
+        let Some(cmd) = pending.pop_front() else {
+            break;
+        };
         if opts.dry_run {
             journal_command(store, "command_skipped_dry_run", &cmd)?;
+            continue;
+        }
+        if defer_speculative_tree_if_needed(store, engine, &cmd)? {
+            deferred_tree = Some(cmd);
             continue;
         }
         journal_command(store, "command_dispatched", &cmd)?;
@@ -227,11 +239,22 @@ pub async fn drain_memory_command_queue(
         memory.clone(),
     );
     let mut pending: VecDeque<EngineCommand> = initial.into();
+    let mut deferred_tree: Option<EngineCommand> = None;
     let mut executed = 0usize;
 
-    while let Some(cmd) = pending.pop_front() {
+    loop {
+        if let Some(cmd) = try_release_deferred(&mut deferred_tree, engine) {
+            pending.push_front(cmd);
+        }
+        let Some(cmd) = pending.pop_front() else {
+            break;
+        };
         if opts.dry_run {
             journal_command(store, "command_skipped_dry_run", &cmd)?;
+            continue;
+        }
+        if defer_speculative_tree_if_needed(store, engine, &cmd)? {
+            deferred_tree = Some(cmd);
             continue;
         }
         if let EngineCommand::RunCi { batch, .. } = &cmd {

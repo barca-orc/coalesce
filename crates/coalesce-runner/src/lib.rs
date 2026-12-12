@@ -1,5 +1,6 @@
 //! Library surface for integration tests and embedders.
 
+pub mod adapter_gate;
 pub mod command_exec;
 pub mod decision_apply;
 pub mod failure_case;

@@ -28,7 +28,11 @@ git fetch origin
 
 ## 3. Depot
 
-1. In [Depot](https://depot.dev), add or link the **barca-orc/coalesce** GitHub repo to your project.
+**Depot does not pick up a transferred repo automatically.** You (or an org admin) must:
+
+1. Ensure the [Depot GitHub App](https://github.com/apps/depot) is installed on the **barca-orc** org with access to **coalesce**.
+2. In [Depot](https://depot.dev), attach **barca-orc/coalesce** to a project (or create one) and note the **project id**.
+3. Confirm `.depot/workflows/pr-checks.yml` on `main` matches what Depot expects for that project.
 2. Add `.depot/workflows/pr-checks.yml` (or your workflow path) on `main`.
 3. Org/repo secrets:
    - `DEPOT_TOKEN` — Depot org token (Actions)

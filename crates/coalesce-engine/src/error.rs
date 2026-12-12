@@ -7,6 +7,8 @@ pub enum EngineError {
     UnknownPullRequest(PullRequestId),
     #[error("batch {0} is unknown or already finished")]
     UnknownBatch(BatchId),
+    #[error("batch {0} is not forming")]
+    BatchNotForming(BatchId),
     #[error("invalid transition: {0}")]
     InvalidTransition(String),
 }

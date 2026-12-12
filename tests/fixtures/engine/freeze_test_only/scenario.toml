@@ -1,0 +1,25 @@
+# Catalog #61 — test allowed, merge blocked
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+set_land_freeze = true
+
+[[step]]
+enqueue = 1
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "during-freeze" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+set_land_freeze = false
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"

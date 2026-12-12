@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum QueueItemStatus {
     /// Waiting for a slot in the active batch window.
     Pending,
+    /// Armed but PR-level checks / approval not satisfied (catalog #1).
+    WaitingForPrerequisites,
     /// Waiting for a bisect probe ahead of this PR (not eligible for normal formation).
     BisectHeld,
     /// Part of a batch currently building or under CI.
@@ -47,4 +49,7 @@ pub struct Batch {
     pub id: BatchId,
     pub pull_requests: Vec<PullRequestId>,
     pub status: BatchStatus,
+    /// When true, `fill_forming_batch` must not add more PRs (start already emitted).
+    #[serde(default)]
+    pub formation_closed: bool,
 }

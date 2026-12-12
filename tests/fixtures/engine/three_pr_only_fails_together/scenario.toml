@@ -1,0 +1,46 @@
+# Catalog #37 — gap: binary bisect cannot prove a triple interaction; innocents may merge
+[config]
+max_batch_size = 3
+max_parallel_batches = 1
+batch_failure_policy = "standard"
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+enqueue = 3
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "all-three" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "only all three together", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "probe-1" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "probe-2-3" }
+
+[[step]]
+batch_ci_passed = { batch = 2 }
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+merge_succeeded = 2
+
+[[step]]
+merge_succeeded = 3
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"
+pr_3 = "merged"

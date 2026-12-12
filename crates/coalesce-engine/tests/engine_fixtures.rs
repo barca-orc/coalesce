@@ -44,6 +44,7 @@ struct Expectation {
     pr_status: Vec<(u64, String)>,
     queue_len: Option<usize>,
     integration_deferred: Vec<(u64, bool)>,
+    queue_halted: Option<bool>,
 }
 
 fn parse_policy(value: &str) -> BatchFailurePolicy {
@@ -89,6 +90,10 @@ fn parse_scenario(path: &Path) -> Scenario {
             .get("max_ci_attempts")
             .and_then(|v| v.as_integer())
             .unwrap_or(1) as u32,
+        max_consecutive_batch_failures: config_table
+            .get("max_consecutive_batch_failures")
+            .and_then(|v| v.as_integer())
+            .unwrap_or(0) as u32,
     };
 
     let mut steps = Vec::new();
@@ -105,6 +110,9 @@ fn parse_scenario(path: &Path) -> Scenario {
     for (key, value) in expect_table {
         if key == "queue_len" {
             queue_len = Some(value.as_integer().expect("queue_len") as usize);
+            continue;
+        }
+        if key == "queue_halted" {
             continue;
         }
         if let Some(pr) = key
@@ -125,6 +133,10 @@ fn parse_scenario(path: &Path) -> Scenario {
         pr_status.push((pr, value.as_str().expect("status string").to_owned()));
     }
 
+    let queue_halted = expect_table
+        .get("queue_halted")
+        .and_then(|v| v.as_bool());
+
     Scenario {
         config,
         steps,
@@ -132,6 +144,7 @@ fn parse_scenario(path: &Path) -> Scenario {
             pr_status,
             queue_len,
             integration_deferred,
+            queue_halted,
         },
     }
 }
@@ -143,6 +156,7 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                 pr: PullRequestId(*pr as u64),
                 priority: 0,
                 integration_deferred: false,
+                prerequisites_met: true,
             },
             toml::Value::Table(t) => EngineEvent::Enqueue {
                 pr: PullRequestId(t.get("pr").and_then(|p| p.as_integer()).unwrap() as u64),
@@ -151,12 +165,53 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                     .get("integration_deferred")
                     .and_then(|b| b.as_bool())
                     .unwrap_or(false),
+                prerequisites_met: t
+                    .get("prerequisites_met")
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(true),
             },
             _ => panic!("invalid enqueue step"),
         };
     }
     if table.contains_key("flush_batch_formation") {
         return EngineEvent::FlushBatchFormation;
+    }
+    if table.contains_key("formation_deadline_elapsed") {
+        return EngineEvent::FormationDeadlineElapsed;
+    }
+    if let Some(v) = table.get("batch_tree_conflict") {
+        let t = v.as_table().unwrap();
+        return EngineEvent::BatchTreeConflict {
+            batch: coalesce_engine::BatchId(
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+            ),
+            drop_pr: PullRequestId(
+                t.get("drop_pr").and_then(|p| p.as_integer()).unwrap() as u64,
+            ),
+            reason: t
+                .get("reason")
+                .and_then(|r| r.as_str())
+                .unwrap_or("tree conflict")
+                .to_owned(),
+        };
+    }
+    if let Some(pr) = table.get("prerequisites_met").and_then(|v| v.as_integer()) {
+        return EngineEvent::PrerequisitesMet {
+            pr: PullRequestId(pr as u64),
+        };
+    }
+    if table.contains_key("resume_queue") {
+        return EngineEvent::ResumeQueue;
+    }
+    if let Some(v) = table.get("set_land_freeze") {
+        return EngineEvent::SetLandFreeze {
+            frozen: v.as_bool().unwrap_or(true),
+        };
+    }
+    if let Some(v) = table.get("set_ci_available") {
+        return EngineEvent::SetCiAvailable {
+            available: v.as_bool().unwrap_or(true),
+        };
     }
     if let Some(v) = table.get("dequeue") {
         let t = v.as_table().unwrap();
@@ -232,6 +287,7 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
 fn status_name(status: &QueueItemStatus) -> &'static str {
     match status {
         QueueItemStatus::Pending | QueueItemStatus::BisectHeld => "pending",
+        QueueItemStatus::WaitingForPrerequisites => "waiting_for_prerequisites",
         QueueItemStatus::InBatch { .. } => "in_batch",
         QueueItemStatus::ReadyToMerge => "ready_to_merge",
         QueueItemStatus::Merged => "merged",
@@ -266,6 +322,12 @@ fn run_scenario(path: &Path, scenario: Scenario) {
     }
     if let Some(len) = scenario.expect.queue_len {
         assert_eq!(snapshot.queue.len(), len, "{path:?} queue length mismatch");
+    }
+    if let Some(halted) = scenario.expect.queue_halted {
+        assert_eq!(
+            snapshot.queue_halted, halted,
+            "{path:?} queue_halted mismatch"
+        );
     }
     for (pr, expected) in scenario.expect.integration_deferred {
         let item = snapshot

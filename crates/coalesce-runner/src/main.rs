@@ -54,6 +54,7 @@ fn main() {
                     pr: PullRequestId(pr),
                     priority: 0,
                     integration_deferred: false,
+                    prerequisites_met: true,
                 })
                 .expect("simulate enqueue");
             println!(

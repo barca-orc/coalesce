@@ -11,9 +11,23 @@ pub enum EngineEvent {
         priority: u32,
         #[serde(default)]
         integration_deferred: bool,
+        #[serde(default = "default_true")]
+        prerequisites_met: bool,
+    },
+    /// PR became eligible after checks / approval (catalog #1).
+    PrerequisitesMet {
+        pr: PullRequestId,
     },
     /// Start CI on the current forming batch even if below `max_batch_size`.
     FlushBatchFormation,
+    /// Effects timer fired while waiting for more PRs to fill a batch (catalog #17).
+    FormationDeadlineElapsed,
+    /// Speculative merge tree could not include `drop_pr`; later PR stays queued (catalog #22).
+    BatchTreeConflict {
+        batch: BatchId,
+        drop_pr: PullRequestId,
+        reason: String,
+    },
     Dequeue {
         pr: PullRequestId,
         reason: String,
@@ -43,4 +57,18 @@ pub enum EngineEvent {
     TargetBranchAdvanced {
         revision: Revision,
     },
+    /// Clear halt after repeated batch failures (catalog #48).
+    ResumeQueue,
+    /// When true, batches may test but must not merge (catalog #61).
+    SetLandFreeze {
+        frozen: bool,
+    },
+    /// When false, pause new batches and CI retries (catalog #67).
+    SetCiAvailable {
+        available: bool,
+    },
+}
+
+fn default_true() -> bool {
+    true
 }

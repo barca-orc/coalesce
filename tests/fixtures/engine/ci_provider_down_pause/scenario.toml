@@ -1,0 +1,25 @@
+# Catalog #67 — CI down: no new batches; PR stays pending
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+
+[[step]]
+set_ci_available = false
+
+[[step]]
+enqueue = 1
+
+[[step]]
+set_ci_available = true
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "after-ci-up" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"

@@ -1,0 +1,36 @@
+# Catalog #46 — bisect clears innocents to pending then merges without another Enqueue
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+batch_failure_policy = "standard"
+
+[[step]]
+enqueue = 10
+
+[[step]]
+enqueue = 20
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "both" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "unknown red", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "good-head" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "bad-tail" }
+
+[[step]]
+batch_ci_failed = { batch = 2, reason = "pr20 broken", kind = "unknown" }
+
+[[step]]
+merge_succeeded = 10
+
+[expect]
+pr_10 = "merged"
+pr_20 = "evicted"

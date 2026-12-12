@@ -20,7 +20,9 @@ pub enum ItemState {
 impl From<&QueueItemStatus> for ItemState {
     fn from(status: &QueueItemStatus) -> Self {
         match status {
-            QueueItemStatus::Pending | QueueItemStatus::BisectHeld => ItemState::Pending,
+            QueueItemStatus::Pending
+            | QueueItemStatus::BisectHeld
+            | QueueItemStatus::WaitingForPrerequisites => ItemState::Pending,
             QueueItemStatus::InBatch { .. } => ItemState::InBatch,
             QueueItemStatus::ReadyToMerge => ItemState::ReadyToMerge,
             QueueItemStatus::Merged => ItemState::Merged,

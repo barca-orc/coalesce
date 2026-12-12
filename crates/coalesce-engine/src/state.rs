@@ -37,6 +37,8 @@ pub struct EngineConfig {
     pub batch_failure_policy: BatchFailurePolicy,
     /// CI attempts per batch revision before a `Transient` failure becomes `Unknown`.
     pub max_ci_attempts: u32,
+    /// Halt new batches after this many consecutive failure outcomes (0 = off, catalog #48).
+    pub max_consecutive_batch_failures: u32,
 }
 
 impl Default for EngineConfig {
@@ -46,11 +48,12 @@ impl Default for EngineConfig {
             max_parallel_batches: 1,
             batch_failure_policy: BatchFailurePolicy::default(),
             max_ci_attempts: 1,
+            max_consecutive_batch_failures: 0,
         }
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EngineSnapshot {
     pub config: EngineConfig,
     pub queue: Vec<QueueItem>,
@@ -58,7 +61,28 @@ pub struct EngineSnapshot {
     /// Segments waiting to be probed after the current bisect branch passes.
     pub bisect_segments: VecDeque<Vec<PullRequestId>>,
     ci_attempts: std::collections::BTreeMap<BatchId, u32>,
+    consecutive_batch_failures: u32,
+    pub land_frozen: bool,
+    pub ci_available: bool,
+    pub queue_halted: bool,
     next_batch_id: u32,
+}
+
+impl Default for EngineSnapshot {
+    fn default() -> Self {
+        Self {
+            config: EngineConfig::default(),
+            queue: Vec::new(),
+            batches: Vec::new(),
+            bisect_segments: VecDeque::new(),
+            ci_attempts: std::collections::BTreeMap::new(),
+            consecutive_batch_failures: 0,
+            land_frozen: false,
+            ci_available: true,
+            queue_halted: false,
+            next_batch_id: 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -100,8 +124,23 @@ impl Engine {
                 pr,
                 priority,
                 integration_deferred,
-            } => self.enqueue(pr, priority, integration_deferred)?,
-            EngineEvent::FlushBatchFormation => self.flush_batch_formation(&mut commands)?,
+                prerequisites_met,
+            } => self.enqueue(pr, priority, integration_deferred, prerequisites_met)?,
+            EngineEvent::PrerequisitesMet { pr } => self.prerequisites_met(pr)?,
+            EngineEvent::ResumeQueue => {
+                self.inner.queue_halted = false;
+                self.inner.consecutive_batch_failures = 0;
+            }
+            EngineEvent::SetLandFreeze { frozen } => self.inner.land_frozen = frozen,
+            EngineEvent::SetCiAvailable { available } => self.inner.ci_available = available,
+            EngineEvent::FlushBatchFormation | EngineEvent::FormationDeadlineElapsed => {
+                self.flush_batch_formation(&mut commands)?;
+            }
+            EngineEvent::BatchTreeConflict {
+                batch,
+                drop_pr,
+                reason: _,
+            } => self.batch_tree_conflict(batch, drop_pr, &mut commands)?,
             EngineEvent::Dequeue { pr, reason } => {
                 if !self.dequeue_from_testing_batch(pr) {
                     self.detach_from_forming_batch(pr);
@@ -149,13 +188,19 @@ impl Engine {
         pr: PullRequestId,
         priority: u32,
         integration_deferred: bool,
+        prerequisites_met: bool,
     ) -> Result<(), EngineError> {
         if self.inner.queue.iter().any(|q| q.pr == pr) {
             return Ok(());
         }
+        let status = if prerequisites_met {
+            QueueItemStatus::Pending
+        } else {
+            QueueItemStatus::WaitingForPrerequisites
+        };
         let item = QueueItem {
             pr,
-            status: QueueItemStatus::Pending,
+            status,
             priority,
             integration_deferred,
         };
@@ -167,6 +212,36 @@ impl Engine {
             .unwrap_or(self.inner.queue.len());
         self.inner.queue.insert(insert_at, item);
         Ok(())
+    }
+
+    fn prerequisites_met(&mut self, pr: PullRequestId) -> Result<(), EngineError> {
+        let item = self
+            .inner
+            .queue
+            .iter_mut()
+            .find(|q| q.pr == pr)
+            .ok_or(EngineError::UnknownPullRequest(pr))?;
+        if item.status == QueueItemStatus::WaitingForPrerequisites {
+            item.status = QueueItemStatus::Pending;
+        }
+        Ok(())
+    }
+
+    fn record_batch_failure_outcome(&mut self, evicted: bool) {
+        if !evicted {
+            return;
+        }
+        self.inner.consecutive_batch_failures += 1;
+        if self.inner.config.max_consecutive_batch_failures > 0
+            && self.inner.consecutive_batch_failures
+                >= self.inner.config.max_consecutive_batch_failures
+        {
+            self.inner.queue_halted = true;
+        }
+    }
+
+    fn record_batch_success(&mut self) {
+        self.inner.consecutive_batch_failures = 0;
     }
 
     /// Dequeue during CI: cancel the testing batch; other PRs return to `Pending`.
@@ -286,6 +361,7 @@ impl Engine {
                 item.status = QueueItemStatus::ReadyToMerge;
             }
         }
+        self.record_batch_success();
         self.continue_bisect_queue(commands);
         Ok(())
     }
@@ -310,7 +386,7 @@ impl Engine {
             }
         };
 
-        if kind == CiFailureKind::Transient {
+        if kind == CiFailureKind::Transient && self.inner.ci_available {
             if let Some(revision) = revision {
                 let attempt = self.inner.ci_attempts.entry(batch).or_insert(0);
                 *attempt += 1;
@@ -338,6 +414,7 @@ impl Engine {
 
         match resolve_batch_failure(&prs, &reason, kind, self.inner.config.batch_failure_policy) {
             BatchFailureAction::Evict(evictions) => {
+                let any = !evictions.is_empty();
                 for (pr, eviction_reason) in evictions {
                     self.evict(pr, eviction_reason.clone())?;
                     commands.push(EngineCommand::NotifyEvicted {
@@ -345,9 +422,11 @@ impl Engine {
                         reason: eviction_reason,
                     });
                 }
+                self.record_batch_failure_outcome(any);
                 self.continue_bisect_queue(commands);
             }
             BatchFailureAction::FavorHead { head, evictions } => {
+                let evicted_any = !evictions.is_empty();
                 if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == head) {
                     item.status = QueueItemStatus::Pending;
                 }
@@ -358,6 +437,7 @@ impl Engine {
                         reason: eviction_reason,
                     });
                 }
+                self.record_batch_failure_outcome(evicted_any);
             }
             BatchFailureAction::Bisect { probe, defer } => {
                 for segment in &defer {
@@ -398,7 +478,15 @@ impl Engine {
         pull_requests: Vec<PullRequestId>,
         commands: &mut Vec<EngineCommand>,
     ) {
-        if pull_requests.is_empty() {
+        if pull_requests.is_empty()
+            || self.inner.queue_halted
+            || !self.inner.ci_available
+        {
+            if !pull_requests.is_empty()
+                && (self.inner.queue_halted || !self.inner.ci_available)
+            {
+                self.inner.bisect_segments.push_front(pull_requests);
+            }
             return;
         }
         if self.testing_batch_count() >= self.inner.config.max_parallel_batches {
@@ -422,6 +510,7 @@ impl Engine {
             id: batch_id,
             pull_requests: pull_requests.clone(),
             status: BatchStatus::Forming,
+            formation_closed: false,
         });
 
         self.emit_start_batch(batch_id, pull_requests, commands);
@@ -435,6 +524,42 @@ impl Engine {
             .find(|q| q.pr == pr)
             .ok_or(EngineError::UnknownPullRequest(pr))?;
         item.status = QueueItemStatus::Merged;
+        Ok(())
+    }
+
+    /// Remove a PR from a forming batch after VCS could not build the combined tree.
+    fn batch_tree_conflict(
+        &mut self,
+        batch: BatchId,
+        drop_pr: PullRequestId,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        let remaining = {
+            let b = self
+                .inner
+                .batches
+                .iter_mut()
+                .find(|b| b.id == batch)
+                .ok_or(EngineError::UnknownBatch(batch))?;
+            if !matches!(b.status, BatchStatus::Forming) {
+                return Err(EngineError::BatchNotForming(batch));
+            }
+            if !b.pull_requests.contains(&drop_pr) {
+                return Err(EngineError::UnknownPullRequest(drop_pr));
+            }
+            b.pull_requests.retain(|p| *p != drop_pr);
+            b.pull_requests.clone()
+        };
+
+        if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == drop_pr) {
+            item.status = QueueItemStatus::Pending;
+        }
+
+        if remaining.is_empty() {
+            self.inner.batches.retain(|b| b.id != batch);
+        } else {
+            self.emit_start_batch(batch, remaining, commands);
+        }
         Ok(())
     }
 
@@ -474,6 +599,15 @@ impl Engine {
         let Some(batch_id) = self.forming_batch_id() else {
             return;
         };
+        if self
+            .inner
+            .batches
+            .iter()
+            .find(|b| b.id == batch_id)
+            .is_some_and(|b| b.formation_closed)
+        {
+            return;
+        }
         let capacity = self.inner.config.max_batch_size;
         loop {
             let current_len = self
@@ -510,6 +644,10 @@ impl Engine {
         pull_requests: Vec<PullRequestId>,
         commands: &mut Vec<EngineCommand>,
     ) {
+        if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
+            batch.formation_closed = true;
+            batch.pull_requests = pull_requests.clone();
+        }
         commands.push(EngineCommand::StartBatch {
             batch: batch_id,
             pull_requests,
@@ -517,6 +655,9 @@ impl Engine {
     }
 
     fn maybe_start_batch(&mut self, commands: &mut Vec<EngineCommand>) {
+        if self.inner.queue_halted || !self.inner.ci_available {
+            return;
+        }
         if self.forming_batch_id().is_some() {
             self.fill_forming_batch();
             if let Some(batch_id) = self.forming_batch_id() {
@@ -563,6 +704,7 @@ impl Engine {
             id: batch_id,
             pull_requests: vec![pr],
             status: BatchStatus::Forming,
+            formation_closed: false,
         });
 
         self.fill_forming_batch();
@@ -573,15 +715,17 @@ impl Engine {
             }
         }
 
-        for pr in self
-            .inner
-            .queue
-            .iter()
-            .filter(|q| q.status == QueueItemStatus::ReadyToMerge)
-            .map(|q| q.pr)
-            .collect::<Vec<_>>()
-        {
-            commands.push(EngineCommand::MergePullRequest { pr });
+        if !self.inner.land_frozen {
+            for pr in self
+                .inner
+                .queue
+                .iter()
+                .filter(|q| q.status == QueueItemStatus::ReadyToMerge)
+                .map(|q| q.pr)
+                .collect::<Vec<_>>()
+            {
+                commands.push(EngineCommand::MergePullRequest { pr });
+            }
         }
     }
 }
@@ -598,6 +742,7 @@ mod tests {
             max_parallel_batches: 1,
             batch_failure_policy: BatchFailurePolicy::EvictAll,
             max_ci_attempts: 1,
+            max_consecutive_batch_failures: 0,
         });
 
         let result = engine
@@ -605,6 +750,7 @@ mod tests {
                 pr: PullRequestId(1),
                 priority: 0,
                 integration_deferred: false,
+                prerequisites_met: true,
             })
             .expect("enqueue");
 
@@ -632,6 +778,7 @@ mod tests {
                 pr: PullRequestId(1),
                 priority: 0,
                 integration_deferred: false,
+                prerequisites_met: true,
             })
             .unwrap();
         engine
@@ -639,6 +786,7 @@ mod tests {
                 pr: PullRequestId(2),
                 priority: 0,
                 integration_deferred: false,
+                prerequisites_met: true,
             })
             .unwrap();
         engine
@@ -646,6 +794,7 @@ mod tests {
                 pr: PullRequestId(99),
                 priority: 100,
                 integration_deferred: false,
+                prerequisites_met: true,
             })
             .unwrap();
         let order: Vec<_> = engine.snapshot().queue.iter().map(|q| q.pr).collect();
@@ -653,6 +802,60 @@ mod tests {
             order,
             vec![PullRequestId(99), PullRequestId(1), PullRequestId(2)]
         );
+    }
+
+    #[test]
+    fn batch_tree_conflict_tail_requeues_then_lands() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 2,
+            max_parallel_batches: 1,
+            max_ci_attempts: 1,
+            ..EngineConfig::default()
+        });
+        for pr in [1u64, 2] {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(pr),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                })
+                .unwrap();
+        }
+        engine
+            .step(EngineEvent::BatchTreeConflict {
+                batch: BatchId(0),
+                drop_pr: PullRequestId(2),
+                reason: "conflict".into(),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: Revision("tip+1".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiPassed { batch: BatchId(0) })
+            .unwrap();
+        engine
+            .step(EngineEvent::MergeSucceeded {
+                pr: PullRequestId(1),
+            })
+            .unwrap();
+        let tail_batch = engine
+            .snapshot()
+            .batches
+            .iter()
+            .find(|b| b.pull_requests == vec![PullRequestId(2)])
+            .map(|b| b.id)
+            .expect("tail batch");
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: tail_batch,
+                revision: Revision("tip+2".into()),
+            })
+            .unwrap();
     }
 
     #[test]
@@ -667,6 +870,7 @@ mod tests {
                 pr: PullRequestId(42),
                 priority: 0,
                 integration_deferred: false,
+                prerequisites_met: true,
             })
             .unwrap();
         engine

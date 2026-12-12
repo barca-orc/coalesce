@@ -1,0 +1,33 @@
+# Catalog #38 — two independent bad PRs in one batch; bisect evicts each solo
+[config]
+max_batch_size = 2
+max_parallel_batches = 1
+batch_failure_policy = "standard"
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "both" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "combined red", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "pr1" }
+
+[[step]]
+batch_ci_failed = { batch = 1, reason = "pr1 broken", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "pr2" }
+
+[[step]]
+batch_ci_failed = { batch = 2, reason = "pr2 broken", kind = "unknown" }
+
+[expect]
+pr_1 = "evicted"
+pr_2 = "evicted"

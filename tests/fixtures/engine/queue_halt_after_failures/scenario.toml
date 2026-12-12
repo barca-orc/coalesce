@@ -1,0 +1,43 @@
+# Catalog #48 — halt after 3 eviction outcomes
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+max_consecutive_batch_failures = 3
+batch_failure_policy = "evict_all"
+
+[[step]]
+enqueue = 1
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "f1" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "fail 1", kind = "unknown" }
+
+[[step]]
+enqueue = 2
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "f2" }
+
+[[step]]
+batch_ci_failed = { batch = 1, reason = "fail 2", kind = "unknown" }
+
+[[step]]
+enqueue = 3
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "f3" }
+
+[[step]]
+batch_ci_failed = { batch = 2, reason = "fail 3", kind = "unknown" }
+
+[[step]]
+enqueue = 4
+
+[expect]
+queue_halted = true
+pr_1 = "evicted"
+pr_2 = "evicted"
+pr_3 = "evicted"
+pr_4 = "pending"

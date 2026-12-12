@@ -1,0 +1,29 @@
+# Catalog #17 — deadline fires with fewer PRs than max_batch_size
+[config]
+max_batch_size = 3
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+formation_deadline_elapsed = true
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "tip+1+2" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+merge_succeeded = 2
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"

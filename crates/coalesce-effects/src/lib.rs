@@ -72,6 +72,13 @@ where
                                 kind: coalesce_engine::CiFailureKind::Unknown,
                             }]
                         }
+                        CiStatus::Transient { reason } => {
+                            vec![EngineEvent::BatchCiFailed {
+                                batch,
+                                reason,
+                                kind: coalesce_engine::CiFailureKind::Transient,
+                            }]
+                        }
                     })
                 }
                 EngineCommand::MergePullRequest { pr } => {

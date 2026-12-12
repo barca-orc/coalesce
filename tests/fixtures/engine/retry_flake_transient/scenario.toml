@@ -1,0 +1,25 @@
+[config]
+max_batch_size = 1
+max_parallel_batches = 1
+max_ci_attempts = 3
+
+[[step]]
+enqueue = 1
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "flaky-target" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "network blip", kind = "transient" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "network blip again", kind = "transient" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[expect]
+pr_1 = "merged"

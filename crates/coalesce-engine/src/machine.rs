@@ -20,7 +20,7 @@ pub enum ItemState {
 impl From<&QueueItemStatus> for ItemState {
     fn from(status: &QueueItemStatus) -> Self {
         match status {
-            QueueItemStatus::Pending => ItemState::Pending,
+            QueueItemStatus::Pending | QueueItemStatus::BisectHeld => ItemState::Pending,
             QueueItemStatus::InBatch { .. } => ItemState::InBatch,
             QueueItemStatus::ReadyToMerge => ItemState::ReadyToMerge,
             QueueItemStatus::Merged => ItemState::Merged,
@@ -49,11 +49,12 @@ impl From<&BatchStatus> for BatchState {
     }
 }
 
-/// How to interpret a multi-PR batch CI failure.
+/// How to interpret a batch CI failure.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub enum CiFailureKind {
-    /// Combined revision failed; callers assert pairwise / integration conflict (see A3).
     Interaction,
+    /// Infra flake; may retry before treating as hard failure.
+    Transient,
     #[default]
     Unknown,
 }
@@ -61,21 +62,37 @@ pub enum CiFailureKind {
 /// Policy when a batch fails CI.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub enum BatchFailurePolicy {
-    /// Evict every PR in the batch.
-    #[default]
+    /// Evict every PR in the batch (no bisection, no interaction favor).
     EvictAll,
-    /// On `Interaction` failures with 2+ PRs: solo-retest queue head, evict the rest (see A4).
+    /// `Interaction` → favor queue head; `Unknown` multi-PR → binary bisect (default product policy).
+    #[default]
+    #[serde(rename = "standard")]
+    Standard,
+    /// Only interaction split; unknown multi-PR still evicts all.
     FavorQueueHeadOnInteraction,
+    /// Only bisect on unknown multi-PR; interaction evicts all.
+    BisectOnUnknown,
 }
 
-/// Outcome of handling a failed batch (pure decision, no mutation).
+/// Pure decision from `resolve_batch_failure`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BatchFailureResolution {
-    pub batch_reason: String,
-    /// PR that should re-enter the pending pool for a solo batch.
-    pub favor_head: Option<PullRequestId>,
-    /// PRs to evict with this reason.
-    pub evictions: Vec<(PullRequestId, String)>,
+pub enum BatchFailureAction {
+    Evict(Vec<(PullRequestId, String)>),
+    FavorHead {
+        head: PullRequestId,
+        evictions: Vec<(PullRequestId, String)>,
+    },
+    /// Test `probe` next; after it passes, test `defer` segments in order (binary search).
+    Bisect {
+        probe: Vec<PullRequestId>,
+        defer: Vec<Vec<PullRequestId>>,
+    },
+}
+
+/// Split ordered PR list for binary bisection (left = first half).
+pub fn bisect_split(pull_requests: &[PullRequestId]) -> (Vec<PullRequestId>, Vec<PullRequestId>) {
+    let mid = pull_requests.len() / 2;
+    (pull_requests[..mid].to_vec(), pull_requests[mid..].to_vec())
 }
 
 pub fn resolve_batch_failure(
@@ -83,12 +100,12 @@ pub fn resolve_batch_failure(
     reason: &str,
     kind: CiFailureKind,
     policy: BatchFailurePolicy,
-) -> BatchFailureResolution {
-    let interaction_split = policy == BatchFailurePolicy::FavorQueueHeadOnInteraction
-        && kind == CiFailureKind::Interaction
-        && pull_requests.len() > 1;
-
-    if interaction_split {
+) -> BatchFailureAction {
+    let favor_interaction = matches!(
+        policy,
+        BatchFailurePolicy::Standard | BatchFailurePolicy::FavorQueueHeadOnInteraction
+    );
+    if favor_interaction && kind == CiFailureKind::Interaction && pull_requests.len() > 1 {
         let head = pull_requests[0];
         let eviction_reason =
             format!("interaction failure in batch; queue favors earlier PR ({head}); {reason}");
@@ -97,22 +114,30 @@ pub fn resolve_batch_failure(
             .copied()
             .map(|pr| (pr, eviction_reason.clone()))
             .collect();
-        return BatchFailureResolution {
-            batch_reason: reason.to_owned(),
-            favor_head: Some(head),
-            evictions,
-        };
+        return BatchFailureAction::FavorHead { head, evictions };
     }
 
-    BatchFailureResolution {
-        batch_reason: reason.to_owned(),
-        favor_head: None,
-        evictions: pull_requests
+    let bisect_unknown = matches!(
+        policy,
+        BatchFailurePolicy::Standard | BatchFailurePolicy::BisectOnUnknown
+    );
+    if bisect_unknown && matches!(kind, CiFailureKind::Unknown) && pull_requests.len() > 1 {
+        let (probe, right) = bisect_split(pull_requests);
+        let defer = if right.is_empty() {
+            Vec::new()
+        } else {
+            vec![right]
+        };
+        return BatchFailureAction::Bisect { probe, defer };
+    }
+
+    BatchFailureAction::Evict(
+        pull_requests
             .iter()
             .copied()
             .map(|pr| (pr, reason.to_owned()))
             .collect(),
-    }
+    )
 }
 
 /// Named transitions for fixtures / golden tests.
@@ -125,6 +150,7 @@ pub enum Transition {
     BatchPassed,
     BatchFailedEvictAll,
     BatchFailedInteractionSplit,
+    BatchFailedBisect,
     ReadyToMerge,
     Merged,
     Evicted,
@@ -136,26 +162,51 @@ mod tests {
 
     #[test]
     fn interaction_split_favors_head() {
-        let resolution = resolve_batch_failure(
+        let action = resolve_batch_failure(
             &[PullRequestId(1), PullRequestId(2)],
             "api incompatibility",
             CiFailureKind::Interaction,
-            BatchFailurePolicy::FavorQueueHeadOnInteraction,
+            BatchFailurePolicy::Standard,
         );
-        assert_eq!(resolution.favor_head, Some(PullRequestId(1)));
-        assert_eq!(resolution.evictions.len(), 1);
-        assert_eq!(resolution.evictions[0].0, PullRequestId(2));
+        assert!(matches!(
+            action,
+            BatchFailureAction::FavorHead {
+                head: PullRequestId(1),
+                ..
+            }
+        ));
     }
 
     #[test]
-    fn unknown_failure_evicts_all_even_with_favor_policy() {
-        let resolution = resolve_batch_failure(
-            &[PullRequestId(1), PullRequestId(2)],
-            "flaky",
+    fn unknown_multi_standard_bisects() {
+        let action = resolve_batch_failure(
+            &[
+                PullRequestId(1),
+                PullRequestId(2),
+                PullRequestId(3),
+                PullRequestId(4),
+            ],
+            "red",
             CiFailureKind::Unknown,
-            BatchFailurePolicy::FavorQueueHeadOnInteraction,
+            BatchFailurePolicy::Standard,
         );
-        assert_eq!(resolution.favor_head, None);
-        assert_eq!(resolution.evictions.len(), 2);
+        match action {
+            BatchFailureAction::Bisect { probe, defer } => {
+                assert_eq!(probe, vec![PullRequestId(1), PullRequestId(2)]);
+                assert_eq!(defer, vec![vec![PullRequestId(3), PullRequestId(4)]]);
+            }
+            _ => panic!("expected bisect"),
+        }
+    }
+
+    #[test]
+    fn unknown_solo_evicts() {
+        let action = resolve_batch_failure(
+            &[PullRequestId(9)],
+            "red",
+            CiFailureKind::Unknown,
+            BatchFailurePolicy::Standard,
+        );
+        assert!(matches!(action, BatchFailureAction::Evict(_)));
     }
 }

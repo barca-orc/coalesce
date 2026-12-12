@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum QueueItemStatus {
     /// Waiting for a slot in the active batch window.
     Pending,
+    /// Waiting for a bisect probe ahead of this PR (not eligible for normal formation).
+    BisectHeld,
     /// Part of a batch currently building or under CI.
     InBatch { batch: BatchId },
     /// CI passed; host may merge (effect layer performs the merge).

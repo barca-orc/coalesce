@@ -161,25 +161,61 @@ Standard merge-queue cases to drive **fixture TOMLs** under `tests/fixtures/engi
 | **When** | Enqueue 1, 2 in sequence, each flushed or auto-started |
 | **Then** | Strict serial: merge 1 before batch 2 starts testing. |
 
-### `max_parallel_batches` 📋 P2
+### `max_parallel_batches_two` ✅ P1
 
 | | |
 |--|--|
-| **Given** | `max_parallel_batches = 2` |
-| **When** | Multiple forming/testing batches |
-| **Then** | Document allowed overlap; likely needs second forming stack — **defer** until P0 green. |
+| **Given** | `max_parallel_batches = 2`, `max_batch_size = 2` |
+| **When** | Stack A `[1,2]` testing, then stack B `[3,4]` starts before A finishes |
+| **Fixture** | `max_parallel_batches_two` |
 
 ---
 
-## P2 — Classification & policy (product decisions)
+## P1 — Batch sizing & resilience
+
+### `batch_size_three_drains_four` ✅
+
+| | |
+|--|--|
+| **Given** | `max_batch_size = 3`, four PRs enqueued |
+| **When** | First batch `[1,2,3]` lands, PR4 flushed in a solo follow-up batch |
+| **Fixture** | `batch_size_three_drains_four` |
+
+### `bisect_unknown_finds_bad_pr` ✅
+
+| | |
+|--|--|
+| **Policy** | `standard` (default): unknown multi-PR → **binary bisect** (A8) |
+| **Story** | Four PRs; PR3 alone is bad; bisect isolates and evicts it; others merge |
+| **Fixture** | `bisect_unknown_finds_bad_pr` |
+
+### `retry_flake_transient` ✅
+
+| | |
+|--|--|
+| **Given** | `max_ci_attempts = 3`, `CiFailureKind::Transient` |
+| **When** | Two flakes then pass on same revision |
+| **Fixture** | `retry_flake_transient` (A9) |
+
+**Policies (`batch_failure_policy`):**
+
+| Value | Behavior |
+|-------|----------|
+| `standard` (**default**) | `Interaction` → favor queue head; unknown multi-PR → bisect |
+| `evict_all` | Always evict entire batch |
+| `bisect_on_unknown` | Bisect only; interaction evicts all |
+| `favor_queue_head_on_interaction` | Interaction split only; unknown multi-PR evicts all |
+
+---
+
+## P2 — Still open
 
 | ID | Question |
 |----|----------|
-| `misclassified_interaction` | Tail PR breaks solo but CI sends `Interaction` — expect wrong eviction; tests document need for accurate `CiFailureKind`. |
-| `bisect_batch` | On unknown multi-PR fail, binary search culprit instead of evict all. |
-| `retry_flake` | Unknown fail with retry budget before eviction. |
+| `misclassified_interaction` | Tail PR breaks solo but CI sends `Interaction` — document wrong eviction. |
 | `priority_lane` | Hotfix PR jumps queue — breaks A6. |
-| `integration_only_in_mq` | No A1; enqueue before per-PR integration — widen CI adapter, not engine core. |
+| `integration_only_in_mq` | No A1; enqueue before per-PR integration — widen CI adapter. |
+| `max_batch_size_n` | Parameterized N>3 (same mechanics as `batch_size_three_drains_four`). |
 
 ---
 

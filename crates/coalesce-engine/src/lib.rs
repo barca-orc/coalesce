@@ -15,8 +15,8 @@ pub use error::EngineError;
 pub use event::EngineEvent;
 pub use ids::{BatchId, PullRequestId, Revision};
 pub use machine::{
-    resolve_batch_failure, BatchFailurePolicy, BatchFailureResolution, BatchState, CiFailureKind,
-    ItemState, Transition,
+    bisect_split, resolve_batch_failure, BatchFailureAction, BatchFailurePolicy, BatchState,
+    CiFailureKind, ItemState, Transition,
 };
 pub use queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
 pub use state::{Engine, EngineCommand, EngineConfig, EngineSnapshot, StepResult};

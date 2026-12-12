@@ -1,0 +1,62 @@
+# Default `standard` policy: unknown multi-PR failure → binary bisect. PR 3 is the sole bad change.
+[config]
+max_batch_size = 4
+max_parallel_batches = 1
+batch_failure_policy = "standard"
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+enqueue = 3
+
+[[step]]
+enqueue = 4
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "all-four" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "combined red", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "probe-1-2" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "probe-3-4" }
+
+[[step]]
+batch_ci_failed = { batch = 2, reason = "half red", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 3, revision = "probe-3" }
+
+[[step]]
+batch_ci_failed = { batch = 3, reason = "pr3 broken", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 4, revision = "probe-4" }
+
+[[step]]
+batch_ci_passed = { batch = 4 }
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+merge_succeeded = 2
+
+[[step]]
+merge_succeeded = 4
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"
+pr_3 = "evicted"
+pr_4 = "merged"

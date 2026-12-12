@@ -47,7 +47,9 @@ struct Expectation {
 
 fn parse_policy(value: &str) -> BatchFailurePolicy {
     match value {
+        "standard" => BatchFailurePolicy::Standard,
         "favor_queue_head_on_interaction" => BatchFailurePolicy::FavorQueueHeadOnInteraction,
+        "bisect_on_unknown" => BatchFailurePolicy::BisectOnUnknown,
         "evict_all" => BatchFailurePolicy::EvictAll,
         other => panic!("unknown batch_failure_policy: {other}"),
     }
@@ -56,6 +58,7 @@ fn parse_policy(value: &str) -> BatchFailurePolicy {
 fn parse_failure_kind(value: &str) -> CiFailureKind {
     match value {
         "interaction" => CiFailureKind::Interaction,
+        "transient" => CiFailureKind::Transient,
         "unknown" => CiFailureKind::Unknown,
         other => panic!("unknown ci failure kind: {other}"),
     }
@@ -79,8 +82,12 @@ fn parse_scenario(path: &Path) -> Scenario {
             config_table
                 .get("batch_failure_policy")
                 .and_then(|v| v.as_str())
-                .unwrap_or("evict_all"),
+                .unwrap_or("standard"),
         ),
+        max_ci_attempts: config_table
+            .get("max_ci_attempts")
+            .and_then(|v| v.as_integer())
+            .unwrap_or(1) as u32,
     };
 
     let mut steps = Vec::new();
@@ -198,7 +205,7 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
 
 fn status_name(status: &QueueItemStatus) -> &'static str {
     match status {
-        QueueItemStatus::Pending => "pending",
+        QueueItemStatus::Pending | QueueItemStatus::BisectHeld => "pending",
         QueueItemStatus::InBatch { .. } => "in_batch",
         QueueItemStatus::ReadyToMerge => "ready_to_merge",
         QueueItemStatus::Merged => "merged",

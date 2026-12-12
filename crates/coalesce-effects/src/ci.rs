@@ -9,8 +9,16 @@ pub struct CiRunId(pub String);
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum CiStatus {
     Passed,
-    Failed { reason: String },
-    Cancelled { reason: String },
+    Failed {
+        reason: String,
+    },
+    Cancelled {
+        reason: String,
+    },
+    /// Infra flake; merge-queue may retry before treating as a hard failure.
+    Transient {
+        reason: String,
+    },
 }
 
 #[async_trait]

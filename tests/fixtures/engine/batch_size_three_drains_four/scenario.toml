@@ -1,0 +1,48 @@
+[config]
+max_batch_size = 3
+max_parallel_batches = 1
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+enqueue = 3
+
+[[step]]
+enqueue = 4
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "batch-one" }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+merge_succeeded = 2
+
+[[step]]
+merge_succeeded = 3
+
+[[step]]
+flush_batch_formation = true
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "batch-two-pr4" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+merge_succeeded = 4
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"
+pr_3 = "merged"
+pr_4 = "merged"

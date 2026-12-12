@@ -58,8 +58,24 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Engine impact:** `TargetBranchAdvanced` marks testing batches `Failed` with reason `target branch advanced` and resets queue items to `Pending`. `Forming` batches are unchanged until we add a fixture that requires otherwise.
 
-## A8 — Dequeue while in batch
+## A8 — Unknown multi-PR failures → binary bisect (default)
+
+**Assumption:** When CI reports `CiFailureKind::Unknown` on a batch with 2+ PRs, **exactly one** PR is “bad” and solo tests are reliable. The engine **binary-splits** the batch (left half, then right half, etc.) until the bad PR is isolated and evicted.
+
+**Reality:** Multiple bad PRs, interaction-only failures, or mis-labeled `Unknown` break bisect. Use `batch_failure_policy = "evict_all"` or `Interaction` for those cases.
+
+**Engine impact:** `BatchFailurePolicy::Standard` (default): bisect on unknown multi-PR; interaction → favor queue head (A4). Held PRs use `BisectHeld` so they are not pulled into unrelated forming batches.
+
+## A9 — Transient (flake) CI
+
+**Assumption:** `CiFailureKind::Transient` may be retried up to `max_ci_attempts` on the **same** batch revision before escalating to `Unknown`.
+
+**Reality:** Retrying without a backoff policy can hammer CI; classification is adapter-specific.
+
+**Engine impact:** `EngineConfig::max_ci_attempts` (default `1` = no retry unless configured).
+
+## A10 — Dequeue while in batch
 
 **Forming:** PR is removed from the forming batch (`detach_from_forming_batch`); empty forming batches are dropped.
 
-**Testing (cancel-batch policy):** Dequeuing one PR fails the batch; other PRs in that batch return to `Pending`; dequeued PR is evicted.
+**Testing (cancel-batch policy):** Dequeuing one PR fails the batch; other PRs in that batch return to `Pending`; dequeued PR is evicted (see A10).

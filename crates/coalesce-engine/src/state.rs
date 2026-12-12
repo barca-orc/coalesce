@@ -309,6 +309,7 @@ impl Engine {
             self.maybe_start_batch(&mut commands);
         }
         self.drain_ready_to_merge_probes(&mut commands);
+        self.resume_primary_bisect_when_foreign_idle(&mut commands);
         self.dispatch_lands(&mut commands);
 
         Ok(StepResult {
@@ -966,10 +967,13 @@ impl Engine {
         }
         if !replanned_bisect {
             self.continue_bisect_queue(commands);
+        } else if !self.inner.bisect_segments.is_empty() {
+            self.continue_bisect_queue(commands);
         }
         if is_probe && !self.bisect_probe_in_active_session(&prs) {
             self.continue_foreign_bisect_queue(commands);
         }
+        self.resume_primary_bisect_when_foreign_idle(commands);
         self.maybe_launch_nway_full_retest(commands);
         if self
             .inner
@@ -1231,6 +1235,7 @@ impl Engine {
         b.status = BatchStatus::Failed {
             reason: reason.clone(),
         };
+        self.release_failed_batch_queue_status(batch);
         if prs.is_empty() {
             return Ok(());
         }
@@ -1296,7 +1301,6 @@ impl Engine {
                 let probe_ids: Vec<u64> = prs.iter().map(|p| p.0).collect();
                 session.belief = observe_probe_fail(&session.belief, &probe_ids);
                 let kind_for_resolution = session.kind;
-                let belief = session.belief.clone();
                 self.apply_batch_failure_resolution(
                     &prs,
                     reason,
@@ -1305,10 +1309,9 @@ impl Engine {
                     None,
                     commands,
                 )?;
-                if let Some(session) = self.inner.bisect.session.as_mut() {
-                    session.belief = belief;
-                }
                 self.on_successor_batch_finished(&prs, commands)?;
+                self.continue_bisect_queue(commands);
+                self.resume_primary_bisect_when_foreign_idle(commands);
                 return Ok(());
             }
         }
@@ -1325,7 +1328,47 @@ impl Engine {
         if is_probe && !self.bisect_probe_in_active_session(&prs) {
             self.continue_foreign_bisect_queue(commands);
         }
+        self.resume_primary_bisect_when_foreign_idle(commands);
         Ok(())
+    }
+
+    fn release_failed_batch_queue_status(&mut self, batch_id: BatchId) {
+        let members = self.batch_pull_requests(batch_id);
+        for pr in members {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                if matches!(
+                    item.status,
+                    QueueItemStatus::InBatch { batch } if batch == batch_id
+                ) {
+                    item.status = QueueItemStatus::Pending;
+                }
+            }
+        }
+    }
+
+    fn foreign_bisect_probe_active(&self) -> bool {
+        self.inner.batches.iter().any(|b| {
+            b.is_bisect_probe
+                && matches!(
+                    b.status,
+                    BatchStatus::Forming | BatchStatus::Testing { .. }
+                )
+                && !self.bisect_probe_in_active_session(&b.pull_requests)
+        })
+    }
+
+    /// Primary bisect session can stall while foreign bisect probes run; resume defer queue when foreign is idle.
+    fn resume_primary_bisect_when_foreign_idle(&mut self, commands: &mut Vec<EngineCommand>) {
+        if self.inner.bisect.session.is_none() {
+            return;
+        }
+        if !self.inner.foreign_bisect_segments.is_empty() || self.foreign_bisect_probe_active() {
+            return;
+        }
+        if self.bisect_testing_batch_count() > 0 {
+            return;
+        }
+        self.continue_bisect_queue(commands);
     }
 
     fn enter_pending_failure_hold(

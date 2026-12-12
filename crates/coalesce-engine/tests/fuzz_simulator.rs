@@ -215,7 +215,7 @@ pub fn run_fuzz(seed: u64, nbad_pct: usize) -> Vec<String> {
 
 #[test]
 fn fuzz_regression_seeds_clean() {
-    for seed in [3u64, 10, 11, 30, 118, 745] {
+    for seed in [3u64, 10, 11, 30, 118, 485, 745] {
         for pct in [0usize, 25] {
             let v = run_fuzz(seed, pct);
             let crit = critical_violations(&v);
@@ -265,10 +265,10 @@ fn fuzz_smoke_sample() {
     );
 }
 
-/// Goal gate: ≥80% of seeds 1..3000 at bad% 0 and 25 pass critical checks.
+/// Goal gate: ≥90% of seeds 1..3000 at bad% 0 and 25 pass critical checks.
 #[test]
 fn fuzz_hardening_gate_3000() {
-    const MIN_PASS_RATE: f64 = 0.80;
+    const MIN_PASS_RATE: f64 = 0.90;
     let total = 3000usize * 2;
     let mut failing = 0usize;
     for seed in 1..=3000u64 {

@@ -1,6 +1,6 @@
-//! One host tick: load state → reconcile → step → persist → optional failure decision.
+//! One host tick: load state → reconcile → step → persist → failure pipeline on CI fail.
 
-use crate::failure_pipeline::{decide_batch_from_fixture, FailurePipelineError};
+use crate::failure_pipeline::{run_failure_pipeline, FailurePipelineError};
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use coalesce_blame::BatchOutcomeDecision;
 use coalesce_engine::{reconcile_to_events, Engine, EngineConfig, EngineEvent};
@@ -28,7 +28,7 @@ pub struct RunOptions<'a> {
     pub failure_fixture: Option<&'a Path>,
 }
 
-/// Advance engine toward `host`, persist snapshot, journal reconcile + decisions.
+/// Advance engine toward `host`, persist snapshot, journal reconcile + classify + decision.
 pub fn run_tick(
     store: &StateStore,
     host: &coalesce_engine::reconcile::HostReconcileView,
@@ -47,12 +47,36 @@ pub fn run_tick(
     let mut command_count = 0usize;
 
     for event in &plan.events {
-        if let EngineEvent::BatchCiFailed { .. } = event {
+        if let EngineEvent::BatchCiFailed { batch, reason, .. } = event {
             if let Some(fixture) = opts.failure_fixture {
-                let (_case, decision) = decide_batch_from_fixture(fixture)?;
+                let pipeline = run_failure_pipeline(fixture)?;
+                for c in &pipeline.classifications {
+                    store.append_journal(&JournalLine {
+                        kind: "failure_classified".into(),
+                        detail: serde_json::json!({
+                            "batch": batch.0,
+                            "failed": c.failed,
+                            "class": format!("{:?}", c.class),
+                            "reason": reason,
+                        }),
+                    })?;
+                }
+                for (i, analysis) in pipeline.analyses.iter().enumerate() {
+                    store.append_journal(&JournalLine {
+                        kind: "failure_analyzed".into(),
+                        detail: serde_json::json!({
+                            "batch": batch.0,
+                            "index": i,
+                            "cause": format!("{:?}", analysis.cause),
+                            "culprit_sets": analysis.culprit_sets,
+                        }),
+                    })?;
+                }
+                let decision = pipeline.decision;
                 store.append_journal(&JournalLine {
                     kind: "batch_outcome_decision".into(),
                     detail: serde_json::json!({
+                        "batch": batch.0,
                         "reject": decision.reject,
                         "land": decision.land,
                         "retry": decision.retry,

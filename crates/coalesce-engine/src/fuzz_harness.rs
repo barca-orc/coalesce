@@ -64,8 +64,19 @@ fn land_in_flight(land_pending: &BTreeSet<u64>) -> bool {
     !land_pending.is_empty()
 }
 
+/// While merge acks are pending (A14), adapters may still flush formation/land for other batches.
 fn todo_allowed_during_land(t: &Todo) -> bool {
-    matches!(t, Todo::Merged(_) | Todo::Rev(_) | Todo::Ci(_))
+    matches!(
+        t,
+        Todo::Merged(_)
+            | Todo::Rev(_)
+            | Todo::Ci(_)
+            | Todo::Flush
+            | Todo::Resume
+            | Todo::LandFreeze(false)
+            | Todo::CiAvail(true)
+            | Todo::TargetHealth(false)
+    )
 }
 
 fn has_pending_enqueue(todo: &[Todo]) -> bool {
@@ -723,7 +734,13 @@ impl FuzzRun {
         if snap.bisect.session.is_some() {
             self.push_todo_unique(Todo::Flush);
         }
-        if open && self.flushes < self.max_flushes && !land_in_flight(&self.land_pending) {
+        let ready_to_land = snap
+            .queue
+            .iter()
+            .any(|q| matches!(q.status, QueueItemStatus::ReadyToLand { .. }));
+        if open && self.flushes < self.max_flushes
+            && (!land_in_flight(&self.land_pending) || ready_to_land || self.queue_has_pending_failure())
+        {
             self.push_todo_unique(Todo::Flush);
         }
     }

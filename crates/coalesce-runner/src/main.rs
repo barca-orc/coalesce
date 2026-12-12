@@ -7,7 +7,8 @@ use coalesce_parser::{ParserRegistry, WorkspaceRoot};
 use coalesce_parser_python::PythonParser;
 use coalesce_parser_rust::RustParser;
 use coalesce_parser_typescript::TypeScriptParser;
-use coalesce_runner::{run_loop, state_store};
+use coalesce_runner::{replay, run_loop, state_store};
+use replay::scoreboard_from_store;
 use run_loop::{run_tick, RunOptions};
 use state_store::{load_host_file, StateStore};
 use std::path::PathBuf;
@@ -41,6 +42,11 @@ enum Commands {
         failure_fixture: Option<PathBuf>,
         #[arg(long, default_value_t = true)]
         dry_run: bool,
+    },
+    /// Summarize journal.jsonl from prior `coalesce run` ticks (classify / decide counts).
+    Replay {
+        #[arg(long, default_value = ".coalesce")]
+        state_dir: PathBuf,
     },
 }
 
@@ -106,6 +112,11 @@ fn main() {
                 }))
                 .unwrap()
             );
+        }
+        Commands::Replay { state_dir } => {
+            let store = StateStore::new(&state_dir);
+            let board = scoreboard_from_store(&store).expect("replay scoreboard");
+            println!("{}", serde_json::to_string_pretty(&board).unwrap());
         }
     }
 }

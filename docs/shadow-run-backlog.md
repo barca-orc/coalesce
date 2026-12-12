@@ -14,8 +14,8 @@ Progress: push **one item at a time** to `main`.
 | 8 | 12-case tests assert decision | done |
 | 9 | GitHub connector | done (REST: tip, armed PRs, batch ref, merge, comment, changed files; Actions CI TBD) |
 | 10 | Depot connector | done (`pr-checks.yml` dispatch, poll, jobs, cancel, logs) |
-| 11 | `coalesce run` binary + state store | |
-| 12 | Replay scoreboard command | |
+| 11 | `coalesce run` binary + state store | done (`run`, `StateStore`, journal, dry-run; reconcile → classify → blame → decide on `BatchCiFailed` + `--failure-fixture`) |
+| 12 | Replay scoreboard command | done (`coalesce replay --state-dir`, `replay::scoreboard_from_store`) |
 | 13 | Tagged release builds + checksums | |
-| 14 | E2E restart mid-bisect (memory connector) | |
-| 15 | Fixture echoing names decision | |
+| 14 | E2E restart mid-bisect (memory connector) | partial (`mid_bisect_memory_restart` checkpoint + reconcile; live `MemoryConnector` dispatch TBD) |
+| 15 | Fixture echoing names decision | done (`docs/fixture-public-names.md`) |

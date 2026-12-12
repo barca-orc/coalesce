@@ -11,7 +11,11 @@ fi
 
 PID="${DEPOT_PROJECT_ID:-}"
 if [[ -z "$PID" ]] && command -v depot >/dev/null; then
-  PID="$(depot projects list 2>/dev/null | awk -F, 'NR>1 && $2 ~ /coalesce/ { gsub(/^ +| +$/,"",$1); print $1; exit }')"
+  if [[ -z "${DEPOT_ORG_ID:-}" ]]; then
+    echo "Set DEPOT_ORG_ID to barca's Depot org before auto-picking a project (see docs/depot-barca-org.md)" >&2
+  else
+    PID="$(depot projects list 2>/dev/null | awk -F, 'NR>1 && $2 ~ /coalesce/ { gsub(/^ +| +$/,"",$1); print $1; exit }')"
+  fi
 fi
 
 if [[ -z "$PID" ]]; then

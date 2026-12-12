@@ -7,6 +7,8 @@ WF="${DEPOT_CI_WORKFLOW:-.depot/workflows/pr-checks.yml}"
 ORG_ARGS=()
 if [[ -n "${DEPOT_ORG_ID:-}" ]]; then
   ORG_ARGS=(--org "$DEPOT_ORG_ID")
+else
+  echo "Tip: export DEPOT_ORG_ID to barca's Depot org (not sciemo). See docs/depot-barca-org.md" >&2
 fi
 
 cd "$ROOT"

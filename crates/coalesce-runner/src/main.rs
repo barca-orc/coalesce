@@ -8,7 +8,8 @@ use coalesce_runner::parser_registry::default_registry;
 use coalesce_runner::{host_sync, replay, run_loop, state_store};
 use host_sync::sync_host as sync_host_view;
 use replay::scoreboard_from_store;
-use run_loop::{run_tick, HostObserve, HostRuntime, RunOptions};
+use coalesce_runner::run_budget::{run_single_tick, run_until_budget, RunBudgetConfig};
+use run_loop::{HostObserve, HostRuntime, RunOptions};
 use state_store::{load_host_file, StateStore};
 use std::path::PathBuf;
 
@@ -52,6 +53,12 @@ enum Commands {
         dry_run: bool,
         #[arg(long, default_value_t = true)]
         flake_redispatch: bool,
+        /// Wall-clock budget; `0` runs a single tick (default).
+        #[arg(long, default_value_t = 0)]
+        budget_secs: u64,
+        /// Sleep between ticks when `--budget-secs` > 0.
+        #[arg(long, default_value_t = 30)]
+        poll_interval_secs: u64,
     },
     /// Summarize journal.jsonl from prior `coalesce run` ticks (classify / decide counts).
     Replay {
@@ -131,11 +138,15 @@ fn main() {
             sync_host,
             dry_run,
             flake_redispatch,
+            budget_secs,
+            poll_interval_secs,
         } => {
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             let store = StateStore::new(&state_dir);
+            let host_path = host.clone().unwrap_or_else(|| store.host_path());
             let auto_sync = github_config.is_some() && depot_config.is_some();
-            if sync_host || auto_sync {
+            let sync_before_tick = sync_host || auto_sync || budget_secs > 0;
+            if sync_before_tick && budget_secs == 0 {
                 let gh_cfg = github_config
                     .as_ref()
                     .expect("--github-config required to sync host");
@@ -146,8 +157,6 @@ fn main() {
                 ))
                 .expect("sync host");
             }
-            let host_path = host.unwrap_or_else(|| store.host_path());
-            let host_view = load_host_file(&host_path).expect("read host view");
             let mut host_runtime = None;
             let mut host_observe = None;
             if let (Some(gh_path), Some(depot_path)) = (&github_config, &depot_config) {
@@ -166,28 +175,77 @@ fn main() {
                     host_runtime = Some(HostRuntime::new(github, depot));
                 }
             }
-            let out = rt
-                .block_on(run_tick(
-                    &store,
-                    &host_view,
-                    &RunOptions {
-                        dry_run,
-                        failure_fixture: failure_fixture.as_deref(),
-                        failure_workspace: failure_workspace.as_deref(),
-                        flake_redispatch,
-                    },
-                    host_runtime.as_ref(),
-                    host_observe.as_ref(),
-                ))
-                .expect("run tick");
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
-                    "commands_executed": out.command_count,
-                    "decisions": out.decisions.len(),
-                }))
-                .unwrap()
-            );
+            let opts = RunOptions {
+                dry_run,
+                failure_fixture: failure_fixture.as_deref(),
+                failure_workspace: failure_workspace.as_deref(),
+                flake_redispatch,
+            };
+            if budget_secs > 0 {
+                let gh_cfg_path = github_config.clone();
+                let depot_cfg_path = depot_config.clone();
+                let store_ref = &store;
+                let host_path_loop = host_path.clone();
+                let do_sync = sync_host || auto_sync;
+                let summary = rt
+                    .block_on(run_until_budget(
+                        &store,
+                        &opts,
+                        host_runtime.as_ref(),
+                        host_observe.as_ref(),
+                        RunBudgetConfig {
+                            budget: std::time::Duration::from_secs(budget_secs),
+                            poll_interval: std::time::Duration::from_secs(poll_interval_secs),
+                        },
+                        || {
+                            let store = store_ref;
+                            let gh = gh_cfg_path.clone();
+                            let dep = depot_cfg_path.clone();
+                            let hp = host_path_loop.clone();
+                            async move {
+                                if do_sync {
+                                    let gh = gh.ok_or_else(|| {
+                                        coalesce_runner::run_loop::RunLoopError::HostSync(
+                                            "--github-config required when syncing in run loop"
+                                                .into(),
+                                        )
+                                    })?;
+                                    sync_host_view(store, &gh, dep.as_deref())
+                                        .await
+                                        .map_err(|e| {
+                                            coalesce_runner::run_loop::RunLoopError::HostSync(
+                                                e.to_string(),
+                                            )
+                                        })?;
+                                }
+                                load_host_file(&hp).map_err(|e| {
+                                    coalesce_runner::run_loop::RunLoopError::State(e)
+                                })
+                            }
+                        },
+                    ))
+                    .expect("run budget");
+                println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+            } else {
+                let host_view = load_host_file(&host_path).expect("read host view");
+                let out = rt
+                    .block_on(run_single_tick(
+                        &store,
+                        &host_view,
+                        &opts,
+                        host_runtime.as_ref(),
+                        host_observe.as_ref(),
+                    ))
+                    .expect("run tick");
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "commands_executed": out.command_count,
+                        "decisions": out.decisions.len(),
+                    }))
+                    .unwrap()
+                );
+            }
         }
         Commands::Replay {
             state_dir,

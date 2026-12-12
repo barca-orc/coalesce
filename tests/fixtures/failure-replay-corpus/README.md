@@ -11,8 +11,8 @@ cases/<id>/
   case.json          # BatchBlameCase (arming_order, prs, observed.*)
   answer.json        # expected reject, land, retry (+ failure analysis keys)
   replay.json        # optional: { "no_fix": true, "notes": "…" }
-  log.txt            # optional: CI stdout for future log-only replay
-  observed_jobs.json # optional: Depot job rows → ObservedCiFailure (future)
+  log.txt            # optional: CI stdout (overrides `batch_failed` via log digest)
+  observed_depot.json # optional: `{ "jobs": [...], "tip_failed_tests": [], "retry_passed": false }`
 ```
 
 ## Pass criteria

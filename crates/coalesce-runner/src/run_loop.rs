@@ -31,6 +31,8 @@ pub enum RunLoopError {
     Effects(#[from] EffectsError),
     #[error("failure attribution: {0}")]
     Attribution(#[from] crate::failure_attribution::FailureAttributionError),
+    #[error("host sync: {0}")]
+    HostSync(String),
 }
 
 async fn enrich_batch_ci_failed_from_host(

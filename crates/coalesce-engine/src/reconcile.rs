@@ -99,6 +99,14 @@ pub fn reconcile_to_events(
         });
     }
 
+    let host_tip_red = !host.tip_failed_tests.is_empty();
+    let snap_tip_red = snapshot.map(|s| s.target_branch_red).unwrap_or(false);
+    if host_tip_red != snap_tip_red {
+        events.push(EngineEvent::TargetBranchHealth {
+            red: host_tip_red,
+        });
+    }
+
     let queue_prs = snapshot.map(queue_pr_set).unwrap_or_default();
 
     for armed in &host.armed_pull_requests {
@@ -233,6 +241,34 @@ mod tests {
                 max_batch_size_override: None,
             })
             .unwrap();
+    }
+
+    #[test]
+    fn tip_failed_tests_syncs_target_branch_health() {
+        let host = HostReconcileView {
+            branch_tip: Revision("tip".into()),
+            armed_pull_requests: vec![],
+            batch_runs: vec![],
+            merged_pull_requests: vec![],
+            tip_failed_tests: vec!["tests/test_tax.py::test_with_tax".into()],
+        };
+        let plan = reconcile_to_events(None, &host);
+        assert!(plan.events.iter().any(|e| matches!(
+            e,
+            EngineEvent::TargetBranchHealth { red: true }
+        )));
+        let mut engine = Engine::new(EngineConfig::default());
+        apply_reconcile_plan(&mut engine, &plan).unwrap();
+        let snap = engine.snapshot();
+        let green = HostReconcileView {
+            tip_failed_tests: vec![],
+            ..host.clone()
+        };
+        let plan2 = reconcile_to_events(Some(snap), &green);
+        assert!(plan2.events.iter().any(|e| matches!(
+            e,
+            EngineEvent::TargetBranchHealth { red: false }
+        )));
     }
 
     #[test]

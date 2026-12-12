@@ -13,4 +13,5 @@ pub mod parser_registry;
 pub mod host_sync;
 pub mod replay;
 pub mod run_loop;
+pub mod run_budget;
 pub mod state_store;

@@ -1,7 +1,10 @@
 //! Historical failure replay (checklist C13): fixture trees → decision vs answer key.
 
-use crate::failure_pipeline::{run_failure_pipeline, FailurePipelineError, FailurePipelineResult};
-use coalesce_blame::BatchBlameAnswer;
+use crate::failure_pipeline::{
+    run_failure_pipeline, run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult,
+};
+use coalesce_blame::{materialize_batch_tree, BatchBlameCase, BatchBlameAnswer};
+use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -150,8 +153,62 @@ fn row_from_pipeline(
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+struct ProductionObservationOverlay {
+    #[serde(default)]
+    jobs: Vec<JobStatus>,
+    #[serde(default)]
+    tip_failed_tests: Vec<String>,
+    #[serde(default)]
+    retry_passed: bool,
+}
+
+/// Merge optional `log.txt` + `observed_depot.json` over `case.json` (production import).
+fn overlay_production_observation(
+    case_dir: &Path,
+    case: &mut BatchBlameCase,
+) -> Result<(), FailureReplayError> {
+    let overlay_path = case_dir.join("observed_depot.json");
+    let overlay: ProductionObservationOverlay = if overlay_path.is_file() {
+        let text = fs::read_to_string(&overlay_path)?;
+        serde_json::from_str(&text)?
+    } else {
+        ProductionObservationOverlay::default()
+    };
+    let log_path = case_dir.join("log.txt");
+    if log_path.is_file() || !overlay.jobs.is_empty() {
+        let log_text = fs::read_to_string(&log_path).unwrap_or_default();
+        let observed = observed_from_depot_jobs(&overlay.jobs, &log_text);
+        if !observed.batch_failed.is_empty() {
+            case.observed.batch_failed = observed.batch_failed;
+        }
+        if let Some(d) = observed.deterministic {
+            case.observed.deterministic = Some(d);
+        }
+    }
+    if overlay.retry_passed {
+        case.observed.deterministic = Some(false);
+    }
+    if !overlay.tip_failed_tests.is_empty() {
+        case.observed.develop_failed = overlay.tip_failed_tests;
+    }
+    Ok(())
+}
+
 pub fn replay_failure_case(case_dir: &Path) -> Result<FailureReplayCaseRow, FailureReplayError> {
-    let pipeline = run_failure_pipeline(case_dir)?;
+    let case_json = fs::read_to_string(case_dir.join("case.json"))?;
+    let mut case: BatchBlameCase = serde_json::from_str(&case_json)?;
+    overlay_production_observation(case_dir, &mut case)?;
+    let pipeline = if case_dir.join("observed_depot.json").is_file()
+        || case_dir.join("log.txt").is_file()
+    {
+        let tmp = tempfile::tempdir().map_err(FailureReplayError::Io)?;
+        materialize_batch_tree(case_dir, &case, tmp.path())
+            .map_err(|e| FailureReplayError::Corpus(e.to_string()))?;
+        run_failure_pipeline_on_case(tmp.path(), case)?
+    } else {
+        run_failure_pipeline(case_dir)?
+    };
     let answer_json = fs::read_to_string(case_dir.join("answer.json"))?;
     let answer: BatchBlameAnswer = serde_json::from_str(&answer_json)?;
     let meta = load_replay_meta(case_dir);

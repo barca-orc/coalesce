@@ -18,7 +18,7 @@ default-members = ["crates/coalesce-runner"]
 version = "0.0.1"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/barca/coalesce"
+repository = "https://github.com/barca-orc/coalesce"
 rust-version = "1.83"
 
 [workspace.dependencies]

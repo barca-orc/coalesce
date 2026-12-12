@@ -44,7 +44,7 @@ cargo run -p coalesce-runner -- simulate-enqueue --pr 1
 
 Tagged builds (`v0.1.0`, …): see [docs/releases.md](docs/releases.md) for the GitHub Actions workflow (multi-platform `coalesce` + `SHA256SUMS.txt`).
 
-This repo dogfoods coalesce as its merge queue — [docs/dogfooding.md](docs/dogfooding.md). Moving to the **barca** org for Depot: [docs/org-migration-barca.md](docs/org-migration-barca.md).
+This repo dogfoods coalesce as its merge queue — [docs/dogfooding.md](docs/dogfooding.md). Hosted in **[barca-orc](https://github.com/barca-orc/coalesce)** for Depot — [docs/org-migration-barca.md](docs/org-migration-barca.md).
 
 ## Test fixtures (next step)
 

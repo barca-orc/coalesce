@@ -1,34 +1,34 @@
-# Move coalesce to the **barca** GitHub org (Depot)
+# Move coalesce to the **barca-orc** GitHub org (Depot)
 
-Goal: host at **`barca/coalesce`** so Depot CI can target the same org/project as your other repos.
+Goal: host at **`barca-orc/coalesce`** so Depot CI can target the same org/project as your other repos.
 
 ## 1. Transfer the repository
 
-You need **admin** on `ExSidius/coalesce` and permission to create repos in **barca**.
+You need **admin** on the source repo and permission to create repos in **barca-orc**.
 
 **GitHub UI (recommended):**
 
 1. [ExSidius/coalesce → Settings → General](https://github.com/ExSidius/coalesce/settings)
 2. **Danger zone** → **Transfer ownership**
-3. New owner: `barca` (exact org login)
+3. New owner: `barca-orc` (exact org login)
 4. An org owner accepts the transfer
 
 **CLI (after `gh auth login` with a PAT that has `repo` + org admin):**
 
 ```bash
-gh api -X POST repos/ExSidius/coalesce/transfer -f new_owner=barca
+gh api -X POST repos/OWNER/coalesce/transfer -f new_owner=barca-orc
 ```
 
 ## 2. Local git remote
 
 ```bash
-git remote set-url origin https://github.com/barca/coalesce.git
+git remote set-url origin https://github.com/barca-orc/coalesce.git
 git fetch origin
 ```
 
 ## 3. Depot
 
-1. In [Depot](https://depot.dev), add or link the **barca/coalesce** GitHub repo to your project.
+1. In [Depot](https://depot.dev), add or link the **barca-orc/coalesce** GitHub repo to your project.
 2. Add `.depot/workflows/pr-checks.yml` (or your workflow path) on `main`.
 3. Org/repo secrets:
    - `DEPOT_TOKEN` — Depot org token (Actions)
@@ -57,15 +57,15 @@ Use workflow_dispatch `write_mode: shadow` before `live`.
 
 ## 5. Releases
 
-- Tag `v0.0.1` already exists on **ExSidius/coalesce**; after transfer, releases live under **barca/coalesce** (same tag can be re-pushed).
-- Update install URLs in release notes to `github.com/barca/coalesce`.
+- Re-create **`v0.0.1`** on **barca-orc/coalesce** if needed (`git push origin v0.0.1` or a new patch tag).
+- Install URLs use `github.com/barca-orc/coalesce`.
 
 ## 6. Checklist
 
 - [ ] Repo transferred and remote updated
-- [ ] `config/coalesce.github.json` owner = `barca`
+- [ ] `config/coalesce.github.json` owner = `barca-orc`
 - [ ] `config/coalesce.depot.json` project id + workflow path set
 - [ ] Depot workflow file in repo
-- [ ] `DEPOT_TOKEN` secret on barca/coalesce
+- [ ] `DEPOT_TOKEN` secret on barca-orc/coalesce
 - [ ] `coalesce depot-smoke` green on a throwaway ref
 - [ ] Queue workflow pushed; shadow run → live

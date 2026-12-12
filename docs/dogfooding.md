@@ -1,6 +1,6 @@
 # Dogfooding: merge queue on this repo
 
-Coalesce runs against **barca/coalesce** (after [org transfer](org-migration-barca.md)). Use **GitHub Actions** for batch CI and/or **Depot** when `config/coalesce.depot.json` is present.
+Coalesce runs against **[barca-orc/coalesce](https://github.com/barca-orc/coalesce)**. Use **GitHub Actions** for batch CI and/or **Depot** when `config/coalesce.depot.json` is present.
 
 ## Arm a PR
 

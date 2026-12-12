@@ -1,9 +1,9 @@
 use coalesce_engine::reconcile::HostReconcileView;
-use coalesce_engine::{Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
 use coalesce_engine::QueueItemStatus;
+use coalesce_engine::{Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
 use coalesce_runner::run_loop::{run_tick, RunOptions};
-use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::{JournalLine, StateStore};
+use coalesce_runner::write_mode::RunWriteMode;
 
 /// Journaled `batch_outcome_decision` is applied at the **start** of the next `coalesce run` tick.
 #[test]

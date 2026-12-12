@@ -40,7 +40,10 @@ pub struct AdapterApprovedCommand {
 }
 
 impl AdapterApprovedCommand {
-    pub fn new(command: EngineCommand, snapshot: &EngineSnapshot) -> Result<Self, AdapterContractViolation> {
+    pub fn new(
+        command: EngineCommand,
+        snapshot: &EngineSnapshot,
+    ) -> Result<Self, AdapterContractViolation> {
         adapter_may_execute(&command, snapshot)?;
         Ok(Self { command })
     }

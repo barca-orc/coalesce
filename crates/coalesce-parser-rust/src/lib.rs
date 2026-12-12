@@ -29,10 +29,9 @@ impl LanguageParser for RustParser {
                 .or_default()
                 .insert(target.clone());
             for dep in targets {
-                graph.edges.insert((
-                    TargetId(format!("file::{}", dep.display())),
-                    target.clone(),
-                ));
+                graph
+                    .edges
+                    .insert((TargetId(format!("file::{}", dep.display())), target.clone()));
             }
         }
         Ok(graph)

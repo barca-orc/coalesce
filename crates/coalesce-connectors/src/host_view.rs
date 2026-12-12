@@ -5,9 +5,9 @@ use crate::depot::{
     RunStatusResponse,
 };
 use crate::failure_observation::observed_from_depot_jobs;
-use coalesce_effects::{CiLogPort, CiRunId};
 use crate::github::{GitHubConfig, GitHubConnector};
 use coalesce_effects::EffectsError;
+use coalesce_effects::{CiLogPort, CiRunId};
 use coalesce_engine::reconcile::{HostBatchRun, HostReconcileView, HostSuiteState};
 use coalesce_engine::{BatchId, BatchStatus, EngineSnapshot, PullRequestId, Revision};
 use serde::Deserialize;
@@ -33,9 +33,7 @@ pub async fn host_reconcile_view_from_github(
     })
 }
 
-pub fn ci_run_hints_from_journal_lines(
-    lines: &[serde_json::Value],
-) -> Vec<CiRunJournalHint> {
+pub fn ci_run_hints_from_journal_lines(lines: &[serde_json::Value]) -> Vec<CiRunJournalHint> {
     let mut by_batch: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
     for detail in lines {
         if detail.get("batch").is_none() || detail.get("run").is_none() {
@@ -154,9 +152,7 @@ async fn resolve_depot_run_id(
     let Some(revision) = revision else {
         return Ok(None);
     };
-    let listed = depot
-        .list_runs_for_repo(Some(revision.0.as_str()))
-        .await?;
+    let listed = depot.list_runs_for_repo(Some(revision.0.as_str())).await?;
     Ok(
         pick_run_for_batch(batch_id, batch_ref_prefix, revision, &listed.runs)
             .map(|r| r.run_id.clone()),
@@ -181,19 +177,24 @@ pub async fn depot_batch_runs_for_snapshot(
             BatchStatus::Testing { revision } => Some(revision.clone()),
             _ => None,
         };
-        let pull_requests: Vec<PullRequestId> =
-            batch_row.pull_requests.iter().copied().collect();
-        let depot_run_id =
-            resolve_depot_run_id(batch_row.id.0, revision.as_ref(), batch_ref_prefix, depot, journal_hints)
-                .await?;
+        let pull_requests: Vec<PullRequestId> = batch_row.pull_requests.iter().copied().collect();
+        let depot_run_id = resolve_depot_run_id(
+            batch_row.id.0,
+            revision.as_ref(),
+            batch_ref_prefix,
+            depot,
+            journal_hints,
+        )
+        .await?;
         let suite = if let Some(ref run_id) = depot_run_id {
-            let status = depot
-                .client_run_status(run_id)
-                .await
-                .unwrap_or_else(|_| RunStatusResponse {
-                    status: "running".into(),
-                    workflows: vec![],
-                });
+            let status =
+                depot
+                    .client_run_status(run_id)
+                    .await
+                    .unwrap_or_else(|_| RunStatusResponse {
+                        status: "running".into(),
+                        workflows: vec![],
+                    });
             host_suite_from_depot_run(&status)
         } else {
             HostSuiteState::Pending
@@ -220,15 +221,11 @@ pub async fn host_reconcile_view_with_depot(
     let mut view = host_reconcile_view_from_github(github).await?;
     if let Some(snap) = snapshot {
         let hints = ci_run_hints_from_journal_lines(journal_ci_started_details);
-        view.batch_runs = depot_batch_runs_for_snapshot(snap, batch_ref_prefix, &hints, depot)
-            .await?;
+        view.batch_runs =
+            depot_batch_runs_for_snapshot(snap, batch_ref_prefix, &hints, depot).await?;
     }
-    view.tip_failed_tests = tip_failed_tests_for_target(
-        depot,
-        &github_cfg.target_branch,
-        &view.branch_tip,
-    )
-    .await?;
+    view.tip_failed_tests =
+        tip_failed_tests_for_target(depot, &github_cfg.target_branch, &view.branch_tip).await?;
     Ok(view)
 }
 
@@ -272,8 +269,7 @@ pub async fn github_actions_batch_runs_for_snapshot(
             BatchStatus::Testing { revision } => Some(revision.clone()),
             _ => None,
         };
-        let pull_requests: Vec<PullRequestId> =
-            batch_row.pull_requests.iter().copied().collect();
+        let pull_requests: Vec<PullRequestId> = batch_row.pull_requests.iter().copied().collect();
         let depot_run_id = journal_hints
             .iter()
             .find(|h| h.batch == batch_row.id.0)
@@ -314,8 +310,7 @@ pub async fn host_reconcile_view_with_github_actions(
         )
         .await?;
     }
-    view.tip_failed_tests =
-        tip_failed_check_names(github.client(), &view.branch_tip).await?;
+    view.tip_failed_tests = tip_failed_check_names(github.client(), &view.branch_tip).await?;
     Ok(view)
 }
 
@@ -342,8 +337,7 @@ mod tests {
         )];
         let rev = Revision("abc123deadbeef".into());
         assert_eq!(
-            pick_run_for_batch(0, "coalesce/batch-", &rev, &rows)
-                .map(|r| r.run_id.as_str()),
+            pick_run_for_batch(0, "coalesce/batch-", &rev, &rows).map(|r| r.run_id.as_str()),
             Some("run_a")
         );
         let wrong_sha = Revision("00000000000000".into());

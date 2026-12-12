@@ -51,7 +51,8 @@ async fn attribution_skews_belief_from_fixture_tree() {
         batch_failed: case.observed.batch_failed.clone(),
         ..ObservedCiFailure::default()
     };
-    let log = "FAILED tests/test_close_once.py::test_close - TypeError\nshop/orders.py:4: in close\n";
+    let log =
+        "FAILED tests/test_close_once.py::test_close - TypeError\nshop/orders.py:4: in close\n";
 
     let bundle = attribution_bundle_for_batch(
         &mem,
@@ -67,7 +68,11 @@ async fn attribution_skews_belief_from_fixture_tree() {
     .expect("multi-pr batch");
 
     assert!(
-        bundle.belief.scores.iter().any(|s| (*s - 1.0 / 3.0).abs() > 0.05),
+        bundle
+            .belief
+            .scores
+            .iter()
+            .any(|s| (*s - 1.0 / 3.0).abs() > 0.05),
         "expected non-uniform posterior, got {:?}",
         bundle.belief.scores
     );

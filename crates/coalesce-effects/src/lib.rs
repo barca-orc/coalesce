@@ -113,11 +113,7 @@ where
                     };
                     let mut events = Vec::with_capacity(spec.pull_requests.len());
                     for pr in spec.pull_requests {
-                        match self
-                            .vcs
-                            .merge_pull_request(pr, Some(&spec.revision))
-                            .await
-                        {
+                        match self.vcs.merge_pull_request(pr, Some(&spec.revision)).await {
                             Ok(()) => events.push(EngineEvent::MergeSucceeded { pr }),
                             Err(e) => {
                                 return Ok(vec![EngineEvent::MergeFailed {

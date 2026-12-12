@@ -33,16 +33,13 @@ pub async fn run_depot_smoke(
     let deadline = std::time::Instant::now() + poll_timeout;
     let status = loop {
         if std::time::Instant::now() >= deadline {
-            return Err(DepotSmokeError::Effects(coalesce_effects::EffectsError::Ci(
-                "depot-smoke poll timeout".into(),
-            )));
+            return Err(DepotSmokeError::Effects(
+                coalesce_effects::EffectsError::Ci("depot-smoke poll timeout".into()),
+            ));
         }
-        let id = coalesce_connectors::depot::parse_ci_run_id(&run.0)
-            .ok_or_else(|| {
-                DepotSmokeError::Effects(coalesce_effects::EffectsError::Ci(
-                    "bad run id".into(),
-                ))
-            })?;
+        let id = coalesce_connectors::depot::parse_ci_run_id(&run.0).ok_or_else(|| {
+            DepotSmokeError::Effects(coalesce_effects::EffectsError::Ci("bad run id".into()))
+        })?;
         let snap = depot.client_run_status(id).await?;
         if let Some(terminal) = coalesce_connectors::depot::map_terminal_run_status(&snap) {
             break terminal;

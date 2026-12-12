@@ -1,10 +1,10 @@
 //! Shared language parser registry for doctor + failure attribution.
 
 use coalesce_parser::ParserRegistry;
+use coalesce_parser::WorkspaceRoot;
 use coalesce_parser_python::PythonParser;
 use coalesce_parser_rust::RustParser;
 use coalesce_parser_typescript::TypeScriptParser;
-use coalesce_parser::WorkspaceRoot;
 
 pub fn default_registry() -> ParserRegistry {
     let mut registry = ParserRegistry::new();

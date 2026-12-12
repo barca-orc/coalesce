@@ -55,14 +55,9 @@ async fn batch_run_suite_from_list_runs_by_batch_branch_ref() {
         })
         .unwrap();
 
-    let runs = depot_batch_runs_for_snapshot(
-        engine.snapshot(),
-        "coalesce/batch-",
-        &[],
-        &depot,
-    )
-    .await
-    .expect("batch runs");
+    let runs = depot_batch_runs_for_snapshot(engine.snapshot(), "coalesce/batch-", &[], &depot)
+        .await
+        .expect("batch runs");
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].depot_run_id.as_deref(), Some("run_batch_0"));
     assert_eq!(runs[0].suite, HostSuiteState::Passed);
@@ -109,14 +104,9 @@ async fn list_runs_does_not_cross_match_batch_id_in_ref() {
         })
         .unwrap();
 
-    let runs = depot_batch_runs_for_snapshot(
-        engine.snapshot(),
-        "coalesce/batch-",
-        &[],
-        &depot,
-    )
-    .await
-    .expect("batch runs");
+    let runs = depot_batch_runs_for_snapshot(engine.snapshot(), "coalesce/batch-", &[], &depot)
+        .await
+        .expect("batch runs");
     assert_eq!(runs.len(), 1);
     assert!(runs[0].depot_run_id.is_none());
 }

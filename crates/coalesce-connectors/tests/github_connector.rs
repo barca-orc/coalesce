@@ -1,7 +1,7 @@
 use coalesce_connectors::{GitHubConfig, GitHubConnector};
 use coalesce_effects::{NotifyPort, VcsPort};
-use wiremock::matchers::body_partial_json;
 use coalesce_engine::{BatchId, PullRequestId, Revision};
+use wiremock::matchers::body_partial_json;
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -144,7 +144,9 @@ async fn github_merge_includes_tested_sha() {
             "merge_method": "squash",
             "sha": "testedsha"
         })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "merged": true })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "merged": true })),
+        )
         .mount(&server)
         .await;
     Mock::given(method("POST"))

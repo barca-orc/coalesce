@@ -4,16 +4,14 @@ mod client;
 mod config;
 
 pub use client::{
-    ci_run_id, ListRunsResponse, ListRunsRow, map_terminal_run_status, parse_ci_run_id, JobStatus,
+    ci_run_id, map_terminal_run_status, parse_ci_run_id, JobStatus, ListRunsResponse, ListRunsRow,
     RunStatusResponse,
 };
 pub use config::DepotConfig;
 
 use async_trait::async_trait;
 use client::DepotCiClient;
-use coalesce_effects::{
-    BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, RawCiLog,
-};
+use coalesce_effects::{BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, RawCiLog};
 use coalesce_engine::{BatchId, Revision};
 use std::sync::Arc;
 
@@ -42,22 +40,19 @@ impl DepotConnector {
         &self,
         sha_prefix: Option<&str>,
     ) -> Result<ListRunsResponse, EffectsError> {
-        const STATUSES: &[&str] = &[
-            "queued", "running", "finished", "failed", "cancelled",
-        ];
+        const STATUSES: &[&str] = &["queued", "running", "finished", "failed", "cancelled"];
         self.client
             .list_runs(&self.client.config().repo_slug(), sha_prefix, STATUSES)
             .await
     }
 
-    pub async fn per_job_results(&self, run: &CiRunId) -> Result<Vec<client::JobStatus>, EffectsError> {
+    pub async fn per_job_results(
+        &self,
+        run: &CiRunId,
+    ) -> Result<Vec<client::JobStatus>, EffectsError> {
         let id = parse_ci_run_id(&run.0).ok_or_else(|| EffectsError::Ci("bad run id".into()))?;
         let status = self.client.run_status(id).await?;
-        Ok(status
-            .workflows
-            .into_iter()
-            .flat_map(|w| w.jobs)
-            .collect())
+        Ok(status.workflows.into_iter().flat_map(|w| w.jobs).collect())
     }
 }
 
@@ -69,10 +64,7 @@ impl CiPort for DepotConnector {
         revision: Revision,
     ) -> Result<CiRunId, EffectsError> {
         let git_ref = revision.0.clone();
-        let run_id = self
-            .client
-            .dispatch_workflow(&git_ref, batch.0)
-            .await?;
+        let run_id = self.client.dispatch_workflow(&git_ref, batch.0).await?;
         Ok(CiRunId(ci_run_id(&run_id)))
     }
 
@@ -80,7 +72,8 @@ impl CiPort for DepotConnector {
         let client = Arc::clone(&self.client);
         let run_key = run.0.clone();
         Box::pin(async move {
-            let id = parse_ci_run_id(&run_key).ok_or_else(|| EffectsError::Ci("bad run id".into()))?;
+            let id =
+                parse_ci_run_id(&run_key).ok_or_else(|| EffectsError::Ci("bad run id".into()))?;
             for _ in 0..240 {
                 let snap = client.run_status(id).await?;
                 if let Some(terminal) = map_terminal_run_status(&snap) {
@@ -107,13 +100,7 @@ impl CiLogPort for DepotConnector {
             .iter()
             .flat_map(|w| w.jobs.iter())
             .find(|j| j.status == "failed" || j.status == "finished")
-            .or_else(|| {
-                status
-                    .workflows
-                    .iter()
-                    .flat_map(|w| w.jobs.iter())
-                    .next()
-            })
+            .or_else(|| status.workflows.iter().flat_map(|w| w.jobs.iter()).next())
             .ok_or_else(|| EffectsError::Ci("no jobs on Depot run".into()))?;
         let text = self.client.job_attempt_logs(&job.job_id).await?;
         Ok(RawCiLog::from_str(text))

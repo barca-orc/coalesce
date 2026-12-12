@@ -1,8 +1,8 @@
 use coalesce_engine::reconcile::{HostArmedPullRequest, HostReconcileView};
 use coalesce_engine::{BatchId, CiFailureKind, PullRequestId, Revision};
 use coalesce_runner::run_loop::{run_tick, RunOptions};
-use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
+use coalesce_runner::write_mode::RunWriteMode;
 use std::path::PathBuf;
 
 #[test]

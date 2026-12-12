@@ -1,7 +1,9 @@
 //! Live failure → blame decision from Depot run + GitHub PR diffs (shadow dry-run #3).
 
 use crate::failure_case::blame_case_for_batch;
-use crate::failure_pipeline::{run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult};
+use crate::failure_pipeline::{
+    run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult,
+};
 use coalesce_connectors::{observed_from_depot_jobs, DepotConnector, GitHubConnector};
 use coalesce_effects::{CiLogPort, CiRunId};
 use coalesce_engine::{BatchId, Engine};
@@ -44,11 +46,11 @@ pub async fn failure_pipeline_from_depot_run(
         Some(workspace),
     )
     .await
-        .map_err(|e| {
-            FailurePipelineError::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                e.to_string(),
-            ))
-        })?;
+    .map_err(|e| {
+        FailurePipelineError::Io(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            e.to_string(),
+        ))
+    })?;
     run_failure_pipeline_on_case(workspace, case)
 }

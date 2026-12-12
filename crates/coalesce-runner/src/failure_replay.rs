@@ -3,7 +3,7 @@
 use crate::failure_pipeline::{
     run_failure_pipeline, run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult,
 };
-use coalesce_blame::{materialize_batch_tree, BatchBlameCase, BatchBlameAnswer};
+use coalesce_blame::{materialize_batch_tree, BatchBlameAnswer, BatchBlameCase};
 use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -19,7 +19,9 @@ pub enum FailureOutcomeKind {
 }
 
 /// High-level operator outcome derived from [`coalesce_blame::BatchOutcomeDecision`].
-pub fn outcome_kind_from_decision(decision: &coalesce_blame::BatchOutcomeDecision) -> FailureOutcomeKind {
+pub fn outcome_kind_from_decision(
+    decision: &coalesce_blame::BatchOutcomeDecision,
+) -> FailureOutcomeKind {
     if decision.retry && decision.reject.is_empty() {
         return FailureOutcomeKind::Retry;
     }
@@ -199,16 +201,15 @@ pub fn replay_failure_case(case_dir: &Path) -> Result<FailureReplayCaseRow, Fail
     let case_json = fs::read_to_string(case_dir.join("case.json"))?;
     let mut case: BatchBlameCase = serde_json::from_str(&case_json)?;
     overlay_production_observation(case_dir, &mut case)?;
-    let pipeline = if case_dir.join("observed_depot.json").is_file()
-        || case_dir.join("log.txt").is_file()
-    {
-        let tmp = tempfile::tempdir().map_err(FailureReplayError::Io)?;
-        materialize_batch_tree(case_dir, &case, tmp.path())
-            .map_err(|e| FailureReplayError::Corpus(e.to_string()))?;
-        run_failure_pipeline_on_case(tmp.path(), case)?
-    } else {
-        run_failure_pipeline(case_dir)?
-    };
+    let pipeline =
+        if case_dir.join("observed_depot.json").is_file() || case_dir.join("log.txt").is_file() {
+            let tmp = tempfile::tempdir().map_err(FailureReplayError::Io)?;
+            materialize_batch_tree(case_dir, &case, tmp.path())
+                .map_err(|e| FailureReplayError::Corpus(e.to_string()))?;
+            run_failure_pipeline_on_case(tmp.path(), case)?
+        } else {
+            run_failure_pipeline(case_dir)?
+        };
     let answer_json = fs::read_to_string(case_dir.join("answer.json"))?;
     let answer: BatchBlameAnswer = serde_json::from_str(&answer_json)?;
     let meta = load_replay_meta(case_dir);

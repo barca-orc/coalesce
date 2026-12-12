@@ -15,7 +15,8 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
             .strip_prefix(&root.0)
             .map_err(|e| ParseError::IoMessage(e.to_string()))?
             .to_path_buf();
-        let source = std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
+        let source =
+            std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
         let imported = imports_in_rust_source(&rel, &source)?;
         if !imported.is_empty() {
             graph.edges.insert(rel, imported);
@@ -24,7 +25,10 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
     Ok(graph)
 }
 
-pub fn imports_in_rust_source(relative_file: &Path, source: &str) -> Result<BTreeSet<PathBuf>, ParseError> {
+pub fn imports_in_rust_source(
+    relative_file: &Path,
+    source: &str,
+) -> Result<BTreeSet<PathBuf>, ParseError> {
     let file = syn::parse_file(source).map_err(|e| ParseError::SyntaxMessage(e.to_string()))?;
     let mut out = BTreeSet::new();
     let crate_root = relative_file.parent().unwrap_or_else(|| Path::new(""));

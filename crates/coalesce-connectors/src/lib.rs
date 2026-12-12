@@ -16,8 +16,7 @@ pub use failure_observation::{
 pub use github::{GitHubArmedPullRequest, GitHubConfig, GitHubConnector};
 pub use host_view::{
     ci_run_hints_from_journal_lines, ci_run_id_from_depot_host, ci_run_id_from_host,
-    depot_batch_runs_for_snapshot, host_reconcile_view_with_github_actions,
-    depot_run_id_for_batch, host_reconcile_view_from_github, host_reconcile_view_with_depot,
-    CiRunJournalHint,
+    depot_batch_runs_for_snapshot, depot_run_id_for_batch, host_reconcile_view_from_github,
+    host_reconcile_view_with_depot, host_reconcile_view_with_github_actions, CiRunJournalHint,
 };
 pub use memory::MemoryConnector;

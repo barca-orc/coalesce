@@ -6,22 +6,21 @@ use crate::failure_case::blame_case_for_batch;
 use crate::failure_pipeline::{
     journal_failure_pipeline, run_failure_pipeline, run_failure_pipeline_on_case,
 };
+use crate::host_ci::HostCi;
 use crate::host_sync::tip_failed_tests_from_store;
 use crate::run_loop::RunOptions;
-use crate::write_mode::RunWriteMode;
 use crate::state_store::{JournalLine, StateStore};
+use crate::write_mode::RunWriteMode;
 use coalesce_connectors::{
     observed_from_depot_jobs, observed_with_retry_pass, DepotConnector, GitHubConnector,
     MemoryConnector,
 };
-use crate::host_ci::HostCi;
 use coalesce_effects::{CiRunId, CommandDispatcher, EffectsError};
 use coalesce_engine::{Engine, EngineCommand, EngineEvent, Revision};
 use std::collections::VecDeque;
 use thiserror::Error;
 
-pub type HostDispatcher =
-    CommandDispatcher<GitHubConnector, DepotConnector, GitHubConnector>;
+pub type HostDispatcher = CommandDispatcher<GitHubConnector, DepotConnector, GitHubConnector>;
 
 pub type GitHubActionsDispatcher =
     CommandDispatcher<GitHubConnector, GitHubConnector, GitHubConnector>;
@@ -32,10 +31,7 @@ pub enum HostDispatcherKind {
 }
 
 impl HostDispatcherKind {
-    pub async fn dispatch(
-        &self,
-        cmd: EngineCommand,
-    ) -> Result<Vec<EngineEvent>, EffectsError> {
+    pub async fn dispatch(&self, cmd: EngineCommand) -> Result<Vec<EngineEvent>, EffectsError> {
         match self {
             HostDispatcherKind::Depot(d) => d.dispatch(cmd).await,
             HostDispatcherKind::Actions(d) => d.dispatch(cmd).await,
@@ -183,7 +179,7 @@ async fn maybe_analyze_depot_failure(
     observed: &coalesce_connectors::ObservedCiFailure,
     opts: &RunOptions<'_>,
 ) -> Result<Option<crate::failure_pipeline::FailurePipelineResult>, CommandExecError> {
-  let tip_failed = tip_failed_tests_from_store(store);
+    let tip_failed = tip_failed_tests_from_store(store);
     if let Some(workspace) = opts.failure_workspace {
         let case = blame_case_for_batch(
             github,
@@ -227,9 +223,12 @@ async fn dispatch_run_ci(
     let status = ci.poll_until_complete(&run).await?;
     let tip_failed = tip_failed_tests_from_store(store);
     let (mut events, observed, log_text, active_run) = match status {
-        coalesce_effects::CiStatus::Passed => {
-            (vec![EngineEvent::BatchCiPassed { batch }], None, String::new(), run)
-        }
+        coalesce_effects::CiStatus::Passed => (
+            vec![EngineEvent::BatchCiPassed { batch }],
+            None,
+            String::new(),
+            run,
+        ),
         coalesce_effects::CiStatus::Failed { reason } => {
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;
             let (observed, log_text, active_run) = maybe_redispatch_for_flake(
@@ -342,10 +341,7 @@ async fn dispatch_one(
     cmd: EngineCommand,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
     match cmd {
-        EngineCommand::RunCi {
-            batch,
-            revision,
-        } if opts.write_mode.dispatches_ci() => {
+        EngineCommand::RunCi { batch, revision } if opts.write_mode.dispatches_ci() => {
             dispatch_run_ci(store, github, ci, engine, batch, revision, opts).await
         }
         other => dispatcher.dispatch(other).await,
@@ -390,10 +386,7 @@ pub async fn drain_command_queue(
         let events = dispatch_one(store, dispatcher, github, ci, engine, opts, cmd).await?;
         executed += 1;
         for event in events {
-            if let EngineEvent::BatchCiFailed {
-                batch, reason, ..
-            } = &event
-            {
+            if let EngineEvent::BatchCiFailed { batch, reason, .. } = &event {
                 if opts.failure_workspace.is_none() {
                     if let Some(fixture) = opts.failure_fixture {
                         let pipeline = run_failure_pipeline(fixture)?;
@@ -410,8 +403,7 @@ pub async fn drain_command_queue(
     Ok(executed)
 }
 
-pub type MemoryDispatcher =
-    CommandDispatcher<MemoryConnector, MemoryConnector, MemoryConnector>;
+pub type MemoryDispatcher = CommandDispatcher<MemoryConnector, MemoryConnector, MemoryConnector>;
 
 /// Memory ports for integration tests (shadow-run #14).
 pub async fn drain_memory_command_queue(
@@ -421,11 +413,7 @@ pub async fn drain_memory_command_queue(
     opts: &RunOptions<'_>,
     initial: Vec<EngineCommand>,
 ) -> Result<usize, CommandExecError> {
-    let dispatcher = CommandDispatcher::new(
-        memory.clone(),
-        memory.clone(),
-        memory.clone(),
-    );
+    let dispatcher = CommandDispatcher::new(memory.clone(), memory.clone(), memory.clone());
     let mut pending: VecDeque<EngineCommand> = initial.into();
     let mut deferred_tree: Option<EngineCommand> = None;
     let mut executed = 0usize;

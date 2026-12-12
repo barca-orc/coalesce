@@ -19,7 +19,10 @@ pub enum HostSyncError {
     Connector(String),
 }
 
-pub async fn sync_github_host(store: &StateStore, github_config: &Path) -> Result<(), HostSyncError> {
+pub async fn sync_github_host(
+    store: &StateStore,
+    github_config: &Path,
+) -> Result<(), HostSyncError> {
     sync_host(store, github_config, None, false).await
 }
 
@@ -46,14 +49,14 @@ pub async fn sync_host(
     let depot = if let Some(path) = depot_config {
         let depot_text = std::fs::read_to_string(path)?;
         let depot_cfg: DepotConfig = serde_json::from_str(&depot_text)?;
-        Some(
-            DepotConnector::new(depot_cfg).map_err(|e| HostSyncError::Connector(e.to_string()))?,
-        )
+        Some(DepotConnector::new(depot_cfg).map_err(|e| HostSyncError::Connector(e.to_string()))?)
     } else {
         None
     };
 
-    let snapshot = store.load_snapshot().map_err(|e| HostSyncError::Connector(e.to_string()))?;
+    let snapshot = store
+        .load_snapshot()
+        .map_err(|e| HostSyncError::Connector(e.to_string()))?;
     let journal = store
         .read_journal()
         .map_err(|e| HostSyncError::Connector(e.to_string()))?;
@@ -81,13 +84,7 @@ pub async fn sync_host(
         )
         .await
     } else if cfg.ci_workflow.is_some() {
-        host_reconcile_view_with_github_actions(
-            &github,
-            &cfg,
-            snapshot.as_ref(),
-            &ci_details,
-        )
-        .await
+        host_reconcile_view_with_github_actions(&github, &cfg, snapshot.as_ref(), &ci_details).await
     } else {
         host_reconcile_view_from_github(&github).await
     }

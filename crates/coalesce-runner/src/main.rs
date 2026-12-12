@@ -5,21 +5,17 @@ use clap::{Parser, Subcommand};
 use coalesce_engine::{Engine, EngineConfig, EngineEvent, PullRequestId};
 use coalesce_parser::WorkspaceRoot;
 use coalesce_runner::parser_registry::default_registry;
+use coalesce_runner::run_budget::{run_single_tick, run_until_budget, RunBudgetConfig};
+use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::{host_sync, replay, run_loop, state_store};
 use host_sync::sync_host as sync_host_view;
 use replay::scoreboard_from_store;
-use coalesce_runner::run_budget::{run_single_tick, run_until_budget, RunBudgetConfig};
-use coalesce_runner::write_mode::RunWriteMode;
 use run_loop::{HostObserve, HostRuntime, RunOptions};
 use state_store::{load_host_file, StateStore};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(
-    name = "coalesce",
-    about = "Open-source merge queue engine",
-    version,
-)]
+#[command(name = "coalesce", about = "Open-source merge queue engine", version)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -156,8 +152,7 @@ fn main() {
         } => {
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             let store = StateStore::new(&state_dir);
-            let write_mode =
-                RunWriteMode::from_flags(dry_run, shadow, shadow_simulate);
+            let write_mode = RunWriteMode::from_flags(dry_run, shadow, shadow_simulate);
             let shadow_observe = write_mode == RunWriteMode::ShadowObserve;
             let host_path = host.clone().unwrap_or_else(|| store.host_path());
             let auto_sync = github_config.is_some()
@@ -165,7 +160,9 @@ fn main() {
                     || github_config.as_ref().is_some_and(|p| {
                         std::fs::read_to_string(p)
                             .ok()
-                            .and_then(|t| serde_json::from_str::<coalesce_connectors::GitHubConfig>(&t).ok())
+                            .and_then(|t| {
+                                serde_json::from_str::<coalesce_connectors::GitHubConfig>(&t).ok()
+                            })
                             .and_then(|c| c.ci_workflow)
                             .is_some()
                     }));
@@ -197,7 +194,10 @@ fn main() {
                     coalesce_connectors::DepotConnector::new(depot_cfg).expect("depot")
                 });
                 host_observe = Some(HostObserve::new(github.clone(), depot.clone()));
-                if matches!(write_mode, RunWriteMode::Live | RunWriteMode::ShadowSimulate) {
+                if matches!(
+                    write_mode,
+                    RunWriteMode::Live | RunWriteMode::ShadowSimulate
+                ) {
                     host_runtime = Some(if let Some(depot) = depot {
                         HostRuntime::with_depot(github, depot)
                     } else if gh_cfg.ci_workflow.is_some() {
@@ -251,9 +251,8 @@ fn main() {
                                             )
                                         })?;
                                 }
-                                load_host_file(&hp).map_err(|e| {
-                                    coalesce_runner::run_loop::RunLoopError::State(e)
-                                })
+                                load_host_file(&hp)
+                                    .map_err(|e| coalesce_runner::run_loop::RunLoopError::State(e))
                             }
                         },
                     ))
@@ -285,9 +284,8 @@ fn main() {
             failure_corpus,
         } => {
             if let Some(corpus) = failure_corpus {
-                let report =
-                    coalesce_runner::failure_replay::replay_failure_corpus(&corpus)
-                        .expect("failure replay");
+                let report = coalesce_runner::failure_replay::replay_failure_corpus(&corpus)
+                    .expect("failure replay");
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
                 if report.failed > 0 || report.no_fix_violations > 0 {
                     std::process::exit(1);
@@ -331,4 +329,3 @@ fn main() {
         }
     }
 }
-

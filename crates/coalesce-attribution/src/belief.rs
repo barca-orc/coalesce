@@ -77,9 +77,7 @@ impl CulpritBelief {
             return true;
         }
         let first = self.scores[0];
-        self.scores
-            .iter()
-            .all(|s| (*s - first).abs() < 1e-9)
+        self.scores.iter().all(|s| (*s - first).abs() < 1e-9)
     }
 
     pub fn retain_ids(&self, keep: &[u64]) -> Self {

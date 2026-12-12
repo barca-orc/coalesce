@@ -64,7 +64,9 @@ pub fn run_failure_pipeline_on_case(
 }
 
 /// Load `case.json` + fixture tree: classify each signal, blame imports, infer culprits, decide.
-pub fn run_failure_pipeline(fixture_root: &Path) -> Result<FailurePipelineResult, FailurePipelineError> {
+pub fn run_failure_pipeline(
+    fixture_root: &Path,
+) -> Result<FailurePipelineResult, FailurePipelineError> {
     let case_json = std::fs::read_to_string(fixture_root.join("case.json"))?;
     let case: BatchBlameCase = serde_json::from_str(&case_json)?;
     let tmp = tempfile::tempdir()?;

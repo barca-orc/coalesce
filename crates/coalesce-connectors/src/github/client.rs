@@ -125,7 +125,8 @@ impl GitHubClient {
             .send()
             .await
             .map_err(|e| EffectsError::Vcs(e.to_string()))?;
-        if res.status() == StatusCode::NOT_FOUND || res.status() == StatusCode::UNPROCESSABLE_ENTITY {
+        if res.status() == StatusCode::NOT_FOUND || res.status() == StatusCode::UNPROCESSABLE_ENTITY
+        {
             return Ok(());
         }
         if !res.status().is_success() {
@@ -228,7 +229,11 @@ impl GitHubClient {
         Ok(())
     }
 
-    pub async fn merge_pull(&self, pr: u64, expected_sha: Option<&str>) -> Result<(), EffectsError> {
+    pub async fn merge_pull(
+        &self,
+        pr: u64,
+        expected_sha: Option<&str>,
+    ) -> Result<(), EffectsError> {
         let mut body = json!({ "merge_method": "squash" });
         if let Some(sha) = expected_sha {
             body["sha"] = json!(sha);
@@ -264,10 +269,7 @@ impl GitHubClient {
         #[derive(Deserialize)]
         struct Comment {}
         let _c: Comment = self
-            .post_json(
-                &format!("/issues/{pr}/comments"),
-                json!({ "body": body }),
-            )
+            .post_json(&format!("/issues/{pr}/comments"), json!({ "body": body }))
             .await?;
         Ok(())
     }
@@ -284,16 +286,13 @@ impl GitHubClient {
         struct Label {
             name: String,
         }
-        let rows: Vec<PullRow> = self
-            .get_json("/pulls?state=open&per_page=100")
-            .await?;
+        let rows: Vec<PullRow> = self.get_json("/pulls?state=open&per_page=100").await?;
         let label = self.config.armed_label.as_deref();
         let auto_merge = self.config.armed_auto_merge;
         Ok(rows
             .into_iter()
             .filter(|row| {
-                let by_label =
-                    label.is_some_and(|want| row.labels.iter().any(|l| l.name == want));
+                let by_label = label.is_some_and(|want| row.labels.iter().any(|l| l.name == want));
                 let by_auto = auto_merge && row.auto_merge.is_some();
                 match (label, auto_merge) {
                     (None, false) => true,
@@ -400,10 +399,7 @@ impl GitHubClient {
             .collect())
     }
 
-    pub async fn workflow_run_log_excerpt(
-        &self,
-        run_id: u64,
-    ) -> Result<String, EffectsError> {
+    pub async fn workflow_run_log_excerpt(&self, run_id: u64) -> Result<String, EffectsError> {
         #[derive(Deserialize)]
         struct Jobs {
             jobs: Vec<JobRow>,
@@ -436,7 +432,10 @@ impl GitHubClient {
             .await
             .map_err(|e| EffectsError::Ci(e.to_string()))?;
         if !res.status().is_success() {
-            return Ok(format!("job {} ({}) failed; log unavailable", job.name, job.id));
+            return Ok(format!(
+                "job {} ({}) failed; log unavailable",
+                job.name, job.id
+            ));
         }
         let text = res
             .text()

@@ -777,8 +777,11 @@ impl FuzzRun {
             .queue
             .iter()
             .any(|q| matches!(q.status, QueueItemStatus::ReadyToLand { .. }));
-        if open && self.flushes < self.max_flushes
-            && (!land_in_flight(&self.land_pending) || ready_to_land || self.queue_has_pending_failure())
+        if open
+            && self.flushes < self.max_flushes
+            && (!land_in_flight(&self.land_pending)
+                || ready_to_land
+                || self.queue_has_pending_failure())
         {
             self.push_todo_unique(Todo::Flush);
         }
@@ -787,10 +790,7 @@ impl FuzzRun {
     fn apply_todo(&mut self, t: Todo) -> bool {
         if matches!(
             t,
-            Todo::ForcePush
-                | Todo::TargetHealth(true)
-                | Todo::TargetAdv
-                | Todo::Timeout(_)
+            Todo::ForcePush | Todo::TargetHealth(true) | Todo::TargetAdv | Todo::Timeout(_)
         ) {
             self.innocents_may_evict = true;
         }

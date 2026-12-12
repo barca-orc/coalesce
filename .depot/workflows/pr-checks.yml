@@ -1,20 +1,40 @@
-# Depot CI for coalesce batch branches (fill steps to match your project; mirror main CI).
+# Depot CI for coalesce batch branches and `depot ci run` smoke (same Rust gate as ci.yml).
 name: pr-checks
 
 on:
   workflow_dispatch:
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   rust:
     runs-on: depot-ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: target
+      CARGO_INCREMENTAL: 1
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust
+        id: toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Restore the build directory
+        id: rust-cache
+        uses: ./.depot/actions/rust-cache-restore
+        with:
+          name: pr-checks
+          toolchain: ${{ steps.toolchain.outputs.cachekey }}
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      - name: Save the build directory
+        if: success()
+        uses: ./.depot/actions/rust-cache-save
+        with:
+          key: ${{ steps.rust-cache.outputs.key }}

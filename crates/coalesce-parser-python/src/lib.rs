@@ -3,8 +3,7 @@
 mod imports;
 
 use coalesce_parser::{
-    path_is_file, DependencyGraph, LanguageParser, ParseError, TargetId, TargetKind,
-    WorkspaceRoot,
+    path_is_file, DependencyGraph, LanguageParser, ParseError, TargetId, TargetKind, WorkspaceRoot,
 };
 pub use imports::{build_import_graph, imports_in_python_source};
 

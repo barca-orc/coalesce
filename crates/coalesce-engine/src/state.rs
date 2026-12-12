@@ -2,8 +2,7 @@ use crate::attribution::{replan_after_probe_pass, resolve_batch_failure_with_att
 use crate::bisect::{bisect_pass_key, BisectState};
 use crate::deps::{
     batch_dependencies_satisfied, dependencies_ready_for_pending, evicted_dependency,
-    transitive_dependents,
-    would_create_cycle,
+    transitive_dependents, would_create_cycle,
 };
 use crate::error::EngineError;
 use crate::event::EngineEvent;
@@ -645,9 +644,7 @@ impl Engine {
             b.pull_requests.contains(&item.pr)
                 && matches!(
                     b.status,
-                    BatchStatus::Forming
-                        | BatchStatus::Testing { .. }
-                        | BatchStatus::Passed { .. }
+                    BatchStatus::Forming | BatchStatus::Testing { .. } | BatchStatus::Passed { .. }
                 )
         })
     }

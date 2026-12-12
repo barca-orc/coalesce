@@ -2,11 +2,13 @@
 
 use coalesce_connectors::MemoryConnector;
 use coalesce_effects::CiStatus;
-use coalesce_engine::{BatchId, BatchStatus, Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
+use coalesce_engine::{
+    BatchId, BatchStatus, Engine, EngineConfig, EngineEvent, PullRequestId, Revision,
+};
 use coalesce_runner::command_exec::drain_memory_command_queue;
 use coalesce_runner::run_loop::RunOptions;
-use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
+use coalesce_runner::write_mode::RunWriteMode;
 
 #[tokio::test]
 async fn memory_connector_drains_start_batch_through_passed_ci() {
@@ -98,9 +100,8 @@ async fn mid_bisect_checkpoint_dispatches_run_ci_via_memory() {
     store.save_snapshot(engine.snapshot()).unwrap();
 
     let snap = store.load_snapshot().unwrap().expect("checkpoint");
-    assert!(
-        snap.batches
-            .iter()
-            .any(|b| matches!(b.status, BatchStatus::Passed { .. }))
-    );
+    assert!(snap
+        .batches
+        .iter()
+        .any(|b| matches!(b.status, BatchStatus::Passed { .. })));
 }

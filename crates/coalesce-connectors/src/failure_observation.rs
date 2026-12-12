@@ -33,7 +33,11 @@ fn failures_from_log(log_text: &str) -> Vec<String> {
         return out;
     }
     for loc in &digest.locations {
-        if loc.path.extension().is_some_and(|e| e == "py" || e == "ts" || e == "rs") {
+        if loc
+            .path
+            .extension()
+            .is_some_and(|e| e == "py" || e == "ts" || e == "rs")
+        {
             let id = loc.path.to_string_lossy().into_owned();
             if !out.contains(&id) {
                 out.push(id);

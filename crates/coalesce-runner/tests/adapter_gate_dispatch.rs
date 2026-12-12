@@ -6,8 +6,8 @@ use coalesce_engine::{
 };
 use coalesce_runner::command_exec::drain_memory_command_queue;
 use coalesce_runner::run_loop::RunOptions;
-use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
+use coalesce_runner::write_mode::RunWriteMode;
 
 #[tokio::test]
 async fn start_batch_deferred_until_merge_ack() {
@@ -51,15 +51,9 @@ async fn start_batch_deferred_until_merge_ack() {
         failure_workspace: None,
         flake_redispatch: true,
     };
-    let n = drain_memory_command_queue(
-        &mut engine,
-        &store,
-        &memory,
-        &opts,
-        vec![blocked.clone()],
-    )
-    .await
-    .expect("drain");
+    let n = drain_memory_command_queue(&mut engine, &store, &memory, &opts, vec![blocked.clone()])
+        .await
+        .expect("drain");
     assert_eq!(n, 0);
     assert!(store
         .read_journal()

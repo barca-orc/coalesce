@@ -31,7 +31,10 @@ fn main() {
                 .take(96)
                 .collect();
             *buckets.entry(key).or_default() += 1;
-            println!("seed {seed} bad%={pct}: {}", v.first().unwrap_or(&String::new()));
+            println!(
+                "seed {seed} bad%={pct}: {}",
+                v.first().unwrap_or(&String::new())
+            );
         }
     }
     let total = ((end - start + 1) * 2) as usize;

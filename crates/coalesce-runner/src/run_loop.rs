@@ -1,22 +1,20 @@
 //! One host tick: load state → reconcile → step → persist → failure pipeline on CI fail.
 
-use crate::command_exec::{
-    drain_command_queue, CommandExecError, HostDispatcherKind,
-};
-use crate::host_ci::HostCi;
-use crate::decision_apply::{
-    engine_events_from_decision, pending_decisions_from_journal,
-};
+use crate::command_exec::{drain_command_queue, CommandExecError, HostDispatcherKind};
+use crate::decision_apply::{engine_events_from_decision, pending_decisions_from_journal};
 use crate::failure_attribution::{attribution_bundle_for_batch, merge_attribution_into_failed};
 use crate::failure_observe::failure_pipeline_from_depot_run;
-use crate::failure_pipeline::{journal_failure_pipeline, run_failure_pipeline, FailurePipelineError};
-use coalesce_connectors::ci_run_id_from_host;
-use coalesce_connectors::observed_from_depot_jobs;
+use crate::failure_pipeline::{
+    journal_failure_pipeline, run_failure_pipeline, FailurePipelineError,
+};
+use crate::host_ci::HostCi;
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use coalesce_blame::BatchOutcomeDecision;
+use coalesce_connectors::ci_run_id_from_host;
+use coalesce_connectors::observed_from_depot_jobs;
 use coalesce_effects::{CiLogPort, CiRunId, CommandDispatcher, EffectsError};
-use coalesce_engine::{reconcile_to_events, Engine, EngineConfig, EngineEvent};
 use coalesce_engine::reconcile::HostReconcileView;
+use coalesce_engine::{reconcile_to_events, Engine, EngineConfig, EngineEvent};
 use std::path::Path;
 use thiserror::Error;
 
@@ -262,7 +260,9 @@ pub async fn run_tick(
                 journal_failure_pipeline(store, *batch, &pipeline, reason)?;
                 decisions.push(pipeline.decision);
             } else if let (Some(ws), Some(obs)) = (opts.failure_workspace, observe) {
-                if let (Some(run_key), Some(ref depot)) = (ci_run_id_from_host(host, *batch), &obs.depot) {
+                if let (Some(run_key), Some(ref depot)) =
+                    (ci_run_id_from_host(host, *batch), &obs.depot)
+                {
                     if let Some(depot_id) = run_key.strip_prefix("depot-run-") {
                         match failure_pipeline_from_depot_run(
                             &obs.github,

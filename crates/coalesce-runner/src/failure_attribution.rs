@@ -135,7 +135,10 @@ pub fn batch_ci_failed_with_attribution(
     }
 }
 
-pub fn merge_attribution_into_failed(event: EngineEvent, bundle: &FailureAttributionBundle) -> EngineEvent {
+pub fn merge_attribution_into_failed(
+    event: EngineEvent,
+    bundle: &FailureAttributionBundle,
+) -> EngineEvent {
     match event {
         EngineEvent::BatchCiFailed {
             batch,

@@ -59,10 +59,7 @@ pub fn mass_aware_split(order: &[u64], belief: &CulpritBelief) -> (Vec<u64>, Vec
     if split_at == 0 {
         split_at = 1;
     }
-    (
-        order[..split_at].to_vec(),
-        order[split_at..].to_vec(),
-    )
+    (order[..split_at].to_vec(), order[split_at..].to_vec())
 }
 
 fn top_two_scores(belief: &CulpritBelief) -> (f64, f64) {
@@ -188,11 +185,8 @@ mod tests {
 
     #[test]
     fn high_confidence_evicts_without_probe() {
-        let belief = CulpritBelief::with_scores(
-            &[1, 2, 3],
-            &[0.02, 0.03, 0.95],
-            CulpritSupport::Solo,
-        );
+        let belief =
+            CulpritBelief::with_scores(&[1, 2, 3], &[0.02, 0.03, 0.95], CulpritSupport::Solo);
         let action = plan_from_belief(
             &belief,
             "red",

@@ -64,9 +64,7 @@ impl DepotCiClient {
         if !res.status().is_success() {
             let status = res.status();
             let text = res.text().await.unwrap_or_default();
-            return Err(EffectsError::Ci(format!(
-                "Depot {method}: {status} {text}"
-            )));
+            return Err(EffectsError::Ci(format!("Depot {method}: {status} {text}")));
         }
         res.json()
             .await

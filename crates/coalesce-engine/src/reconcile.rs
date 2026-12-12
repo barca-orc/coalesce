@@ -102,9 +102,7 @@ pub fn reconcile_to_events(
     let host_tip_red = !host.tip_failed_tests.is_empty();
     let snap_tip_red = snapshot.map(|s| s.target_branch_red).unwrap_or(false);
     if host_tip_red != snap_tip_red {
-        events.push(EngineEvent::TargetBranchHealth {
-            red: host_tip_red,
-        });
+        events.push(EngineEvent::TargetBranchHealth { red: host_tip_red });
     }
 
     let queue_prs = snapshot.map(queue_pr_set).unwrap_or_default();
@@ -253,10 +251,10 @@ mod tests {
             tip_failed_tests: vec!["tests/test_tax.py::test_with_tax".into()],
         };
         let plan = reconcile_to_events(None, &host);
-        assert!(plan.events.iter().any(|e| matches!(
-            e,
-            EngineEvent::TargetBranchHealth { red: true }
-        )));
+        assert!(plan
+            .events
+            .iter()
+            .any(|e| matches!(e, EngineEvent::TargetBranchHealth { red: true })));
         let mut engine = Engine::new(EngineConfig::default());
         apply_reconcile_plan(&mut engine, &plan).unwrap();
         let snap = engine.snapshot();
@@ -265,10 +263,10 @@ mod tests {
             ..host.clone()
         };
         let plan2 = reconcile_to_events(Some(snap), &green);
-        assert!(plan2.events.iter().any(|e| matches!(
-            e,
-            EngineEvent::TargetBranchHealth { red: false }
-        )));
+        assert!(plan2
+            .events
+            .iter()
+            .any(|e| matches!(e, EngineEvent::TargetBranchHealth { red: false })));
     }
 
     #[test]

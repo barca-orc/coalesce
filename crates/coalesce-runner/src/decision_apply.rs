@@ -1,8 +1,8 @@
 //! Turn blame [`BatchOutcomeDecision`] into [`EngineEvent`]s (shadow-run operator path).
 
+use crate::state_store::JournalLine;
 use coalesce_blame::BatchOutcomeDecision;
 use coalesce_engine::{BatchId, CiFailureKind, EngineEvent, EngineSnapshot, PullRequestId};
-use crate::state_store::JournalLine;
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,11 +86,7 @@ pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecis
 fn json_u64_vec(value: Option<&serde_json::Value>) -> Vec<u64> {
     value
         .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_u64())
-                .collect::<Vec<_>>()
-        })
+        .map(|arr| arr.iter().filter_map(|x| x.as_u64()).collect::<Vec<_>>())
         .unwrap_or_default()
 }
 

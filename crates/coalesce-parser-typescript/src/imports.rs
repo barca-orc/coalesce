@@ -22,7 +22,8 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
             .strip_prefix(&root.0)
             .map_err(|e| ParseError::IoMessage(e.to_string()))?
             .to_path_buf();
-        let source = std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
+        let source =
+            std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
         let imported = imports_in_typescript_source(&rel, &source)?;
         if !imported.is_empty() {
             graph.edges.insert(rel, imported);
@@ -58,7 +59,7 @@ fn resolve_ts_specifier(from_file: &Path, spec: &str) -> Option<PathBuf> {
         let base = from_file.parent()?.join(spec);
         return Some(with_ts_extension(base));
     }
-  None
+    None
 }
 
 fn with_ts_extension(path: PathBuf) -> PathBuf {

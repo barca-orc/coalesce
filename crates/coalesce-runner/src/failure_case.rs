@@ -30,6 +30,6 @@ pub async fn blame_case_for_batch<P: PullRequestPort + ?Sized>(
         tip_failed_tests,
         workspace,
     )
-        .await
-        .map_err(map_attr_err)
+    .await
+    .map_err(map_attr_err)
 }

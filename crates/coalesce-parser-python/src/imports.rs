@@ -21,7 +21,8 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
             .strip_prefix(&root.0)
             .map_err(|e| ParseError::IoMessage(e.to_string()))?
             .to_path_buf();
-        let source = std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
+        let source =
+            std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
         let imported = imports_in_python_source(&rel, &source)?;
         if !imported.is_empty() {
             graph.edges.insert(rel, imported);
@@ -30,9 +31,11 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
     Ok(graph)
 }
 
-pub fn imports_in_python_source(relative_file: &Path, source: &str) -> Result<BTreeSet<PathBuf>, ParseError> {
-    let parsed =
-        parse_module(source).map_err(|e| ParseError::SyntaxMessage(e.to_string()))?;
+pub fn imports_in_python_source(
+    relative_file: &Path,
+    source: &str,
+) -> Result<BTreeSet<PathBuf>, ParseError> {
+    let parsed = parse_module(source).map_err(|e| ParseError::SyntaxMessage(e.to_string()))?;
     let mut out = BTreeSet::new();
     walk_suite(parsed.suite(), relative_file, &mut out);
     Ok(out)
@@ -52,8 +55,8 @@ fn walk_suite(suite: &Suite, relative_file: &Path, out: &mut BTreeSet<PathBuf>) 
             }
             Stmt::ImportFrom(node) => {
                 let module = node.module.as_deref().unwrap_or("");
-                let resolved = resolve_python_relative(relative_file, module, node.level)
-                    .or_else(|| {
+                let resolved =
+                    resolve_python_relative(relative_file, module, node.level).or_else(|| {
                         if node.level == 0 && !module.is_empty() {
                             Some(python_module_to_file(module))
                         } else {

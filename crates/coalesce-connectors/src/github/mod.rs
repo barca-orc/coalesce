@@ -12,11 +12,11 @@ use coalesce_effects::{
     BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, MergeRefSpec, NotifyPort,
     PullRequestHead, PullRequestPort, RawCiLog, VcsPort,
 };
-use coalesce_engine::QueueItemStatus;
 use coalesce_engine::reconcile::HostArmedPullRequest;
+use coalesce_engine::QueueItemStatus;
 use coalesce_engine::{BatchId, EngineSnapshot, PullRequestId, Revision};
-use std::collections::BTreeSet;
 use coalesce_parser::ChangedFiles;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -59,11 +59,8 @@ impl GitHubConnector {
         &self,
         snapshot: &EngineSnapshot,
     ) -> Result<Vec<PullRequestId>, EffectsError> {
-        let mut candidates: BTreeSet<u64> = snapshot
-            .land_merge_pending
-            .iter()
-            .map(|p| p.0)
-            .collect();
+        let mut candidates: BTreeSet<u64> =
+            snapshot.land_merge_pending.iter().map(|p| p.0).collect();
         for item in &snapshot.queue {
             if matches!(
                 item.status,
@@ -82,7 +79,9 @@ impl GitHubConnector {
         Ok(merged)
     }
 
-    pub async fn list_armed_pull_requests(&self) -> Result<Vec<GitHubArmedPullRequest>, EffectsError> {
+    pub async fn list_armed_pull_requests(
+        &self,
+    ) -> Result<Vec<GitHubArmedPullRequest>, EffectsError> {
         let mut out = Vec::new();
         for row in self.client.list_open_pulls().await? {
             let pr = PullRequestId(row.number);
@@ -221,20 +220,16 @@ impl CiPort for GitHubConnector {
                     conclusion: Option<String>,
                     head_sha: String,
                 }
-                let snap: RunSnap = client
-                    .get_json(&format!("/actions/runs/{run_id}"))
-                    .await?;
+                let snap: RunSnap = client.get_json(&format!("/actions/runs/{run_id}")).await?;
                 if snap.status == "completed" {
                     return match snap.conclusion.as_deref() {
                         Some("success") => Ok(CiStatus::Passed),
                         Some("cancelled") => Ok(CiStatus::Cancelled {
                             reason: "workflow cancelled".into(),
                         }),
-                        Some("failure") | Some("timed_out") => {
-                            Ok(CiStatus::Failed {
-                                reason: format!("workflow {}", snap.conclusion.unwrap_or_default()),
-                            })
-                        }
+                        Some("failure") | Some("timed_out") => Ok(CiStatus::Failed {
+                            reason: format!("workflow {}", snap.conclusion.unwrap_or_default()),
+                        }),
                         _ => actions_ci::poll_checks_for_sha(&client, &snap.head_sha).await,
                     };
                 }
@@ -259,11 +254,16 @@ impl CiLogPort for GitHubConnector {
 
 #[async_trait]
 impl PullRequestPort for GitHubConnector {
-    fn changed_files(&self, pr: PullRequestId) -> BoxFuture<'_, Result<ChangedFiles, EffectsError>> {
+    fn changed_files(
+        &self,
+        pr: PullRequestId,
+    ) -> BoxFuture<'_, Result<ChangedFiles, EffectsError>> {
         let client = Arc::clone(&self.client);
         Box::pin(async move {
             let paths = client.pull_changed_paths(pr.0).await?;
-            Ok(ChangedFiles::from_paths(paths.into_iter().map(PathBuf::from)))
+            Ok(ChangedFiles::from_paths(
+                paths.into_iter().map(PathBuf::from),
+            ))
         })
     }
 }

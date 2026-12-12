@@ -2,8 +2,8 @@ use coalesce_engine::reconcile::{HostArmedPullRequest, HostReconcileView};
 use coalesce_engine::{PullRequestId, Revision};
 use coalesce_runner::run_budget::{run_until_budget, RunBudgetConfig};
 use coalesce_runner::run_loop::{RunLoopError, RunOptions};
-use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
+use coalesce_runner::write_mode::RunWriteMode;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -56,5 +56,9 @@ async fn budget_loop_runs_multiple_ticks() {
     .await
     .expect("loop");
 
-    assert!(summary.ticks >= 2, "expected multiple ticks, got {:?}", summary);
+    assert!(
+        summary.ticks >= 2,
+        "expected multiple ticks, got {:?}",
+        summary
+    );
 }

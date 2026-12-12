@@ -39,9 +39,10 @@ pub async fn poll_checks_for_sha(
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
             continue;
         }
-        let any_failed = checks
-            .iter()
-            .any(|c| c.conclusion.as_deref() == Some("failure") || c.conclusion.as_deref() == Some("timed_out"));
+        let any_failed = checks.iter().any(|c| {
+            c.conclusion.as_deref() == Some("failure")
+                || c.conclusion.as_deref() == Some("timed_out")
+        });
         if any_failed {
             let name = checks
                 .iter()

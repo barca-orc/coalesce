@@ -68,7 +68,10 @@ impl MemoryConnector {
 
 #[async_trait]
 impl VcsPort for MemoryConnector {
-    async fn create_speculative_merge(&self, _spec: MergeRefSpec) -> Result<Revision, EffectsError> {
+    async fn create_speculative_merge(
+        &self,
+        _spec: MergeRefSpec,
+    ) -> Result<Revision, EffectsError> {
         let mut state = self.inner.lock().expect("memory connector lock");
         state.next_revision += 1;
         Ok(Revision(state.next_revision.to_string()))
@@ -144,7 +147,10 @@ impl CiLogPort for MemoryConnector {
 
 #[async_trait]
 impl PullRequestPort for MemoryConnector {
-    fn changed_files(&self, pr: PullRequestId) -> BoxFuture<'_, Result<ChangedFiles, EffectsError>> {
+    fn changed_files(
+        &self,
+        pr: PullRequestId,
+    ) -> BoxFuture<'_, Result<ChangedFiles, EffectsError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
             let state = inner.lock().expect("memory connector lock");

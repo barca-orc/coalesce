@@ -161,7 +161,8 @@ mod tests {
 
     #[test]
     fn scans_pytest_log() {
-        let log = "FAILED tests/test_manifest.py::test_every_test_file_is_listed - AssertionError\n";
+        let log =
+            "FAILED tests/test_manifest.py::test_every_test_file_is_listed - AssertionError\n";
         let locs = scan_ci_log(log);
         assert_eq!(locs.len(), 1);
         assert_eq!(locs[0].path, PathBuf::from("tests/test_manifest.py"));

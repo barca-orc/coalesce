@@ -22,9 +22,7 @@ pub mod host_runtime;
 /// Host observable state → [`EngineEvent`] planner (cold start / stale snapshot).
 pub mod reconcile;
 
-pub use adapter_contract::{
-    adapter_may_execute, AdapterApprovedCommand, AdapterContractViolation,
-};
+pub use adapter_contract::{adapter_may_execute, AdapterApprovedCommand, AdapterContractViolation};
 pub use bisect::{BisectPassKey, BisectSession, BisectState};
 pub use coalesce_attribution::{CulpritBelief, CulpritSupport, LogOddsEvidence};
 pub use error::EngineError;

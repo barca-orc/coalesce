@@ -2,8 +2,8 @@ use coalesce_engine::reconcile::{HostBatchRun, HostReconcileView, HostSuiteState
 use coalesce_engine::{BatchId, CiFailureKind, EngineEvent, PullRequestId, Revision};
 use coalesce_runner::replay::scoreboard_from_store;
 use coalesce_runner::run_loop::{run_tick, RunOptions};
-use coalesce_runner::write_mode::RunWriteMode;
 use coalesce_runner::state_store::StateStore;
+use coalesce_runner::write_mode::RunWriteMode;
 use std::path::PathBuf;
 
 #[test]

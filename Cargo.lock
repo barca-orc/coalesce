@@ -245,14 +245,14 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "coalesce-attribution"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "coalesce-blame"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "coalesce-attribution",
  "coalesce-parser",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "coalesce-connectors"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "coalesce-effects",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "coalesce-effects"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "coalesce-attribution",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "coalesce-engine"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "coalesce-attribution",
  "serde",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "coalesce-parser"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde",
  "thiserror",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "coalesce-parser-python"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "coalesce-parser",
  "ruff_python_ast",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "coalesce-parser-rust"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "coalesce-parser",
  "syn 2.0.119",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "coalesce-parser-typescript"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "coalesce-parser",
  "oxc_allocator",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "coalesce-runner"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "clap",
  "coalesce-blame",

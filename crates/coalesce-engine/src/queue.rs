@@ -73,7 +73,11 @@ pub enum BatchStatus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Batch {
     pub id: BatchId,
+    /// PRs this batch owns for queue status and landing (`members`).
     pub pull_requests: Vec<PullRequestId>,
+    /// Earlier queue PRs merged into the speculative tree only (parallel CI); not batch members.
+    #[serde(default)]
+    pub speculative_base: Vec<PullRequestId>,
     pub status: BatchStatus,
     /// When true, `fill_forming_batch` must not add more PRs (start already emitted).
     #[serde(default)]
@@ -87,4 +91,15 @@ pub struct Batch {
     /// `LandTestedRevision` already emitted for this passed batch.
     #[serde(default)]
     pub land_dispatched: bool,
+}
+
+impl Batch {
+    /// PRs that define queue-order position for land/invalidation (base + members).
+    pub fn queue_scope_prs(&self) -> Vec<PullRequestId> {
+        self.speculative_base
+            .iter()
+            .chain(self.pull_requests.iter())
+            .copied()
+            .collect()
+    }
 }

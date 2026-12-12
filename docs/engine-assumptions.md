@@ -120,7 +120,7 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Reality:** Host VCS must merge/squash in a way that preserves the tested tree; adapters implement `LandSpec` / land port behavior.
 
-**Engine impact:** `land_dispatched` on batches (no duplicate land commands); queue-order gating so a later parallel batch cannot land before an earlier one is ready; `max_parallel_batches > 1` uses cumulative `StartBatch` prefixes; stale parallel batches invalidate after an earlier stack lands.
+**Engine impact:** `land_dispatched` on batches (no duplicate land commands); queue-order gating so a later parallel batch cannot land before an earlier one is ready; `max_parallel_batches > 1` sends cumulative merge stacks via `StartBatch` while **`Batch::speculative_base`** holds predecessor PRs (queue status stays on the earlier batch); eviction or land of a base PR invalidates dependent parallel batches; `ReadyToLand` items are not reset to `Pending` on new enqueues.
 
 ## A10 — Dequeue while in batch
 

@@ -483,7 +483,8 @@ impl Engine {
                 let BatchStatus::Passed { revision } = &b.status else {
                     return None;
                 };
-                let key = Self::earliest_queue_index(&b.pull_requests, &self.inner.queue);
+                let key =
+                    Self::earliest_queue_index(&b.queue_scope_prs(), &self.inner.queue);
                 Some((key, b.id, revision.clone(), b.pull_requests.clone()))
             })
             .collect();
@@ -551,7 +552,7 @@ impl Engine {
             let BatchStatus::Passed { .. } = batch.status else {
                 continue;
             };
-            let key = Self::earliest_queue_index(&batch.pull_requests, &self.inner.queue);
+            let key = Self::earliest_queue_index(&batch.queue_scope_prs(), &self.inner.queue);
             if key < our_key {
                 return false;
             }
@@ -647,6 +648,7 @@ impl Engine {
                 QueueItemStatus::Merged
                     | QueueItemStatus::Evicted { .. }
                     | QueueItemStatus::InBatch { .. }
+                    | QueueItemStatus::ReadyToLand { .. }
                     | QueueItemStatus::ReadyToMerge
                     | QueueItemStatus::BisectHeld
                     | QueueItemStatus::PendingFailure { .. }
@@ -792,6 +794,7 @@ impl Engine {
                 reason: target_reason.clone(),
             };
             evictions.push((target, target_reason));
+            self.invalidate_batches_referencing_pr(target);
 
             let dependents = transitive_dependents(&self.inner.queue, target);
             for dependent in dependents {
@@ -1381,13 +1384,70 @@ impl Engine {
             .unwrap_or(usize::MAX)
     }
 
+    /// Queue order merge stack sent to VCS (`base` then `members`).
+    fn batch_merge_stack(&self, batch_id: BatchId) -> Vec<PullRequestId> {
+        let Some(batch) = self.inner.batches.iter().find(|b| b.id == batch_id) else {
+            return Vec::new();
+        };
+        let in_batch: HashSet<PullRequestId> = batch.queue_scope_prs().into_iter().collect();
+        self.inner
+            .queue
+            .iter()
+            .filter(|q| in_batch.contains(&q.pr))
+            .map(|q| q.pr)
+            .collect()
+    }
+
+    fn batch_references_pr(batch: &Batch, pr: PullRequestId) -> bool {
+        batch.speculative_base.contains(&pr) || batch.pull_requests.contains(&pr)
+    }
+
+    /// Passed/testing batches that included `pr` in tree or membership are no longer valid.
+    fn invalidate_batches_referencing_pr(&mut self, pr: PullRequestId) {
+        let stale: Vec<BatchId> = self
+            .inner
+            .batches
+            .iter()
+            .filter(|b| {
+                !b.is_bisect_probe
+                    && Self::batch_references_pr(b, pr)
+                    && matches!(
+                        b.status,
+                        BatchStatus::Testing { .. } | BatchStatus::Passed { .. }
+                    )
+            })
+            .map(|b| b.id)
+            .collect();
+        for batch_id in stale {
+            let members = self.batch_pull_requests(batch_id);
+            if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
+                batch.status = BatchStatus::Failed {
+                    reason: format!("stale after pull request {} left the queue", pr.0),
+                };
+                batch.land_dispatched = false;
+            }
+            for p in members {
+                if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == p) {
+                    if !matches!(
+                        item.status,
+                        QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                    ) {
+                        item.status = QueueItemStatus::Pending;
+                    }
+                }
+            }
+        }
+    }
+
     fn invalidate_testing_batches_behind(&mut self, failed_min_index: usize) {
         let testing_ids: Vec<BatchId> = self
             .inner
             .batches
             .iter()
             .filter(|b| matches!(b.status, BatchStatus::Testing { .. }) && !b.is_bisect_probe)
-            .filter(|b| Self::earliest_queue_index(&b.pull_requests, &self.inner.queue) > failed_min_index)
+            .filter(|b| {
+                Self::earliest_queue_index(&b.queue_scope_prs(), &self.inner.queue) > failed_min_index
+            })
             .map(|b| b.id)
             .collect();
         for batch_id in testing_ids {
@@ -1450,6 +1510,7 @@ impl Engine {
         self.inner.batches.push(Batch {
             id: batch_id,
             pull_requests: pull_requests.clone(),
+            speculative_base: Vec::new(),
             status: BatchStatus::Forming,
             formation_closed: false,
             is_bisect_probe: true,
@@ -1470,6 +1531,7 @@ impl Engine {
         self.inner.batches.push(Batch {
             id: batch_id,
             pull_requests: pull_requests.clone(),
+            speculative_base: Vec::new(),
             status: BatchStatus::Passed {
                 revision: crate::ids::Revision("cached-probe".into()),
             },
@@ -1551,7 +1613,7 @@ impl Engine {
                 b.id != landed_id
                     && matches!(b.status, BatchStatus::Testing { .. })
                     && !b.is_bisect_probe
-                    && b.pull_requests.contains(&merged_pr)
+                    && Self::batch_references_pr(b, merged_pr)
             })
             .map(|b| b.id)
             .collect();
@@ -1561,6 +1623,7 @@ impl Engine {
                 batch.status = BatchStatus::Failed {
                     reason: "stale after earlier batch landed".into(),
                 };
+                batch.land_dispatched = false;
             }
             for p in prs {
                 if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == p) {
@@ -1744,39 +1807,37 @@ impl Engine {
         batch.formation_closed = true;
         batch.start_dispatched = true;
         batch.pull_requests = pull_requests.clone();
+        let merge_stack = self.batch_merge_stack(batch_id);
         commands.push(EngineCommand::StartBatch {
             batch: batch_id,
-            pull_requests,
+            pull_requests: merge_stack,
         });
     }
 
-    /// Parallel CI: each new batch tests the cumulative queue prefix through the next pending PR.
-    fn parallel_speculative_stack(&self, lane: &str) -> Option<Vec<PullRequestId>> {
+    /// Parallel CI: new batch `members` = next pending PR; `speculative_base` = earlier active PRs in tree.
+    fn parallel_speculative_partition(
+        &self,
+        lane: &str,
+        head_pr: PullRequestId,
+    ) -> Option<(Vec<PullRequestId>, Vec<PullRequestId>)> {
         if self.inner.config.max_parallel_batches <= 1 {
             return None;
         }
-        let head = self.inner.queue.iter().find(|q| {
-            q.lane == lane
-                && q.status == QueueItemStatus::Pending
-                && batch_dependencies_satisfied(q.pr, &[], &self.inner.queue)
-        })?;
-        let mut stack = Vec::new();
+        let mut base = Vec::new();
         for item in &self.inner.queue {
             if item.lane != lane {
                 continue;
             }
-            match &item.status {
-                QueueItemStatus::Evicted { .. } | QueueItemStatus::Merged => continue,
-                _ => stack.push(item.pr),
-            }
-            if item.pr == head.pr {
+            if item.pr == head_pr {
                 break;
             }
+            match item.status {
+                QueueItemStatus::Evicted { .. } | QueueItemStatus::Merged => {}
+                QueueItemStatus::Pending => {}
+                _ => base.push(item.pr),
+            }
         }
-        if stack.is_empty() {
-            return None;
-        }
-        Some(stack)
+        Some((base, vec![head_pr]))
     }
 
     fn assign_pull_requests_to_batch(
@@ -1847,23 +1908,25 @@ impl Engine {
             .map(|q| q.lane.clone())
             .unwrap_or_default();
 
-        let parallel_stack = self.parallel_speculative_stack(&lane);
-        let used_parallel_stack = parallel_stack.is_some();
-        let initial_prs = parallel_stack.unwrap_or_else(|| vec![pr]);
+        let parallel_partition = self.parallel_speculative_partition(&lane, pr);
+        let used_parallel_stack = parallel_partition.is_some();
+        let (speculative_base, members) =
+            parallel_partition.unwrap_or_else(|| (Vec::new(), vec![pr]));
 
         self.inner.batches.push(Batch {
             id: batch_id,
-            pull_requests: initial_prs.clone(),
+            pull_requests: members.clone(),
+            speculative_base: speculative_base.clone(),
             status: BatchStatus::Forming,
             formation_closed: false,
             is_bisect_probe: false,
             start_dispatched: false,
             land_dispatched: false,
         });
-        self.assign_pull_requests_to_batch(batch_id, &initial_prs);
+        self.assign_pull_requests_to_batch(batch_id, &members);
 
         if used_parallel_stack {
-            self.emit_start_batch(batch_id, initial_prs, commands);
+            self.emit_start_batch(batch_id, members, commands);
         } else {
             self.fill_forming_batch();
             if let Some(batch_id) = self.forming_batch_id() {
@@ -2360,14 +2423,14 @@ mod tests {
                 revision: Revision("base+p1+p2".into()),
             })
             .unwrap();
-        let start_cmds: Vec<_> = engine
+        let batch1 = engine
             .snapshot()
             .batches
             .iter()
-            .filter(|b| !b.is_bisect_probe && b.id == BatchId(1))
-            .map(|b| b.pull_requests.clone())
-            .collect();
-        assert_eq!(start_cmds[0], vec![PullRequestId(1), PullRequestId(2)]);
+            .find(|b| !b.is_bisect_probe && b.id == BatchId(1))
+            .unwrap();
+        assert_eq!(batch1.pull_requests, vec![PullRequestId(2)]);
+        assert_eq!(batch1.speculative_base, vec![PullRequestId(1)]);
 
         let pass_late = engine
             .step(EngineEvent::BatchCiPassed { batch: BatchId(1) })
@@ -2396,5 +2459,137 @@ mod tests {
                 .all(|c| !matches!(c, EngineCommand::LandTestedRevision { .. })),
             "failed earlier batch blocks landing passed parallel stack"
         );
+    }
+
+    fn enqueue_two_parallel(pr: u64, engine: &mut Engine) {
+        engine
+            .step(EngineEvent::Enqueue {
+                pr: PullRequestId(pr),
+                priority: 0,
+                integration_deferred: false,
+                prerequisites_met: true,
+                depends_on: vec![],
+                lane: String::new(),
+                arm_generation: 0,
+                max_batch_size_override: None,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn parallel_enqueue_during_land_does_not_rebind_passed_prs() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            max_parallel_batches: 2,
+            ..EngineConfig::default()
+        });
+        enqueue_two_parallel(1, &mut engine);
+        enqueue_two_parallel(2, &mut engine);
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: Revision("t+p1".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(1),
+                revision: Revision("t+p1+p2".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiPassed { batch: BatchId(0) })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiPassed { batch: BatchId(1) })
+            .unwrap();
+        assert!(
+            engine
+                .snapshot()
+                .batches
+                .iter()
+                .find(|b| b.id == BatchId(0))
+                .is_some_and(|b| b.land_dispatched),
+            "batch 0 should have begun landing before another PR enqueues"
+        );
+        enqueue_two_parallel(3, &mut engine);
+        let snap = engine.snapshot();
+        assert!(matches!(
+            snap.queue[0].status,
+            QueueItemStatus::ReadyToLand { batch: BatchId(0) }
+        ));
+        assert!(matches!(
+            snap.queue[1].status,
+            QueueItemStatus::ReadyToLand { batch: BatchId(1) }
+        ));
+        assert!(matches!(
+            snap.queue[2].status,
+            QueueItemStatus::InBatch { batch: BatchId(2) }
+        ));
+        let batch2 = snap.batches.iter().find(|b| b.id == BatchId(2)).unwrap();
+        assert_eq!(batch2.pull_requests, vec![PullRequestId(3)]);
+        assert!(batch2.speculative_base.contains(&PullRequestId(1)));
+        assert!(batch2.speculative_base.contains(&PullRequestId(2)));
+    }
+
+    #[test]
+    fn parallel_evicted_base_invalidates_later_passed_batch() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            max_parallel_batches: 2,
+            batch_failure_policy: BatchFailurePolicy::EvictAll,
+            ..EngineConfig::default()
+        });
+        enqueue_two_parallel(1, &mut engine);
+        enqueue_two_parallel(2, &mut engine);
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: Revision("t+p1".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(1),
+                revision: Revision("t+p1+p2".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiPassed { batch: BatchId(1) })
+            .unwrap();
+        let snap = engine.snapshot();
+        assert!(matches!(snap.batches[1].status, BatchStatus::Passed { .. }));
+        let fail = engine
+            .step(EngineEvent::BatchCiFailed {
+                batch: BatchId(0),
+                reason: "bad".into(),
+                kind: CiFailureKind::Unknown,
+                culprit_belief: None,
+                failure_evidence: None,
+            })
+            .unwrap();
+        let after = engine.snapshot();
+        assert!(matches!(
+            after.queue[0].status,
+            QueueItemStatus::Evicted { .. }
+        ));
+        assert!(
+            !matches!(
+                after.queue[1].status,
+                QueueItemStatus::ReadyToLand { batch: BatchId(1) }
+            ),
+            "invalidated batch must not remain landable"
+        );
+        assert!(
+            fail
+                .commands
+                .iter()
+                .all(|c| !matches!(c, EngineCommand::LandTestedRevision { .. })),
+            "must not land batch whose speculative base included evicted PR"
+        );
+        assert!(matches!(
+            after.batches.iter().find(|b| b.id == BatchId(1)).unwrap().status,
+            BatchStatus::Failed { .. }
+        ));
     }
 }

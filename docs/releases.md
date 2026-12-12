@@ -3,8 +3,8 @@
 Push a version tag to build release artifacts:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.0.1
+git push origin v0.0.1
 ```
 
 Workflow: [`.github/workflows/release.yml`](../.github/workflows/release.yml). Push a `v*` tag; artifacts land on the GitHub release with `SHA256SUMS.txt`.

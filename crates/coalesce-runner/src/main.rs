@@ -55,6 +55,9 @@ enum Commands {
     Replay {
         #[arg(long, default_value = ".coalesce")]
         state_dir: PathBuf,
+        /// Run historical failure fixtures: pipeline vs `answer.json` (checklist C13).
+        #[arg(long)]
+        failure_corpus: Option<PathBuf>,
     },
     /// Write `.coalesce/host.json` from GitHub (tip + armed PRs).
     SyncHost {
@@ -182,10 +185,23 @@ fn main() {
                 .unwrap()
             );
         }
-        Commands::Replay { state_dir } => {
-            let store = StateStore::new(&state_dir);
-            let board = scoreboard_from_store(&store).expect("replay scoreboard");
-            println!("{}", serde_json::to_string_pretty(&board).unwrap());
+        Commands::Replay {
+            state_dir,
+            failure_corpus,
+        } => {
+            if let Some(corpus) = failure_corpus {
+                let report =
+                    coalesce_runner::failure_replay::replay_failure_corpus(&corpus)
+                        .expect("failure replay");
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                if report.failed > 0 || report.no_fix_violations > 0 {
+                    std::process::exit(1);
+                }
+            } else {
+                let store = StateStore::new(&state_dir);
+                let board = scoreboard_from_store(&store).expect("replay scoreboard");
+                println!("{}", serde_json::to_string_pretty(&board).unwrap());
+            }
         }
         Commands::SyncHost {
             state_dir,

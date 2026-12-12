@@ -28,7 +28,7 @@ The **engine** is ready for merge-queue semantics. Remaining work is in the **ru
 
 | # | Item | Status |
 |---|------|--------|
-| C13 | **Real replay** — last week’s 51 rejections → reject / retry / defer per case (10 no-fix must not reject). | open |
+| C13 | **Real replay** — last week’s 51 rejections → reject / retry / defer per case (10 no-fix must not reject). | in progress — `coalesce replay --failure-corpus`; 12 anonymized cases pass; import prod corpus + `replay.json` `no_fix` |
 | C14 | **Shadow mode that advances** — dry-run cannot see suites; shadow branches or read queue batch branches. | open |
 | C15 | **Shadow scoreboard** — week side-by-side: landed, wrong rejections, suites, time armed→landed. | open |
 

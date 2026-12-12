@@ -8,6 +8,7 @@ pub mod failure_attribution;
 pub mod failure_case;
 pub mod failure_observe;
 pub mod failure_pipeline;
+pub mod failure_replay;
 pub mod parser_registry;
 pub mod host_sync;
 pub mod replay;

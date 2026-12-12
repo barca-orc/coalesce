@@ -14,6 +14,11 @@ mod machine;
 mod queue;
 mod state;
 
+/// Property-test simulator (A14 land gating, core + extended event profiles).
+pub mod fuzz_harness;
+/// Checkpoint / land-ack host loop (tier B recovery).
+pub mod host_runtime;
+
 pub use bisect::{BisectPassKey, BisectSession, BisectState};
 pub use error::EngineError;
 pub use event::EngineEvent;

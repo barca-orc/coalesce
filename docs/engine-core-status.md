@@ -2,6 +2,8 @@
 
 Last verified: `cargo test -p coalesce-engine` (unit, fixtures, durability, fuzz gates).
 
+See **[`engine-completion-rubric.md`](engine-completion-rubric.md)** for the 9/10 scorecard.
+
 ## Catalog coverage
 
 - **56 / 56** engine-owned `scenario.toml` fixtures pass (`all_engine_fixtures`).
@@ -13,18 +15,24 @@ Last verified: `cargo test -p coalesce-engine` (unit, fixtures, durability, fuzz
 |----------------|----------|
 | Batch formation / flush / min size | Fixtures + unit tests |
 | Parallel speculative base / land order | `parallel_*` unit tests + fuzz regression seeds |
-| Bisect (session, foreign, drain) | `bisect_*` fixtures + fuzz seeds 118, 745 |
+| Bisect (session, foreign, drain) | `bisect_*` fixtures + fuzz seeds 118, 485, 745 |
 | Failure attribution (parallel base defer) | Seed 30 regression + `parallel_stack_failure_defers_until_base_batch_verdict` |
 | Red base (no wrongful evict) | `base_branch_red_*` fixtures |
-| Durability / replay | `all_engine_fixtures_replay_from_midpoint` + `durability_replay` |
-| Property fuzz (critical) | `fuzz_smoke_sample` (0 violations, seeds 1..200), `fuzz_hardening_gate_3000` (≥80% pass) |
+| Durability / replay | `all_engine_fixtures_replay_from_midpoint`, `durability_replay`, `fuzz_checkpoint_replay_matches_continuous` |
+| Core property fuzz | `fuzz_smoke_sample` (0 violations, seeds 1..200), `fuzz_hardening_gate_3000` (≥**95%**) |
+| Extended event fuzz | `fuzz_extended_event_gate_1000` (≥**57%**, target **85%**) |
+| Host land-ack restart | `host_recovery::host_restart_replays_land_acks_after_snapshot` |
+| Adapter A14 (simulator) | `fuzz_harness` land-in-flight + tested/landing parity |
 
 ## Known non-engine scope (not gaps in core)
 
-- Adapter land/tree ordering vs fuzz simulator (`!= branch+landing` filtered in tests).
-- Monorepo zip blame cases 26–27, 30, 33, 35–36, 39–41 **parser** paths — engine scheduling is covered; log attribution is not.
+- Monorepo zip blame cases — **parser** paths; engine scheduling covered separately.
 - GitHub/Depot I/O — `coalesce-effects` / connectors.
+- Production host cold start — see rubric Tier B/C.
 
-## “No known correctness gaps”
+## Open work toward 9/10 on all axes
 
-Within **engine-owned** merge-queue scheduling (enqueue → batch → CI → land → bisect → parallel), there are **no open fuzz regressions** on the seeds listed in `fuzz_regression_seeds_clean`, and **no failing fixtures**. New parallel/bisect interactions must add a fixture or fuzz seed before merge.
+1. Raise `fuzz_hardening_gate_3000` to **95%** and fix remaining core seeds.
+2. Raise `fuzz_extended_event_gate_1000` to **85%** (fix extended-interaction bugs; dup `RunCi` / `PendingFailure` stalls).
+3. Implement host recovery loop (checkpoint + command drain + event catch-up).
+4. Optional: engine snapshot field for “land in flight” so adapters can defer `StartBatch` without guessing.

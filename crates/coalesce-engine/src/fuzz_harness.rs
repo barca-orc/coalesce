@@ -1,0 +1,700 @@
+//! In-process merge-queue simulator for property tests (enqueue → effects → CI → land).
+//! Models adapter rule A14: at most one `LandTestedRevision` in flight until all
+//! `MergeSucceeded` events for that land are applied; branch truth updates only on merge.
+
+use crate::{
+    BatchId, BatchStatus, CiFailureKind, Engine, EngineCommand, EngineConfig, EngineEvent,
+    PullRequestId, QueueItemStatus, Revision,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        if n == 0 {
+            return 0;
+        }
+        (self.next() % n as u64) as usize
+    }
+    fn chance(&mut self, pct: usize) -> bool {
+        self.below(100) < pct
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FuzzProfile {
+    Core,
+    Extended,
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)] // Dequeue/Reorder reserved for fixture-driven extended scenarios
+enum Todo {
+    Enq(u64),
+    Rev(u32),
+    Ci(u32),
+    Merged(u64),
+    Flush,
+    Dequeue(u64),
+    Reorder { pr: u64, before: u64 },
+    TargetAdv,
+    TargetHealth(bool),
+    CiAvail(bool),
+    LandFreeze(bool),
+    Resume,
+    Timeout(u32),
+}
+
+#[derive(Clone, Debug)]
+struct FuzzParams {
+    n: u64,
+    cfg: EngineConfig,
+    bad: BTreeSet<u64>,
+    enqueue_opts: BTreeMap<u64, (u32, Vec<PullRequestId>)>,
+    profile: FuzzProfile,
+}
+
+fn land_in_flight(land_pending: &BTreeSet<u64>) -> bool {
+    !land_pending.is_empty()
+}
+
+fn todo_allowed_during_land(t: &Todo) -> bool {
+    matches!(t, Todo::Merged(_) | Todo::Rev(_) | Todo::Ci(_))
+}
+
+fn has_pending_enqueue(todo: &[Todo]) -> bool {
+    todo.iter().any(|t| matches!(t, Todo::Enq(_)))
+}
+
+fn todo_drain_priority(t: &Todo) -> u8 {
+    match t {
+        Todo::Merged(_) => 0,
+        Todo::Ci(_) => 1,
+        Todo::Rev(_) => 2,
+        Todo::Flush => 3,
+        Todo::Resume => 4,
+        Todo::LandFreeze(false) => 5,
+        Todo::TargetHealth(false) => 6,
+        Todo::CiAvail(true) => 7,
+        Todo::CiAvail(false) | Todo::LandFreeze(true) | Todo::TargetHealth(true) => 20,
+        Todo::Timeout(_) => 21,
+        _ => 15,
+    }
+}
+
+fn build_extra_todos(rng: &mut Rng, _n: u64) -> Vec<Todo> {
+    let mut extra = Vec::new();
+    let count = 2 + rng.below(5);
+    for _ in 0..count {
+        match rng.below(6) {
+            0 => {
+                extra.push(Todo::TargetHealth(true));
+                extra.push(Todo::TargetHealth(false));
+            }
+            1 => extra.push(Todo::TargetAdv),
+            2 => {
+                extra.push(Todo::CiAvail(false));
+                extra.push(Todo::CiAvail(true));
+            }
+            3 => {
+                extra.push(Todo::LandFreeze(true));
+                extra.push(Todo::LandFreeze(false));
+            }
+            4 => extra.push(Todo::Resume),
+            _ => extra.push(Todo::Flush),
+        }
+    }
+    extra
+}
+
+fn params_from_seed(seed: u64, nbad_pct: usize, profile: FuzzProfile) -> (FuzzParams, Rng) {
+    let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+    let n = 2 + rng.below(5) as u64;
+    let mut cfg = EngineConfig::default();
+    cfg.max_batch_size = 1 + rng.below(3);
+    cfg.max_parallel_batches = 1 + rng.below(3);
+    if profile == FuzzProfile::Extended && rng.chance(40) {
+        cfg.pending_failure_depth = 1;
+    }
+    if profile == FuzzProfile::Extended && rng.chance(30) {
+        cfg.max_ci_attempts = 2;
+    }
+    let bad: BTreeSet<u64> = (1..=n).filter(|_| rng.below(100) < nbad_pct).collect();
+    let enqueue_opts: BTreeMap<u64, (u32, Vec<PullRequestId>)> = (1..=n)
+        .map(|pr| {
+            let priority = if profile == FuzzProfile::Extended && rng.chance(25) {
+                1
+            } else {
+                0
+            };
+            let depends_on = if profile == FuzzProfile::Extended && pr > 1 && rng.chance(20) {
+                vec![PullRequestId(pr - 1)]
+            } else {
+                vec![]
+            };
+            (pr, (priority, depends_on))
+        })
+        .collect();
+    let params = FuzzParams {
+        n,
+        cfg,
+        bad,
+        enqueue_opts,
+        profile,
+    };
+    (params, rng)
+}
+
+fn enqueue_event(pr: u64, priority: u32, depends_on: Vec<PullRequestId>) -> EngineEvent {
+    EngineEvent::Enqueue {
+        pr: PullRequestId(pr),
+        priority,
+        integration_deferred: false,
+        prerequisites_met: true,
+        depends_on,
+        lane: String::new(),
+        arm_generation: 0,
+        max_batch_size_override: None,
+    }
+}
+
+fn todo_to_event(
+    t: &Todo,
+    tree: &BTreeMap<u32, BTreeSet<u64>>,
+    bad: &BTreeSet<u64>,
+    enqueue_opts: &BTreeMap<u64, (u32, Vec<PullRequestId>)>,
+) -> EngineEvent {
+    match t {
+        Todo::Enq(p) => {
+            let (priority, depends_on) = enqueue_opts
+                .get(p)
+                .cloned()
+                .unwrap_or((0, vec![]));
+            enqueue_event(*p, priority, depends_on)
+        }
+        Todo::Rev(b) => EngineEvent::BatchRevisionReady {
+            batch: BatchId(*b),
+            revision: Revision(format!("r{b}")),
+        },
+        Todo::Ci(b) => {
+            if tree.get(b).into_iter().any(|t| t.iter().any(|p| bad.contains(p))) {
+                EngineEvent::BatchCiFailed {
+                    batch: BatchId(*b),
+                    reason: "red".into(),
+                    kind: CiFailureKind::Unknown,
+                    culprit_belief: None,
+                    failure_evidence: None,
+                }
+            } else {
+                EngineEvent::BatchCiPassed { batch: BatchId(*b) }
+            }
+        }
+        Todo::Timeout(b) => EngineEvent::BatchCiTimedOut {
+            batch: BatchId(*b),
+            reason: "timeout".into(),
+        },
+        Todo::Merged(p) => EngineEvent::MergeSucceeded {
+            pr: PullRequestId(*p),
+        },
+        Todo::Flush => EngineEvent::FormationDeadlineElapsed {
+            force_partial: true,
+        },
+        Todo::Dequeue(p) => EngineEvent::Dequeue {
+            pr: PullRequestId(*p),
+            reason: "fuzz".into(),
+        },
+        Todo::Reorder { pr, before } => EngineEvent::ReorderQueue {
+            pr: PullRequestId(*pr),
+            before: PullRequestId(*before),
+        },
+        Todo::TargetAdv => EngineEvent::TargetBranchAdvanced {
+            revision: Revision("new-tip".into()),
+            force: false,
+        },
+        Todo::TargetHealth(red) => EngineEvent::TargetBranchHealth { red: *red },
+        Todo::CiAvail(available) => EngineEvent::SetCiAvailable {
+            available: *available,
+        },
+        Todo::LandFreeze(frozen) => EngineEvent::SetLandFreeze {
+            frozen: *frozen,
+            merge_priority_gte: None,
+            land_without_retest: false,
+        },
+        Todo::Resume => EngineEvent::ResumeQueue,
+    }
+}
+
+struct FuzzRun {
+    params: FuzzParams,
+    rng: Rng,
+    engine: Engine,
+    todo: Vec<Todo>,
+    tree: BTreeMap<u32, BTreeSet<u64>>,
+    started: BTreeSet<u32>,
+    ci_run: BTreeSet<u32>,
+    ci_finished: BTreeSet<u32>,
+    landed_batches: BTreeSet<u32>,
+    merged: BTreeSet<u64>,
+    land_pending: BTreeSet<u64>,
+    violations: Vec<String>,
+    steps: usize,
+    flushes: usize,
+    max_steps: usize,
+    max_flushes: usize,
+    event_log: Vec<EngineEvent>,
+}
+
+impl FuzzRun {
+    fn new(seed: u64, nbad_pct: usize, profile: FuzzProfile) -> Self {
+        let (params, mut rng) = params_from_seed(seed, nbad_pct, profile);
+        let mut todo: Vec<Todo> = (1..=params.n).map(Todo::Enq).collect();
+        if profile == FuzzProfile::Extended {
+            todo.extend(build_extra_todos(&mut rng, params.n));
+        }
+        let (max_steps, max_flushes) = if profile == FuzzProfile::Extended {
+            (6_000, 50)
+        } else {
+            (4_000, 20)
+        };
+        Self {
+            engine: Engine::new(params.cfg.clone()),
+            params,
+            rng,
+            todo,
+            tree: BTreeMap::new(),
+            started: BTreeSet::new(),
+            ci_run: BTreeSet::new(),
+            ci_finished: BTreeSet::new(),
+            landed_batches: BTreeSet::new(),
+            merged: BTreeSet::new(),
+            land_pending: BTreeSet::new(),
+            violations: Vec::new(),
+            steps: 0,
+            flushes: 0,
+            max_steps,
+            max_flushes,
+            event_log: Vec::new(),
+        }
+    }
+
+    fn finalize_violations(mut self) -> Vec<String> {
+        let snap = self.engine.snapshot();
+        for q in &snap.queue {
+            match q.status {
+                QueueItemStatus::Merged => {
+                    if !self.merged.contains(&q.pr.0) {
+                        self.violations
+                            .push(format!("PR {} Merged but never landed", q.pr.0));
+                    }
+                }
+                QueueItemStatus::Evicted { .. } => {
+                    if !self.params.bad.contains(&q.pr.0) {
+                        self.violations
+                            .push(format!("good PR {} evicted", q.pr.0));
+                    }
+                    if self.merged.contains(&q.pr.0) {
+                        self.violations
+                            .push(format!("PR {} landed AND evicted", q.pr.0));
+                    }
+                }
+                _ => self.violations.push(format!(
+                    "PR {} stuck in {:?} (halted={})",
+                    q.pr.0, q.status, snap.queue_halted
+                )),
+            }
+        }
+        if !self.land_pending.is_empty() {
+            self.violations
+                .push(format!("land still pending {:?}", self.land_pending));
+        }
+        self.violations
+    }
+
+    fn pump(&mut self) -> bool {
+        if self.todo.is_empty() {
+            let open = self
+                .engine
+                .snapshot()
+                .queue
+                .iter()
+                .any(|q| {
+                    !matches!(
+                        q.status,
+                        QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                    )
+                });
+            if open && self.flushes < self.max_flushes && !land_in_flight(&self.land_pending) {
+                self.flushes += 1;
+                self.todo.push(Todo::Flush);
+            } else {
+                return false;
+            }
+        }
+        if self.steps > self.max_steps {
+            return false;
+        }
+        self.steps += 1;
+        let first_enq = self.todo.iter().position(|t| matches!(t, Todo::Enq(_)));
+        let first_merge = self
+            .todo
+            .iter()
+            .position(|t| matches!(t, Todo::Merged(_)));
+        let enroll_gate = has_pending_enqueue(&self.todo);
+        let elig: Vec<usize> = (0..self.todo.len())
+            .filter(|i| {
+                let t = &self.todo[*i];
+                if enroll_gate && !matches!(t, Todo::Enq(_)) {
+                    return false;
+                }
+                if land_in_flight(&self.land_pending) && !todo_allowed_during_land(t) {
+                    return false;
+                }
+                match t {
+                    Todo::Enq(_) => Some(*i) == first_enq,
+                    Todo::Merged(_) => Some(*i) == first_merge,
+                    Todo::Timeout(b) => self.ci_run.contains(b),
+                    _ => true,
+                }
+            })
+            .collect();
+        if elig.is_empty() {
+            if land_in_flight(&self.land_pending) {
+                let pending: Vec<u64> = self.land_pending.iter().copied().collect();
+                for p in pending {
+                    self.todo.push(Todo::Merged(p));
+                }
+                return true;
+            }
+            if self.params.profile == FuzzProfile::Extended {
+                self.schedule_adapter_drain();
+                return !self.todo.is_empty();
+            }
+            return false;
+        }
+        let t = self.todo.remove(elig[self.rng.below(elig.len())]);
+        self.apply_todo(t)
+    }
+
+    fn pump_deterministic(&mut self) -> bool {
+        if self.todo.is_empty() {
+            return false;
+        }
+        if self.steps > self.max_steps + 2_000 {
+            return false;
+        }
+        self.steps += 1;
+        let enroll_gate = has_pending_enqueue(&self.todo);
+        let first_merge = self
+            .todo
+            .iter()
+            .position(|t| matches!(t, Todo::Merged(_)));
+        let elig: Vec<usize> = (0..self.todo.len())
+            .filter(|i| {
+                let t = &self.todo[*i];
+                if enroll_gate && !matches!(t, Todo::Enq(_)) {
+                    return false;
+                }
+                if land_in_flight(&self.land_pending) && !todo_allowed_during_land(t) {
+                    return false;
+                }
+                match t {
+                    Todo::Merged(_) => Some(*i) == first_merge,
+                    Todo::Timeout(b) => self.ci_run.contains(b),
+                    _ => true,
+                }
+            })
+            .collect();
+        if elig.is_empty() {
+            return false;
+        }
+        let idx = *elig
+            .iter()
+            .min_by_key(|i| (todo_drain_priority(&self.todo[**i]), **i))
+            .unwrap();
+        let t = self.todo.remove(idx);
+        self.apply_todo(t)
+    }
+
+    fn schedule_adapter_drain(&mut self) {
+        let snap = self.engine.snapshot().clone();
+        if snap.queue_halted {
+            self.todo.push(Todo::Resume);
+        }
+        if snap.land_frozen {
+            self.todo.push(Todo::LandFreeze(false));
+        }
+        if snap.target_branch_red {
+            self.todo.push(Todo::TargetHealth(false));
+        }
+        if !snap.ci_available {
+            self.todo.push(Todo::CiAvail(true));
+        }
+        for p in self.land_pending.iter().copied() {
+            if !self
+                .todo
+                .iter()
+                .any(|t| matches!(t, Todo::Merged(pr) if *pr == p))
+            {
+                self.todo.push(Todo::Merged(p));
+            }
+        }
+        for batch in &snap.batches {
+            let id = batch.id.0;
+            match &batch.status {
+                BatchStatus::Forming => {
+                    self.todo.push(Todo::Flush);
+                    if self.started.contains(&id) {
+                        self.todo.push(Todo::Rev(id));
+                    }
+                }
+                BatchStatus::Testing { .. } => {
+                    if self.ci_run.contains(&id) && !self.ci_finished.contains(&id) {
+                        self.push_todo_unique(Todo::Ci(id));
+                    } else if self.started.contains(&id) && !self.ci_run.contains(&id) {
+                        self.push_todo_unique(Todo::Rev(id));
+                    }
+                }
+                BatchStatus::Passed { .. } => {
+                    if batch.land_dispatched {
+                        for pr in &batch.pull_requests {
+                            let Some(item) = snap.queue.iter().find(|q| q.pr == *pr) else {
+                                continue;
+                            };
+                            if matches!(
+                                item.status,
+                                QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                            ) {
+                                continue;
+                            }
+                            if self.land_pending.contains(&pr.0)
+                                || matches!(
+                                    item.status,
+                                    QueueItemStatus::ReadyToLand { .. }
+                                )
+                            {
+                                if !self.todo.iter().any(|t| {
+                                    matches!(t, Todo::Merged(p) if *p == pr.0)
+                                }) {
+                                    self.todo.push(Todo::Merged(pr.0));
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let open = snap.queue.iter().any(|q| {
+            matches!(
+                q.status,
+                QueueItemStatus::Pending
+                    | QueueItemStatus::ReadyToMerge
+                    | QueueItemStatus::InBatch { .. }
+                    | QueueItemStatus::ReadyToLand { .. }
+            )
+        });
+        if open && self.flushes < self.max_flushes && !land_in_flight(&self.land_pending) {
+            self.todo.push(Todo::Flush);
+        }
+    }
+
+    fn apply_todo(&mut self, t: Todo) -> bool {
+        if let Todo::Merged(p) = &t {
+            if !self.land_pending.contains(p) && self.merged.contains(p) {
+                return true;
+            }
+        }
+        let ev = todo_to_event(
+            &t,
+            &self.tree,
+            &self.params.bad,
+            &self.params.enqueue_opts,
+        );
+        self.event_log.push(ev.clone());
+        let evicted: BTreeSet<u64> = self
+            .engine
+            .snapshot()
+            .queue
+            .iter()
+            .filter(|q| matches!(q.status, QueueItemStatus::Evicted { .. }))
+            .map(|q| q.pr.0)
+            .collect();
+        match self.engine.step(ev) {
+            Err(_) => {}
+            Ok(r) => {
+                if let Todo::Rev(b) = &t {
+                    self.refresh_tree_for_batch(*b);
+                }
+                if let Todo::Ci(b) = &t {
+                    self.ci_finished.insert(*b);
+                }
+                if let Todo::Merged(p) = &t {
+                    self.land_pending.remove(p);
+                    let _ = self.merged.insert(*p);
+                }
+                let commands = r.commands;
+                let (lands, rest): (Vec<_>, Vec<_>) = commands
+                    .into_iter()
+                    .partition(|c| matches!(c, EngineCommand::LandTestedRevision { .. }));
+                for c in lands {
+                    self.handle_command(c, &evicted);
+                }
+                for c in rest {
+                    self.handle_command(c, &evicted);
+                }
+            }
+        }
+        true
+    }
+
+    fn push_todo_unique(&mut self, t: Todo) {
+        let dup = self.todo.iter().any(|x| match (&t, x) {
+            (Todo::Ci(a), Todo::Ci(b)) => a == b,
+            (Todo::Rev(a), Todo::Rev(b)) => a == b,
+            (Todo::Merged(a), Todo::Merged(b)) => a == b,
+            (Todo::Flush, Todo::Flush) => true,
+            _ => false,
+        });
+        if !dup {
+            self.todo.push(t);
+        }
+    }
+
+    fn refresh_tree_for_batch(&mut self, batch: u32) {
+        let snap = self.engine.snapshot();
+        let Some(batch_row) = snap.batches.iter().find(|b| b.id.0 == batch) else {
+            return;
+        };
+        let s: BTreeSet<u64> = batch_row.pull_requests.iter().map(|p| p.0).collect();
+        self.tree.insert(batch, s);
+    }
+
+    fn handle_command(
+        &mut self,
+        c: EngineCommand,
+        evicted: &BTreeSet<u64>,
+    ) {
+        match c {
+            EngineCommand::StartBatch {
+                batch,
+                pull_requests,
+            } => {
+                if !self.started.insert(batch.0) {
+                    self.violations
+                        .push(format!("dup StartBatch {}", batch.0));
+                }
+                let s: BTreeSet<u64> = pull_requests.iter().map(|p| p.0).collect();
+                self.tree.insert(batch.0, s);
+                self.todo.push(Todo::Rev(batch.0));
+            }
+            EngineCommand::RunCi { batch, .. } => {
+                if !self.ci_run.insert(batch.0) {
+                    self.violations
+                        .push(format!("dup RunCi {}", batch.0));
+                }
+                self.todo.push(Todo::Ci(batch.0));
+            }
+            EngineCommand::LandTestedRevision {
+                batch,
+                pull_requests,
+                ..
+            } => {
+                if !self.landed_batches.insert(batch.0) {
+                    self.violations
+                        .push(format!("dup Land {}", batch.0));
+                }
+                let tested = self.tree.get(&batch.0).cloned().unwrap_or_default();
+                let landing: BTreeSet<u64> = pull_requests.iter().map(|p| p.0).collect();
+                if tested != landing {
+                    self.violations.push(format!(
+                        "land batch {} tested {:?} != landing {:?}",
+                        batch.0, tested, landing
+                    ));
+                }
+                for p in &tested {
+                    if evicted.contains(p) && !self.merged.contains(p) {
+                        self.violations.push(format!(
+                            "land batch {} tree contains evicted PR {p}",
+                            batch.0
+                        ));
+                    }
+                    if self.params.bad.contains(p) {
+                        self.violations.push(format!("landed bad PR {p}"));
+                    }
+                }
+                for p in &pull_requests {
+                    if self.land_pending.contains(&p.0) {
+                        continue;
+                    }
+                    self.land_pending.insert(p.0);
+                    self.todo.push(Todo::Merged(p.0));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn run_to_end(mut self) -> Vec<String> {
+        while self.pump() {}
+        if self.params.profile == FuzzProfile::Extended {
+            for _ in 0..5_000 {
+                self.schedule_adapter_drain();
+                if !self.pump_deterministic() && self.todo.is_empty() {
+                    break;
+                }
+            }
+        }
+        self.finalize_violations()
+    }
+}
+
+pub fn run_fuzz_profile(seed: u64, nbad_pct: usize, profile: FuzzProfile) -> Vec<String> {
+    FuzzRun::new(seed, nbad_pct, profile).run_to_end()
+}
+
+pub fn run_fuzz(seed: u64, nbad_pct: usize) -> Vec<String> {
+    run_fuzz_profile(seed, nbad_pct, FuzzProfile::Core)
+}
+
+pub fn run_fuzz_extended(seed: u64, nbad_pct: usize) -> Vec<String> {
+    run_fuzz_profile(seed, nbad_pct, FuzzProfile::Extended)
+}
+
+/// Recorded events for durability replay tests.
+pub fn fuzz_event_log(seed: u64, nbad_pct: usize) -> (EngineConfig, Vec<EngineEvent>) {
+    let mut run = FuzzRun::new(seed, nbad_pct, FuzzProfile::Core);
+    while run.pump() {}
+    let cfg = run.params.cfg.clone();
+    let log = run.event_log;
+    (cfg, log)
+}
+
+pub fn replay_engine_equivalent(
+    cfg: &EngineConfig,
+    events: &[EngineEvent],
+    checkpoint: usize,
+) -> bool {
+    let mut continuous = Engine::new(cfg.clone());
+    for e in events {
+        let _ = continuous.step(e.clone());
+    }
+    let mut replay = Engine::new(cfg.clone());
+    for e in events.iter().take(checkpoint) {
+        let _ = replay.step(e.clone());
+    }
+    let snap = replay.snapshot().clone();
+    let json = serde_json::to_string(&snap).expect("serialize");
+    let restored: crate::EngineSnapshot = serde_json::from_str(&json).expect("deserialize");
+    replay = Engine::from_snapshot(restored);
+    for e in events.iter().skip(checkpoint) {
+        let _ = replay.step(e.clone());
+    }
+    serde_json::to_string(continuous.snapshot()).ok()
+        == serde_json::to_string(replay.snapshot()).ok()
+}

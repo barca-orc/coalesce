@@ -108,6 +108,9 @@ pub struct EngineSnapshot {
     pub target_branch_red: bool,
     pub target_head_revision: crate::ids::Revision,
     pub last_tested_target_revision: Option<crate::ids::Revision>,
+    /// PRs from a dispatched `LandTestedRevision` not yet `MergeSucceeded` (adapter A14).
+    #[serde(default)]
+    pub land_merge_pending: Vec<PullRequestId>,
     next_batch_id: u32,
 }
 
@@ -129,6 +132,7 @@ impl Default for EngineSnapshot {
             target_branch_red: false,
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
+            land_merge_pending: Vec::new(),
             next_batch_id: 0,
         }
     }
@@ -311,6 +315,7 @@ impl Engine {
         self.drain_ready_to_merge_probes(&mut commands);
         self.resume_primary_bisect_when_foreign_idle(&mut commands);
         self.dispatch_lands(&mut commands);
+        self.refresh_land_merge_pending();
 
         Ok(StepResult {
             snapshot: self.inner.clone(),
@@ -497,7 +502,7 @@ impl Engine {
         }
     }
 
-  /// Emit at most one land command per batch; only the earliest passed batch in queue order.
+    /// Emit at most one land command per batch; only the earliest passed batch in queue order.
     fn dispatch_lands(&mut self, commands: &mut Vec<EngineCommand>) {
         let mut candidates: Vec<(usize, BatchId, Revision, Vec<PullRequestId>)> = self
             .inner
@@ -549,6 +554,28 @@ impl Engine {
             revision,
             pull_requests,
         });
+        self.refresh_land_merge_pending();
+    }
+
+    fn refresh_land_merge_pending(&mut self) {
+        self.inner.land_merge_pending = self
+            .inner
+            .batches
+            .iter()
+            .filter(|b| b.land_dispatched)
+            .flat_map(|b| b.pull_requests.iter())
+            .copied()
+            .filter(|pr| {
+                self.inner.queue.iter().find(|q| q.pr == *pr).is_some_and(
+                    |q| {
+                        !matches!(
+                            q.status,
+                            QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                        )
+                    },
+                )
+            })
+            .collect();
     }
 
     /// True when every earlier queue position is terminal and this batch is the earliest passed waiter.
@@ -1983,6 +2010,7 @@ impl Engine {
         item.status = QueueItemStatus::Merged;
         self.refresh_dependency_status();
         self.finish_landed_batch_if_complete(pr);
+        self.refresh_land_merge_pending();
         Ok(())
     }
 
@@ -2820,6 +2848,13 @@ mod tests {
                 ..
             }
         )));
+        assert_eq!(result.snapshot.land_merge_pending, vec![PullRequestId(42)]);
+        engine
+            .step(EngineEvent::MergeSucceeded {
+                pr: PullRequestId(42),
+            })
+            .unwrap();
+        assert!(engine.snapshot().land_merge_pending.is_empty());
         let again = engine.step(EngineEvent::ResumeQueue).unwrap();
         assert!(
             !again

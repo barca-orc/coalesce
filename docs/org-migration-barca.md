@@ -71,6 +71,6 @@ Use workflow_dispatch `write_mode: shadow` before `live`.
 - [ ] **Project id** — export `DEPOT_PROJECT_ID=…` or write gitignored `config/coalesce.depot.json`
 - [ ] **`DEPOT_TOKEN`** in env locally and as repo secret for Actions
 - [ ] **`GITHUB_TOKEN`** / PAT for local runs (`repo` + PR/status/actions on barca-orc/coalesce)
-- [ ] Smoke: `./scripts/depot-smoke-local.sh`
+- [ ] Smoke: `depot login` then `./scripts/depot-smoke-local.sh` (Depot CLI — see [`run-without-workflow-scope.md`](run-without-workflow-scope.md))
 - [ ] Queue: `./scripts/run-queue-local.sh dry_run` → `shadow` → `live`
 - [ ] Push updated [`ci.yml`](../.github/workflows/ci.yml) (`gh auth refresh -s workflow`) for CI dispatch

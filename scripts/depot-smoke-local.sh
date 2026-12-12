@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
+# Smoke-test Depot CI using the Depot CLI (uses `depot login`, not DEPOT_TOKEN).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${COALESCE_BIN:-$ROOT/target/release/coalesce}"
-REF="${DEPOT_SMOKE_GIT_REF:-refs/heads/main}"
-
-if [[ ! -x "$BIN" ]]; then
-  cargo build --release -p coalesce-runner -C "$ROOT"
+REPO="${DEPOT_CI_REPO:-barca-orc/coalesce}"
+WF="${DEPOT_CI_WORKFLOW:-.depot/workflows/pr-checks.yml}"
+ORG_ARGS=()
+if [[ -n "${DEPOT_ORG_ID:-}" ]]; then
+  ORG_ARGS=(--org "$DEPOT_ORG_ID")
 fi
 
-CFG="$("$ROOT/scripts/ensure-depot-config.sh")"
-exec "$BIN" depot-smoke \
-  --depot-config "$CFG" \
-  --git-ref "$REF" \
-  --timeout-secs "${DEPOT_SMOKE_TIMEOUT:-900}"
+cd "$ROOT"
+echo "Depot CI run: repo=$REPO workflow=$WF"
+exec depot ci run --workflow "$WF" --repo "$REPO" "${ORG_ARGS[@]}" "$@"

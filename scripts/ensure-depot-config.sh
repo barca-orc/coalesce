@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Write config/coalesce.depot.json from DEPOT_PROJECT_ID (gitignored).
+# Resolve coalesce Depot API config for the `coalesce` binary.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/config/coalesce.depot.json"
-PID="${DEPOT_PROJECT_ID:-}"
 
 if [[ -f "$OUT" ]]; then
   echo "$OUT"
   exit 0
 fi
 
+PID="${DEPOT_PROJECT_ID:-}"
+if [[ -z "$PID" ]] && command -v depot >/dev/null; then
+  PID="$(depot projects list 2>/dev/null | awk -F, 'NR>1 && $2 ~ /coalesce/ { gsub(/^ +| +$/,"",$1); print $1; exit }')"
+fi
+
 if [[ -z "$PID" ]]; then
-  echo "Set DEPOT_PROJECT_ID or create $OUT from config/coalesce.depot.json.example" >&2
+  echo "Missing $OUT — run depot projects list or set DEPOT_PROJECT_ID" >&2
   exit 1
 fi
 
@@ -21,7 +25,7 @@ cat >"$OUT" <<EOF
   "project_id": "${PID}",
   "owner": "barca-orc",
   "repo": "coalesce",
-  "workflow_path": ".depot/workflows/pr-checks.yml"
+  "workflow_path": "pr-checks.yml"
 }
 EOF
 echo "$OUT"

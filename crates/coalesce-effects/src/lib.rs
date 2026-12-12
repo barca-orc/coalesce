@@ -3,15 +3,27 @@
 //! Implementations (GitHub, GitLab, Depot, Buildkite, …) live in separate crates
 //! so the engine and tests stay free of network I/O.
 
+mod attribution_build;
+mod attribution_evidence;
 mod ci;
+mod ci_log;
+mod ci_outcome;
 mod error;
 mod notify;
+mod pull_request;
 mod vcs;
 
+pub use attribution_build::{
+    build_failure_attribution, FailureAttributionBundle, FailureAttributionInput,
+};
+pub use attribution_evidence::evidence_from_failed_targets;
 pub use ci::{CiPort, CiRunId, CiStatus};
+pub use ci_log::{CiLogPort, RawCiLog};
+pub use ci_outcome::{ci_failure_events, BatchFailureContext};
+pub use pull_request::{PullRequestDiff, PullRequestPort};
 pub use error::EffectsError;
 pub use notify::NotifyPort;
-pub use vcs::{MergeRefSpec, PullRequestHead, VcsPort};
+pub use vcs::{LandSpec, MergeRefSpec, PullRequestHead, VcsPort};
 
 use coalesce_engine::{EngineCommand, EngineEvent};
 use std::future::Future;
@@ -63,6 +75,8 @@ where
                                 batch,
                                 reason,
                                 kind: coalesce_engine::CiFailureKind::Unknown,
+                                culprit_belief: None,
+                                failure_evidence: None,
                             }]
                         }
                         CiStatus::Cancelled { reason } => {
@@ -70,6 +84,8 @@ where
                                 batch,
                                 reason,
                                 kind: coalesce_engine::CiFailureKind::Unknown,
+                                culprit_belief: None,
+                                failure_evidence: None,
                             }]
                         }
                         CiStatus::Transient { reason } => {
@@ -77,18 +93,35 @@ where
                                 batch,
                                 reason,
                                 kind: coalesce_engine::CiFailureKind::Transient,
+                                culprit_belief: None,
+                                failure_evidence: None,
                             }]
                         }
                     })
                 }
-                EngineCommand::MergePullRequest { pr } => {
-                    match self.vcs.merge_pull_request(pr).await {
-                        Ok(()) => Ok(vec![EngineEvent::MergeSucceeded { pr }]),
-                        Err(e) => Ok(vec![EngineEvent::MergeFailed {
-                            pr,
-                            reason: e.to_string(),
-                        }]),
+                EngineCommand::LandTestedRevision {
+                    batch,
+                    revision,
+                    pull_requests,
+                } => {
+                    let spec = LandSpec {
+                        batch,
+                        revision,
+                        pull_requests: pull_requests.clone(),
+                    };
+                    let mut events = Vec::with_capacity(spec.pull_requests.len());
+                    for pr in spec.pull_requests {
+                        match self.vcs.merge_pull_request(pr).await {
+                            Ok(()) => events.push(EngineEvent::MergeSucceeded { pr }),
+                            Err(e) => {
+                                return Ok(vec![EngineEvent::MergeFailed {
+                                    pr,
+                                    reason: e.to_string(),
+                                }]);
+                            }
+                        }
                     }
+                    Ok(events)
                 }
                 EngineCommand::NotifyEvicted { pr, reason } => {
                     self.notify.queue_evicted(pr, &reason).await?;

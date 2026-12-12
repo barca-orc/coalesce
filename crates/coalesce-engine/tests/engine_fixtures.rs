@@ -1,8 +1,9 @@
 //! Fixture-driven engine scenarios (`tests/fixtures/engine/*`).
 
+use coalesce_attribution::AttributionConfig;
 use coalesce_engine::{
-    BatchFailurePolicy, CiFailureKind, Engine, EngineConfig, EngineEvent, PullRequestId,
-    QueueItemStatus, Revision,
+    BatchFailurePolicy, CiFailureKind, CulpritBelief, CulpritSupport, Engine, EngineConfig,
+    EngineEvent, LogOddsEvidence, PullRequestId, QueueItemStatus, Revision,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -66,6 +67,70 @@ fn parse_failure_kind(value: &str) -> CiFailureKind {
     }
 }
 
+fn parse_culprit_support(value: &str) -> CulpritSupport {
+    match value {
+        "solo" => CulpritSupport::Solo,
+        "interaction" => CulpritSupport::Interaction,
+        "nway" | "n_way" => CulpritSupport::NWay,
+        "unknown" => CulpritSupport::Unknown,
+        other => panic!("unknown culprit support: {other}"),
+    }
+}
+
+fn parse_culprit_belief(value: &toml::Value) -> CulpritBelief {
+    let t = value.as_table().expect("culprit_belief table");
+    let support = t
+        .get("support")
+        .and_then(|s| s.as_str())
+        .map(parse_culprit_support)
+        .unwrap_or(CulpritSupport::Solo);
+    if let Some(order_v) = t.get("order").and_then(|o| o.as_array()) {
+        let order: Vec<u64> = order_v
+            .iter()
+            .map(|v| v.as_integer().expect("culprit_belief.order id") as u64)
+            .collect();
+        let scores_v = t.get("scores").and_then(|s| s.as_array()).expect(
+            "culprit_belief.scores array when order is set",
+        );
+        let scores: Vec<f64> = scores_v
+            .iter()
+            .map(|v| v.as_float().expect("culprit_belief.scores float"))
+            .collect();
+        return CulpritBelief::with_scores(&order, &scores, support);
+    }
+    let scores_table = t
+        .get("scores")
+        .and_then(|s| s.as_table())
+        .expect("culprit_belief.scores");
+    let mut pairs: Vec<(u64, f64)> = scores_table
+        .iter()
+        .map(|(key, score_v)| {
+            (
+                key.parse().expect("culprit score pr id"),
+                score_v.as_float().expect("culprit score float"),
+            )
+        })
+        .collect();
+    pairs.sort_by_key(|(pr, _)| *pr);
+    let (order, scores): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+    CulpritBelief::with_scores(&order, &scores, support)
+}
+
+fn parse_failure_evidence(value: &toml::Value) -> LogOddsEvidence {
+    let t = value.as_table().expect("failure_evidence table");
+    let deltas_table = t
+        .get("log_odds")
+        .and_then(|s| s.as_table())
+        .expect("failure_evidence.log_odds");
+    let mut deltas = Vec::new();
+    for (key, delta_v) in deltas_table {
+        let pr: u64 = key.parse().expect("log odds pr id");
+        let delta = delta_v.as_float().expect("log odds float");
+        deltas.push((pr, delta));
+    }
+    LogOddsEvidence { deltas }
+}
+
 fn parse_scenario(path: &Path) -> Scenario {
     let raw = fs::read_to_string(path).expect("read scenario");
     let doc: toml::Table = raw.parse().expect("parse toml");
@@ -122,6 +187,16 @@ fn parse_scenario(path: &Path) -> Scenario {
             .get("block_reenqueue_without_new_arm")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        attribution: AttributionConfig {
+            evict_threshold: config_table
+                .get("attribution_evict_threshold")
+                .and_then(|v| v.as_float())
+                .unwrap_or(0.85),
+            solo_probe_margin: config_table
+                .get("attribution_solo_probe_margin")
+                .and_then(|v| v.as_float())
+                .unwrap_or(1.75),
+        },
     };
 
     let mut steps = Vec::new();
@@ -328,6 +403,8 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                 .and_then(|k| k.as_str())
                 .map(parse_failure_kind)
                 .unwrap_or(CiFailureKind::Unknown),
+            culprit_belief: t.get("culprit_belief").map(parse_culprit_belief),
+            failure_evidence: t.get("failure_evidence").map(parse_failure_evidence),
         };
     }
     if let Some(v) = table.get("batch_ci_passed") {
@@ -412,7 +489,7 @@ fn status_name(status: &QueueItemStatus) -> &'static str {
         QueueItemStatus::WaitingForDependencies => "waiting_for_dependencies",
         QueueItemStatus::PendingFailure { .. } => "pending_failure",
         QueueItemStatus::InBatch { .. } => "in_batch",
-        QueueItemStatus::ReadyToMerge => "ready_to_merge",
+        QueueItemStatus::ReadyToMerge | QueueItemStatus::ReadyToLand { .. } => "ready_to_merge",
         QueueItemStatus::Merged => "merged",
         QueueItemStatus::Evicted { .. } => "evicted",
     }

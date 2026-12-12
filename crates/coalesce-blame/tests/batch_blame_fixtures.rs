@@ -1,0 +1,60 @@
+use coalesce_blame::{
+    blame_by_imports, materialize_batch_tree, BatchBlameAnswer, BatchBlameCase,
+};
+use std::fs;
+use std::path::PathBuf;
+use tempfile::tempdir;
+
+fn fixtures_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/batch-blame-cases/cases")
+}
+
+fn discover_cases() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(fixtures_root()).expect("cases dir") {
+        let entry = entry.expect("dir entry");
+        if entry.path().join("case.json").is_file() {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn import_blame_matches_answer_key() {
+    for case_dir in discover_cases() {
+        let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
+        let case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
+        let answer_json = fs::read_to_string(case_dir.join("answer.json")).expect("answer.json");
+        let answer: BatchBlameAnswer = serde_json::from_str(&answer_json).expect("parse answer");
+
+        let tmp = tempdir().expect("tempdir");
+        materialize_batch_tree(&case_dir, &case, tmp.path()).expect("materialize");
+
+        let blamed = blame_by_imports(tmp.path(), &case).expect("blame");
+
+        assert_eq!(
+            blamed.len(),
+            answer.failures.len(),
+            "case {}",
+            case.id
+        );
+
+        for expect in &answer.failures {
+            let got = blamed
+                .iter()
+                .find(|b| b.failure == expect.failed)
+                .unwrap_or_else(|| panic!("case {} missing failure {}", case.id, expect.failed));
+            let mut got_prs = got.implicated_prs.clone();
+            got_prs.sort();
+            let mut expected = expect.implicated_by_imports.clone();
+            expected.sort();
+            assert_eq!(
+                got_prs, expected,
+                "case {} failure {}",
+                case.id, got.failure
+            );
+        }
+    }
+}

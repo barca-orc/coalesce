@@ -1,0 +1,29 @@
+{
+  "failures": [
+    {
+      "failed": "tests/smoke/test_routes.py::test_every_route_has_a_known_upstream",
+      "cause": "leg_not_run_on_pr",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [
+        {
+          "pr": 1101,
+          "file": "proxy/routes.conf",
+          "why": "a config file the test reads from disk"
+        }
+      ],
+      "culprit_sets": [
+        [
+          1101
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    1101
+  ],
+  "land": [
+    1102
+  ],
+  "retry": false,
+  "notes": "The PR was green only because its own run left the smoke leg out. Imports implicate nobody."
+}

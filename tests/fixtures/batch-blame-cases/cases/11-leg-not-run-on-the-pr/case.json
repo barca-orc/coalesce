@@ -1,0 +1,51 @@
+{
+  "id": "11-leg-not-run-on-the-pr",
+  "language": "python",
+  "summary": "A PR breaks a leg that its own filtered checks never ran. The batch runs every leg.",
+  "arming_order": [
+    1101,
+    1102
+  ],
+  "prs": [
+    {
+      "number": 1101,
+      "title": "add refunds and its route",
+      "changed_files": [
+        "proxy/routes.conf",
+        "shop/refunds.py",
+        "tests/test_refunds.py"
+      ]
+    },
+    {
+      "number": 1102,
+      "title": "raise the base shipping cost",
+      "changed_files": [
+        "shop/shipping.py",
+        "tests/test_shipping.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/smoke/test_routes.py::test_every_route_has_a_known_upstream"
+    ],
+    "solo_on_tip_failed": {
+      "1101": [
+        "tests/smoke/test_routes.py::test_every_route_has_a_known_upstream"
+      ]
+    },
+    "legs": {
+      "unit": "tests/test_*.py",
+      "smoke": "tests/smoke/"
+    },
+    "legs_run_on_pr": {
+      "1101": [
+        "unit"
+      ],
+      "1102": [
+        "unit"
+      ]
+    }
+  }
+}

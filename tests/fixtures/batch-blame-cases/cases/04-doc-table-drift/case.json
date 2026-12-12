@@ -1,0 +1,40 @@
+{
+  "id": "04-doc-table-drift",
+  "language": "python",
+  "summary": "A test compares a table in a Markdown doc with a list in code. One PR makes the test stricter; another edits the doc in a way the old test allowed.",
+  "arming_order": [
+    401,
+    402,
+    403
+  ],
+  "prs": [
+    {
+      "number": 401,
+      "title": "the state table must be the first table in the doc",
+      "changed_files": [
+        "tests/test_states_doc.py"
+      ]
+    },
+    {
+      "number": 402,
+      "title": "add a summary table to the states doc",
+      "changed_files": [
+        "docs/states.md"
+      ]
+    },
+    {
+      "number": 403,
+      "title": "raise the base shipping cost",
+      "changed_files": [
+        "shop/shipping.py",
+        "tests/test_shipping.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_states_doc.py::test_doc_matches_code"
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_close_once.py::test_closed_once",
+      "cause": "pr_pair",
+      "implicated_by_imports": [
+        101,
+        102
+      ],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          101,
+          102
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    102
+  ],
+  "land": [
+    101,
+    103
+  ],
+  "retry": false,
+  "notes": "The plain case. The import graph of the failed test reaches shop/orders.py, which 101 changed, and the test file, which 102 added."
+}

@@ -62,7 +62,7 @@ Cross-refs: engine fixtures → [`tests/fixtures/engine/`](../tests/fixtures/eng
 
 | ID | Case | Coverage | Notes |
 |----|------|----------|-------|
-| 25 | Tested tree equals landed tree; full suite on that tree | 🔌 | Adapter contract |
+| 25 | Tested tree equals landed tree; full suite on that tree | ✅ | `LandTestedRevision`, `parallel_tested_tree_lands_in_order` |
 | 26 | Check runs in queue but not on PR | 🧪 | Zip case 11 |
 | 27 | Queue runner ≠ PR runner | 🧪 | Zip case 10 |
 | 28 | Check never reports: timeout → retry/reject; bors bisect on timeout | ✅ | `BatchCiTimedOut` → transient retry; `batch_ci_timed_out_retries` |

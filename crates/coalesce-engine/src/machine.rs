@@ -26,7 +26,9 @@ impl From<&QueueItemStatus> for ItemState {
             | QueueItemStatus::WaitingForDependencies
             | QueueItemStatus::PendingFailure { .. } => ItemState::Pending,
             QueueItemStatus::InBatch { .. } => ItemState::InBatch,
-            QueueItemStatus::ReadyToMerge => ItemState::ReadyToMerge,
+            QueueItemStatus::ReadyToMerge | QueueItemStatus::ReadyToLand { .. } => {
+                ItemState::ReadyToMerge
+            }
             QueueItemStatus::Merged => ItemState::Merged,
             QueueItemStatus::Evicted { .. } => ItemState::Evicted,
         }
@@ -47,7 +49,7 @@ impl From<&BatchStatus> for BatchState {
         match status {
             BatchStatus::Forming => BatchState::Forming,
             BatchStatus::Testing { .. } => BatchState::Testing,
-            BatchStatus::Passed => BatchState::Passed,
+            BatchStatus::Passed { .. } => BatchState::Passed,
             BatchStatus::Failed { .. } => BatchState::Failed,
         }
     }

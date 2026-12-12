@@ -1,5 +1,6 @@
 use crate::ids::PullRequestId;
 use crate::machine::CiFailureKind;
+use coalesce_attribution::CulpritBelief;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -13,16 +14,20 @@ pub fn bisect_pass_key(pull_requests: &[PullRequestId]) -> BisectPassKey {
 }
 
 /// Tracks a multi-PR bisect until a culprit is found or n-way is proven (`catalog #37`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BisectSession {
     pub original_prs: Vec<PullRequestId>,
     pub reason: String,
     pub kind: CiFailureKind,
     /// Full combined batch was re-tested after all probes passed.
     pub full_retest_launched: bool,
+    /// Posterior culprit belief updated as probes pass or fail.
+    pub belief: CulpritBelief,
+    /// When true, non-uniform prior — replan probes after passes; when false, classic defer queue.
+    pub score_driven: bool,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BisectState {
     pub session: Option<BisectSession>,
     pub pass_cache: BTreeSet<BisectPassKey>,
@@ -42,12 +47,16 @@ impl BisectState {
         original_prs: Vec<PullRequestId>,
         reason: String,
         kind: CiFailureKind,
+        belief: CulpritBelief,
     ) {
+        let score_driven = !belief.is_uniform();
         self.session = Some(BisectSession {
             original_prs,
             reason,
             kind,
             full_retest_launched: false,
+            belief,
+            score_driven,
         });
     }
 

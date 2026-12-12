@@ -1,6 +1,6 @@
 [package]
 name = "coalesce-parser-typescript"
-description = "TypeScript/JavaScript (pnpm/npm) parser stub for coalesce dependency graphs"
+description = "TypeScript/JavaScript import parsing via oxc"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +9,8 @@ rust-version.workspace = true
 
 [dependencies]
 coalesce-parser = { workspace = true }
+oxc_allocator = "0.62.0"
+oxc_parser = "0.62.0"
+oxc_ast = "0.62.0"
+oxc_span = "0.62.0"
+walkdir = "2"

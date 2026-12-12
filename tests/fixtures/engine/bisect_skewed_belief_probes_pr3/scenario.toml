@@ -1,0 +1,50 @@
+# Parser/evidence skew: first probe is PR 3 alone, not the default [1, 2] half.
+[config]
+max_batch_size = 4
+max_parallel_batches = 1
+batch_failure_policy = "standard"
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+enqueue = 3
+
+[[step]]
+enqueue = 4
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "all-four" }
+
+[[step]]
+batch_ci_failed = { batch = 0, reason = "combined red", kind = "unknown", culprit_belief = { support = "solo", order = [1, 2, 3, 4], scores = [0.05, 0.05, 0.8, 0.1] } }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "probe-3" }
+
+[[step]]
+batch_ci_failed = { batch = 1, reason = "pr3 broken", kind = "unknown" }
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "probe-1-2-4" }
+
+[[step]]
+batch_ci_passed = { batch = 2 }
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+merge_succeeded = 2
+
+[[step]]
+merge_succeeded = 4
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"
+pr_3 = "evicted"
+pr_4 = "merged"

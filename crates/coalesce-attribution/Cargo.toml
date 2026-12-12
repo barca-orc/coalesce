@@ -1,0 +1,11 @@
+[package]
+name = "coalesce-attribution"
+description = "Bayesian culprit beliefs and probe planning for merge-queue failure attribution"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }

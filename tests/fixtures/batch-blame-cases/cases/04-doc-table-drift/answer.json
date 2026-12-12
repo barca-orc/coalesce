@@ -1,0 +1,33 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_states_doc.py::test_doc_matches_code",
+      "cause": "pr_pair",
+      "implicated_by_imports": [
+        401
+      ],
+      "invisible_to_imports": [
+        {
+          "pr": 402,
+          "file": "docs/states.md",
+          "why": "the test reads the doc from disk"
+        }
+      ],
+      "culprit_sets": [
+        [
+          401,
+          402
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    402
+  ],
+  "land": [
+    401,
+    403
+  ],
+  "retry": false,
+  "notes": "A docs-only PR is half of the failure. Any rule that skips docs changes misses it."
+}

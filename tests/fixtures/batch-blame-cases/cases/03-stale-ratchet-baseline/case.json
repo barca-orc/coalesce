@@ -1,0 +1,38 @@
+{
+  "id": "03-stale-ratchet-baseline",
+  "language": "python",
+  "summary": "A PR adds a ratchet with a baseline counted on its own base. The tip gained one more counted item after the PR branched.",
+  "arming_order": [
+    301,
+    302
+  ],
+  "prs": [
+    {
+      "number": 301,
+      "title": "ratchet: no new sleeps in tests",
+      "changed_files": [
+        "tests/sleep_baseline.json",
+        "tests/test_sleep_ratchet.py"
+      ]
+    },
+    {
+      "number": 302,
+      "title": "add refunds",
+      "changed_files": [
+        "shop/refunds.py",
+        "tests/test_refunds.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_sleep_ratchet.py::test_no_new_sleeps"
+    ],
+    "solo_on_tip_failed": {
+      "301": [
+        "tests/test_sleep_ratchet.py::test_no_new_sleeps"
+      ]
+    }
+  }
+}

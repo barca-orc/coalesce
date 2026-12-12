@@ -1,9 +1,10 @@
 use crate::ids::{BatchId, PullRequestId, Revision};
 use crate::machine::CiFailureKind;
+use coalesce_attribution::{CulpritBelief, LogOddsEvidence};
 use serde::{Deserialize, Serialize};
 
 /// Inputs to the engine. Effect adapters translate webhooks / polls into these.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EngineEvent {
     Enqueue {
         pr: PullRequestId,
@@ -68,6 +69,12 @@ pub enum EngineEvent {
         reason: String,
         #[serde(default)]
         kind: CiFailureKind,
+        /// Optional prior from effects (parser scores, history). Uniform when absent.
+        #[serde(default)]
+        culprit_belief: Option<CulpritBelief>,
+        /// Log-odds evidence applied before planning (e.g. failed tests ↔ changed files).
+        #[serde(default)]
+        failure_evidence: Option<LogOddsEvidence>,
     },
     /// CI never reported before deadline (catalog #28).
     BatchCiTimedOut {

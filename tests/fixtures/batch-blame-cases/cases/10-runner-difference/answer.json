@@ -1,0 +1,25 @@
+{
+  "failures": [
+    {
+      "failed": "tests/flow.test.ts",
+      "cause": "own_failure",
+      "implicated_by_imports": [
+        1001
+      ],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          1001
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    1001
+  ],
+  "land": [
+    1002
+  ],
+  "retry": false,
+  "notes": "Set BATCH_RUNNER=1 to stand for the batch runner. Without it the test passes, as it did on the PR."
+}

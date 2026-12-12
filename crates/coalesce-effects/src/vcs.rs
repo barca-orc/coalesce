@@ -15,6 +15,13 @@ pub struct MergeRefSpec {
     pub pull_requests: Vec<PullRequestId>,
 }
 
+#[derive(Clone, Debug)]
+pub struct LandSpec {
+    pub batch: BatchId,
+    pub revision: Revision,
+    pub pull_requests: Vec<PullRequestId>,
+}
+
 /// Version-control operations (GitHub, GitLab, …).
 #[async_trait]
 pub trait VcsPort: Send + Sync {

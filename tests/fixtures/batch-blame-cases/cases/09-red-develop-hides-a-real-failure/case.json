@@ -1,0 +1,66 @@
+{
+  "id": "09-red-develop-hides-a-real-failure",
+  "language": "python",
+  "summary": "The tip already fails one test. The batch fails that test and one more, which belongs to a PR that went stale.",
+  "arming_order": [
+    901,
+    902,
+    903,
+    904,
+    905
+  ],
+  "prs": [
+    {
+      "number": 901,
+      "title": "raise the base shipping cost",
+      "changed_files": [
+        "shop/shipping.py",
+        "tests/test_shipping.py"
+      ]
+    },
+    {
+      "number": 902,
+      "title": "test that an order closes once",
+      "changed_files": [
+        "tests/test_close_once.py"
+      ]
+    },
+    {
+      "number": 903,
+      "title": "add refunds",
+      "changed_files": [
+        "shop/refunds.py",
+        "tests/test_refunds.py"
+      ]
+    },
+    {
+      "number": 904,
+      "title": "readme",
+      "changed_files": [
+        "README.md"
+      ]
+    },
+    {
+      "number": 905,
+      "title": "labels",
+      "changed_files": [
+        "shop/labels.py",
+        "tests/test_labels.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [
+      "tests/test_tax.py::test_with_tax"
+    ],
+    "batch_failed": [
+      "tests/test_close_once.py::test_closed_once",
+      "tests/test_tax.py::test_with_tax"
+    ],
+    "solo_on_tip_failed": {
+      "902": [
+        "tests/test_close_once.py::test_closed_once"
+      ]
+    }
+  }
+}

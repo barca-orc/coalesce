@@ -1,0 +1,42 @@
+{
+  "id": "02-manifest-missing-entry",
+  "language": "python",
+  "summary": "One PR adds a check that every test file is listed in a manifest. A second PR adds a test file and knows nothing of the manifest.",
+  "arming_order": [
+    201,
+    202,
+    203
+  ],
+  "prs": [
+    {
+      "number": 201,
+      "title": "check that every test file has a measured run time",
+      "changed_files": [
+        "tests/durations.json",
+        "tests/test_manifest.py"
+      ]
+    },
+    {
+      "number": 202,
+      "title": "add refunds",
+      "changed_files": [
+        "shop/refunds.py",
+        "tests/test_refunds.py"
+      ]
+    },
+    {
+      "number": 203,
+      "title": "raise the base shipping cost",
+      "changed_files": [
+        "shop/shipping.py",
+        "tests/test_shipping.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_manifest.py::test_every_test_file_is_listed"
+    ]
+  }
+}

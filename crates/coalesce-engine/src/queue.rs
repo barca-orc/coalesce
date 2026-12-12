@@ -21,8 +21,10 @@ pub enum QueueItemStatus {
     },
     /// Part of a batch currently building or under CI.
     InBatch { batch: BatchId },
-    /// CI passed; host may merge (effect layer performs the merge).
+    /// Bisect probe passed CI (must not land until normal batch path).
     ReadyToMerge,
+    /// Batch CI passed; wait for ordered `LandTestedRevision` (catalog #25).
+    ReadyToLand { batch: BatchId },
     /// Landed on the target branch.
     Merged,
     /// Removed from the queue (failed CI, conflict, manual dequeue, etc.).
@@ -60,7 +62,9 @@ pub enum BatchStatus {
     Testing {
         revision: Revision,
     },
-    Passed,
+    Passed {
+        revision: Revision,
+    },
     Failed {
         reason: String,
     },
@@ -77,4 +81,10 @@ pub struct Batch {
     /// Bisect probe batches use separate CI capacity (catalog #44).
     #[serde(default)]
     pub is_bisect_probe: bool,
+    /// `StartBatch` already emitted for this forming batch (idempotent adapters).
+    #[serde(default)]
+    pub start_dispatched: bool,
+    /// `LandTestedRevision` already emitted for this passed batch.
+    #[serde(default)]
+    pub land_dispatched: bool,
 }

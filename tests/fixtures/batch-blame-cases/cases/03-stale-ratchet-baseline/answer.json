@@ -1,0 +1,25 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_sleep_ratchet.py::test_no_new_sleeps",
+      "cause": "stale_base",
+      "implicated_by_imports": [
+        301
+      ],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          301
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    301
+  ],
+  "land": [
+    302
+  ],
+  "retry": false,
+  "notes": "301 was green on the base it branched from. Alone on the tip it fails, so no other PR in the batch is involved."
+}

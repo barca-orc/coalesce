@@ -1,0 +1,4 @@
+CREATE TRIGGER jobs_op_guard BEFORE INSERT ON jobs WHEN NEW.op IS NULL
+BEGIN
+    SELECT RAISE(ABORT, 'op required');
+END;

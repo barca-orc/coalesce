@@ -2,7 +2,7 @@
 
 Rolling status for [`merge-queue-case-catalog.md`](merge-queue-case-catalog.md). Update when adding fixtures or adapters.
 
-**Totals** (update after changes): engine ✅ **53** · partial 🔶 **0** (engine scope) · remaining 🔌/🧪/🖥️ **15**
+**Totals** (update after changes): engine ✅ **54** · partial 🔶 **0** (engine scope) · remaining 🔌/🧪/🖥️ **14**
 
 Engine-owned catalog rows are **done** (fixture or unit test). Remaining rows need **effects**, **parser zip**, or **sim host** (not the pure engine).
 
@@ -32,7 +32,7 @@ Engine-owned catalog rows are **done** (fixture or unit test). Remaining rows ne
 | 22 | ✅ | `batch_tree_conflict_drops_pr` |
 | 23 | ✅ | `batch_revision_empty_duplicate` |
 | 24 | ✅ | `solo_batch_size_override` |
-| 25 | 🔌 | — |
+| 25 | ✅ | `parallel_tested_tree_lands_in_order`, land-by-revision invariant |
 | 26 | 🧪 | monorepo zip 11 |
 | 27 | 🧪 | monorepo zip 10 |
 | 28 | ✅ | `retry_flake_transient`, `batch_ci_timed_out_retries` |

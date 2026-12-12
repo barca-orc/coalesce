@@ -2,10 +2,19 @@
 //! affected by a changeset. Each language ships as its own crate implementing
 //! [`LanguageParser`].
 
+mod ci_failure;
+mod ci_log;
 mod error;
 mod graph;
+mod imports;
 mod language;
 
+pub use ci_failure::{
+    failure_entry_file, scan_ci_log, FailureKind, FailureReference, LogLocation,
+    parse_failure_reference,
+};
+pub use ci_log::{digest_ci_log, CiLogDigest};
 pub use error::ParseError;
 pub use graph::{DependencyGraph, TargetId, TargetKind};
+pub use imports::{ImportGraph, normalize_path, python_module_to_file, resolve_python_relative};
 pub use language::{path_is_file, ChangedFiles, LanguageParser, ParserRegistry, WorkspaceRoot};

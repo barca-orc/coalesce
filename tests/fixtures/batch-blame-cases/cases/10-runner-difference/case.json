@@ -1,0 +1,40 @@
+{
+  "id": "10-runner-difference",
+  "language": "typescript",
+  "summary": "A PR's new test passes where its own checks ran and fails on the batch runner, because the two runtimes differ.",
+  "arming_order": [
+    1001,
+    1002
+  ],
+  "prs": [
+    {
+      "number": 1001,
+      "title": "walk the upload flow",
+      "changed_files": [
+        "src/flow.ts",
+        "tests/flow.test.ts"
+      ]
+    },
+    {
+      "number": 1002,
+      "title": "readme",
+      "changed_files": [
+        "README.md"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/flow.test.ts"
+    ],
+    "solo_on_tip_failed": {
+      "1001": [
+        "tests/flow.test.ts"
+      ]
+    },
+    "batch_env": {
+      "BATCH_RUNNER": "1"
+    }
+  }
+}

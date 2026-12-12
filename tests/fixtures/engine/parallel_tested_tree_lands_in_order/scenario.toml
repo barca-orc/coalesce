@@ -1,0 +1,45 @@
+# Catalog #25 / parallel speculation: batch 1 tests [1, 2]; batch 0 must land before batch 1.
+[config]
+max_batch_size = 3
+max_parallel_batches = 2
+
+[[step]]
+enqueue = 1
+
+[[step]]
+enqueue = 2
+
+[[step]]
+enqueue = 3
+
+[[step]]
+batch_revision_ready = { batch = 0, revision = "tip+p1" }
+
+[[step]]
+batch_revision_ready = { batch = 1, revision = "tip+p1+p2" }
+
+[[step]]
+batch_ci_passed = { batch = 1 }
+
+[[step]]
+batch_ci_passed = { batch = 0 }
+
+[[step]]
+merge_succeeded = 1
+
+[[step]]
+merge_succeeded = 2
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "tip+p1+p2+p3" }
+
+[[step]]
+batch_ci_passed = { batch = 2 }
+
+[[step]]
+merge_succeeded = 3
+
+[expect]
+pr_1 = "merged"
+pr_2 = "merged"
+pr_3 = "merged"

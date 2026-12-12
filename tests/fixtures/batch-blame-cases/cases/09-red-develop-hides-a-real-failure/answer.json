@@ -1,0 +1,35 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_tax.py::test_with_tax",
+      "cause": "develop_red",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [],
+      "culprit_sets": []
+    },
+    {
+      "failed": "tests/test_close_once.py::test_closed_once",
+      "cause": "stale_base",
+      "implicated_by_imports": [
+        902
+      ],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          902
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    902
+  ],
+  "land": [
+    901,
+    903,
+    904,
+    905
+  ],
+  "retry": false,
+  "notes": "The red tip must neither block the four good PRs nor excuse 902."
+}

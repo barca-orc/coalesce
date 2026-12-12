@@ -1,0 +1,41 @@
+{
+  "id": "01-signature-change",
+  "language": "python",
+  "summary": "One PR adds a required argument and fixes every caller it can see. A second PR adds a new caller written against the old signature.",
+  "arming_order": [
+    101,
+    102,
+    103
+  ],
+  "prs": [
+    {
+      "number": 101,
+      "title": "close() takes a required listed flag",
+      "changed_files": [
+        "shop/orders.py",
+        "tests/test_orders.py"
+      ]
+    },
+    {
+      "number": 102,
+      "title": "test that an order closes once",
+      "changed_files": [
+        "tests/test_close_once.py"
+      ]
+    },
+    {
+      "number": 103,
+      "title": "raise the base shipping cost",
+      "changed_files": [
+        "shop/shipping.py",
+        "tests/test_shipping.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_close_once.py::test_closed_once"
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_job_ops.py::test_only_the_index_matches",
+      "cause": "pr_pair",
+      "implicated_by_imports": [
+        702
+      ],
+      "invisible_to_imports": [
+        {
+          "pr": 701,
+          "file": "shop/migrations/0003_jobs_op_guard.sql",
+          "why": "migrations are loaded with a glob and reach the test through the database"
+        }
+      ],
+      "culprit_sets": [
+        [
+          701,
+          702
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    702
+  ],
+  "land": [
+    701
+  ],
+  "retry": false,
+  "notes": "Any PR that adds a migration is a candidate for any failed test that builds the schema."
+}

@@ -19,13 +19,8 @@ This is the right place for property tests and golden JSON snapshots.
   - `NotifyPort` — user-visible queue updates
 - `CommandDispatcher` maps `EngineCommand` → `Future< Vec<EngineEvent> >`.
 
-Concrete crates (not in the template yet):
-
-- `coalesce-effects-github`
-- `coalesce-effects-depot`
-- `coalesce-effects-buildkite`
-
-Each adapter depends on `coalesce-effects`, **not** on parsers.
+Concrete host code lives in **`coalesce-connectors`** (modules today: `github`, `depot`, `memory`).
+See [connectors.md](./connectors.md). Each adapter depends on `coalesce-effects`, **not** on parsers.
 
 ## 3. Parsers (`coalesce-parser` + `coalesce-parser-*`)
 
@@ -41,7 +36,7 @@ Parsers **must not** call Git or CI APIs.
 2. Engine emits `StartBatch` → VCS creates merge ref → `BatchRevisionReady`
 3. Parser computes affected targets for the PR diff → CI runs filtered suite
 4. CI outcome → `BatchCiPassed` / `BatchCiFailed`
-5. On pass → `MergePullRequest` → `MergeSucceeded`
+5. On pass → `LandTestedRevision` (tested revision + batch) → `MergeSucceeded` per PR
 
 ## Versioning
 

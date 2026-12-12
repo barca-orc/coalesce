@@ -1,0 +1,32 @@
+{
+  "id": "06-test-pollution",
+  "language": "python",
+  "summary": "One PR adds a test that leaves a process-wide cache changed. Another adds a test that reads the cache and runs later in the same process.",
+  "arming_order": [
+    601,
+    602
+  ],
+  "prs": [
+    {
+      "number": 601,
+      "title": "test boot against a fresh database",
+      "changed_files": [
+        "tests/test_m_boot.py"
+      ]
+    },
+    {
+      "number": 602,
+      "title": "report header",
+      "changed_files": [
+        "shop/report.py",
+        "tests/test_z_report.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_z_report.py::test_header"
+    ]
+  }
+}

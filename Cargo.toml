@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/coalesce-attribution",
+    "crates/coalesce-blame",
+    "crates/coalesce-connectors",
     "crates/coalesce-engine",
     "crates/coalesce-effects",
     "crates/coalesce-parser",
@@ -19,6 +22,9 @@ repository = "https://github.com/ExSidius/coalesce"
 rust-version = "1.83"
 
 [workspace.dependencies]
+coalesce-attribution = { path = "crates/coalesce-attribution" }
+coalesce-blame = { path = "crates/coalesce-blame" }
+coalesce-connectors = { path = "crates/coalesce-connectors" }
 coalesce-engine = { path = "crates/coalesce-engine" }
 coalesce-effects = { path = "crates/coalesce-effects" }
 coalesce-parser = { path = "crates/coalesce-parser" }

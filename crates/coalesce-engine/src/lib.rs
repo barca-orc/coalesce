@@ -4,6 +4,7 @@
 //! parsers that build test dependency graphs live in `coalesce-parser-*` crates.
 //! The runner wires ports into [`Engine::step`].
 
+mod attribution;
 mod bisect;
 mod deps;
 mod error;
@@ -22,4 +23,7 @@ pub use machine::{
     CiFailureKind, ItemState, Transition,
 };
 pub use queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
+pub use coalesce_attribution::{
+    CulpritBelief, CulpritSupport, LogOddsEvidence,
+};
 pub use state::{Engine, EngineCommand, EngineConfig, EngineSnapshot, StepResult};

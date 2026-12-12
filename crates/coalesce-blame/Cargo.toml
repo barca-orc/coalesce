@@ -1,0 +1,21 @@
+[package]
+name = "coalesce-blame"
+description = "Batch failure blame: import closure, CI failure parsing, fixture harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+coalesce-attribution = { workspace = true }
+coalesce-parser = { workspace = true }
+coalesce-parser-python = { workspace = true }
+coalesce-parser-typescript = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"

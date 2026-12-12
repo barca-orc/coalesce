@@ -1,0 +1,156 @@
+//! Parse CI failure references (pytest node IDs, test files, shards) and scan log text.
+
+use std::path::{Path, PathBuf};
+
+/// A failure identifier as reported by CI or `batch-blame` fixtures.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailureReference {
+    pub kind: FailureKind,
+    pub test_file: Option<PathBuf>,
+    pub pytest_node: Option<String>,
+    pub shard: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureKind {
+    PytestNode,
+    TestFile,
+    Shard,
+    Unknown,
+}
+
+/// Parse a structured failure string from case fixtures.
+pub fn parse_failure_reference(raw: &str) -> FailureReference {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("shard-") {
+        return FailureReference {
+            kind: FailureKind::Shard,
+            test_file: None,
+            pytest_node: None,
+            shard: Some(trimmed.to_string()),
+        };
+    }
+    if let Some((path, _node)) = trimmed.split_once("::") {
+        return FailureReference {
+            kind: FailureKind::PytestNode,
+            test_file: Some(PathBuf::from(path)),
+            pytest_node: Some(trimmed.to_string()),
+            shard: None,
+        };
+    }
+    if trimmed.contains('/') || trimmed.ends_with(".ts") || trimmed.ends_with(".py") {
+        return FailureReference {
+            kind: FailureKind::TestFile,
+            test_file: Some(PathBuf::from(trimmed)),
+            pytest_node: None,
+            shard: None,
+        };
+    }
+    FailureReference {
+        kind: FailureKind::Unknown,
+        test_file: None,
+        pytest_node: None,
+        shard: None,
+    }
+}
+
+/// A file location extracted from unstructured CI output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogLocation {
+    pub path: PathBuf,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+/// Collect pytest failures, node IDs, and `path:line:col` spans from CI log text.
+pub fn scan_ci_log(text: &str) -> Vec<LogLocation> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("FAILED ") {
+            let node = rest.split_whitespace().next().unwrap_or(rest);
+            if let Some(file) = node.split("::").next() {
+                push_location(&mut out, &mut seen, PathBuf::from(file), None, None);
+            }
+        }
+        for cap in regex_like_path_line_col(line) {
+            push_location(&mut out, &mut seen, cap.0, cap.1, cap.2);
+        }
+    }
+    out
+}
+
+fn push_location(
+    out: &mut Vec<LogLocation>,
+    seen: &mut std::collections::BTreeSet<(String, Option<u32>)>,
+    path: PathBuf,
+    line: Option<u32>,
+    column: Option<u32>,
+) {
+    let key = (path.display().to_string(), line);
+    if seen.insert(key) {
+        out.push(LogLocation { path, line, column });
+    }
+}
+
+/// Lightweight `path:line:column` extraction without pulling in the `regex` crate.
+fn regex_like_path_line_col(line: &str) -> Vec<(PathBuf, Option<u32>, Option<u32>)> {
+    let mut results = Vec::new();
+    for token in line.split_whitespace() {
+        let token = token.trim_matches(|c| c == '(' || c == ')');
+        let Some((path, rest)) = token.split_once(':') else {
+            continue;
+        };
+        if !(path.contains('/') || path.ends_with(".py") || path.ends_with(".ts")) {
+            continue;
+        }
+        let mut parts = rest.split(':');
+        let line_no = parts.next().and_then(|s| s.parse().ok());
+        let col = parts.next().and_then(|s| s.parse().ok());
+        if line_no.is_some() {
+            results.push((PathBuf::from(path), line_no, col));
+        }
+    }
+    results
+}
+
+pub fn failure_entry_file(failure: &FailureReference) -> Option<&Path> {
+    failure.test_file.as_deref()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_pytest_node() {
+        let f = parse_failure_reference("tests/test_close_once.py::test_closed_once");
+        assert_eq!(f.kind, FailureKind::PytestNode);
+        assert_eq!(
+            f.test_file.as_ref().map(|p| p.display().to_string()),
+            Some("tests/test_close_once.py".into())
+        );
+    }
+
+    #[test]
+    fn parses_ts_file() {
+        let f = parse_failure_reference("tests/pins.test.ts");
+        assert_eq!(f.kind, FailureKind::TestFile);
+    }
+
+    #[test]
+    fn parses_shard() {
+        let f = parse_failure_reference("shard-2");
+        assert_eq!(f.kind, FailureKind::Shard);
+        assert_eq!(f.shard.as_deref(), Some("shard-2"));
+    }
+
+    #[test]
+    fn scans_pytest_log() {
+        let log = "FAILED tests/test_manifest.py::test_every_test_file_is_listed - AssertionError\n";
+        let locs = scan_ci_log(log);
+        assert_eq!(locs.len(), 1);
+        assert_eq!(locs[0].path, PathBuf::from("tests/test_manifest.py"));
+    }
+}

@@ -1,0 +1,40 @@
+{
+  "id": "05-stale-pin-list",
+  "language": "typescript",
+  "summary": "One PR moves a page off a legacy call. Another adds a ratchet that pins the pages still using it, listed as they were on its own base.",
+  "arming_order": [
+    501,
+    502,
+    503
+  ],
+  "prs": [
+    {
+      "number": 501,
+      "title": "roles page sends through the work queue",
+      "changed_files": [
+        "src/pages/roles.ts",
+        "tests/roles.test.ts"
+      ]
+    },
+    {
+      "number": 502,
+      "title": "ratchet: pin the pages that still call fetch directly",
+      "changed_files": [
+        "tests/pins.test.ts"
+      ]
+    },
+    {
+      "number": 503,
+      "title": "readme",
+      "changed_files": [
+        "README.md"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/pins.test.ts"
+    ]
+  }
+}

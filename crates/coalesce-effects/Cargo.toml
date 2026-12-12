@@ -8,7 +8,10 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+coalesce-attribution = { workspace = true }
+coalesce-blame = { workspace = true }
 coalesce-engine = { workspace = true }
+coalesce-parser = { workspace = true }
 async-trait = "0.1"
 serde = { workspace = true }
 thiserror = { workspace = true }

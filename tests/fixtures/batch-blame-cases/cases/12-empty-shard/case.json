@@ -1,0 +1,35 @@
+{
+  "id": "12-empty-shard",
+  "language": "python",
+  "summary": "Each of two PRs adds a file of property tests, which the unit job deselects. Together they shift the shard split so one shard collects nothing, and the job fails with no failed test.",
+  "arming_order": [
+    1201,
+    1202
+  ],
+  "prs": [
+    {
+      "number": 1201,
+      "title": "property tests for sorting",
+      "changed_files": [
+        "tests/test_x_props.py"
+      ]
+    },
+    {
+      "number": 1202,
+      "title": "property tests for totals",
+      "changed_files": [
+        "tests/test_y_props.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "shard-2"
+    ],
+    "run": [
+      "python",
+      "ci/run_shards.py"
+    ]
+  }
+}

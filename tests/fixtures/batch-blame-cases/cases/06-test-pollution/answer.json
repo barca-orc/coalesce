@@ -1,0 +1,32 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_z_report.py::test_header",
+      "cause": "pr_pair",
+      "implicated_by_imports": [
+        602
+      ],
+      "invisible_to_imports": [
+        {
+          "pr": 601,
+          "file": "tests/test_m_boot.py",
+          "why": "no file dependency at all: an earlier test in the same process leaves shop.columns._known changed"
+        }
+      ],
+      "culprit_sets": [
+        [
+          601,
+          602
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    602
+  ],
+  "land": [
+    601
+  ],
+  "retry": false,
+  "notes": "No file-based rule can name 601. 602 passes alone on the tip, so the only safe route is the ordinary search. In history the fix went into the polluting test."
+}

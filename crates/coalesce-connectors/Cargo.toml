@@ -1,0 +1,19 @@
+[package]
+name = "coalesce-connectors"
+description = "Host connectors (GitHub, Depot, …) implementing coalesce-effects ports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+coalesce-effects = { workspace = true }
+coalesce-engine = { workspace = true }
+coalesce-parser = { workspace = true }
+async-trait = "0.1"
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

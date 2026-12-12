@@ -1,0 +1,33 @@
+{
+  "id": "07-schema-name-collision",
+  "language": "python",
+  "summary": "Two PRs each add a migration. One also adds a test that finds database objects by a name pattern; the other PR creates an object the pattern also matches.",
+  "arming_order": [
+    701,
+    702
+  ],
+  "prs": [
+    {
+      "number": 701,
+      "title": "reject a job with no operation",
+      "changed_files": [
+        "shop/migrations/0003_jobs_op_guard.sql",
+        "tests/test_guard.py"
+      ]
+    },
+    {
+      "number": 702,
+      "title": "index jobs by operation",
+      "changed_files": [
+        "shop/migrations/0002_jobs_op_idx.sql",
+        "tests/test_job_ops.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_job_ops.py::test_only_the_index_matches"
+    ]
+  }
+}

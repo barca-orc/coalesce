@@ -1,6 +1,6 @@
 [package]
 name = "coalesce-parser-python"
-description = "Python (pytest/uv) parser stub for coalesce dependency graphs"
+description = "Python import and pytest target parsing (Ruff AST)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 coalesce-parser = { workspace = true }
+ruff_python_ast = "0.0.24"
+ruff_python_parser = "0.0.24"
+ruff_text_size = "0.0.24"
+walkdir = "2"

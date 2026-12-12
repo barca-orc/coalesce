@@ -74,13 +74,19 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Engine impact:** `TargetBranchAdvanced` marks testing batches `Failed` with reason `target branch advanced` and resets queue items to `Pending`. `Forming` batches are unchanged until we add a fixture that requires otherwise.
 
-## A8 — Unknown multi-PR failures → binary bisect (default)
+## A8 — Unknown multi-PR failures → score-driven attribution (default)
 
-**Assumption:** When CI reports `CiFailureKind::Unknown` on a batch with 2+ PRs, **exactly one** PR is “bad” and solo tests are reliable. The engine **binary-splits** the batch (left half, then right half, etc.) until the bad PR is isolated and evicted.
+**Assumption:** When CI reports `CiFailureKind::Unknown` on a batch with 2+ PRs, **exactly one** PR is “bad” and solo tests are reliable (see **A8′** for skewed beliefs). With **no scores or evidence**, the posterior is **uniform** and the next probe is a **binary split** (left half / right half) — same indices as the legacy `bisect_split`.
 
-**Reality:** Multiple bad PRs, interaction-only failures, or mis-labeled `Unknown` break bisect. Use `batch_failure_policy = "evict_all"` or `Interaction` for those cases.
+**Reality:** Multiple bad PRs, interaction-only failures, or mis-labeled `Unknown` break solo bisect. Use `batch_failure_policy = "evict_all"`, set `CulpritSupport::NWay`, or mark `Interaction`.
 
-**Engine impact:** `BatchFailurePolicy::Standard` (default): bisect on unknown multi-PR; interaction → favor queue head (A4). Held PRs use `BisectHeld` so they are not pulled into unrelated forming batches.
+**Engine impact:** `coalesce-attribution` holds `CulpritBelief`; `BatchCiFailed { culprit_belief, failure_evidence }` may be filled by effects from parsers. `EngineConfig::attribution` sets evict threshold and solo-probe margin. `BatchFailurePolicy::Standard` (default): attribute on unknown multi-PR; interaction → favor queue head (A4). Held PRs use `BisectHeld`.
+
+## A8′ — Bayesian updates from probes and evidence
+
+**Assumption:** Probe pass/fail under `CulpritSupport::Solo` updates posterior mass (pass zeros probe members; fail concentrates on probe members). Log-odds evidence from failed tests × changed files is applied before the first plan.
+
+**Reality:** Likelihoods are adapter-specific; wrong evidence can starve the true culprit. Uniform prior + no evidence reproduces A8 binary bisect (`bisect_unknown_finds_bad_pr`).
 
 ## A9 — Transient (flake) CI
 
@@ -107,6 +113,14 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 **Assumption:** A PR subset that already passed CI during bisect need not be started again if the scheduler revisits the same subset.
 
 **Engine impact:** `BisectState::pass_cache`, short-circuit in `start_probe_batch`.
+
+## A14 — Tested tree equals landed tree (catalog #25)
+
+**Assumption:** CI passes on a concrete speculative revision (`BatchStatus::Testing { revision }`). Landing applies **that** revision (`LandTestedRevision { batch, revision, pull_requests }`), not an opportunistic per-PR merge.
+
+**Reality:** Host VCS must merge/squash in a way that preserves the tested tree; adapters implement `LandSpec` / land port behavior.
+
+**Engine impact:** `land_dispatched` on batches (no duplicate land commands); queue-order gating so a later parallel batch cannot land before an earlier one is ready; `max_parallel_batches > 1` uses cumulative `StartBatch` prefixes; stale parallel batches invalidate after an earlier stack lands.
 
 ## A10 — Dequeue while in batch
 

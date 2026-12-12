@@ -1,0 +1,35 @@
+{
+  "failures": [
+    {
+      "failed": "shard-2",
+      "cause": "pr_pair",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [
+        {
+          "pr": 1201,
+          "file": "tests/test_x_props.py",
+          "why": "changes which files fall in which shard"
+        },
+        {
+          "pr": 1202,
+          "file": "tests/test_y_props.py",
+          "why": "changes which files fall in which shard"
+        }
+      ],
+      "culprit_sets": [
+        [
+          1201,
+          1202
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    1202
+  ],
+  "land": [
+    1201
+  ],
+  "retry": false,
+  "notes": "There is no failed test to start from: pytest exits 5 because the shard collected nothing. In history the fix went into the shard script."
+}

@@ -57,3 +57,5 @@ Python failures are pytest node IDs. TypeScript failures are test file paths.
 Every tree was run: the tip, each pull request alone, the whole batch, the batch without the
 rejected pull requests, and each culprit set with and without each member. All matched the keys.
 `implicated_by_imports` was worked out by hand and not checked by a program.
+
+Production replay gaps and scoring notes: [`docs/replay-corpus-improvements.md`](../../../docs/replay-corpus-improvements.md).

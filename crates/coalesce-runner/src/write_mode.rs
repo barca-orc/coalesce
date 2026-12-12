@@ -47,7 +47,9 @@ impl RunWriteMode {
             Self::Live => true,
             Self::ShadowSimulate => matches!(
                 cmd,
-                EngineCommand::StartBatch { .. } | EngineCommand::RunCi { .. }
+                EngineCommand::StartBatch { .. }
+                    | EngineCommand::RunCi { .. }
+                    | EngineCommand::RunTipChecks { .. }
             ),
         }
     }

@@ -129,6 +129,7 @@ where
                     self.notify.queue_evicted(pr, &reason).await?;
                     Ok(vec![])
                 }
+                EngineCommand::RunTipChecks { .. } => Ok(vec![]),
             }
         })
     }

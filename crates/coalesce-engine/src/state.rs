@@ -27,6 +27,11 @@ pub enum EngineCommand {
         batch: BatchId,
         revision: crate::ids::Revision,
     },
+    /// Re-run failed jobs on target-branch tip only (single-PR blame; feeds `develop_failed`).
+    RunTipChecks {
+        batch: BatchId,
+        base_revision: Revision,
+    },
     /// Land the revision that batch CI already tested (catalog #25); not a bare PR merge.
     LandTestedRevision {
         batch: BatchId,
@@ -66,6 +71,9 @@ pub struct EngineConfig {
     /// Score-driven bisect and eviction thresholds (`docs/engine-assumptions.md` A8′).
     #[serde(default)]
     pub attribution: AttributionConfig,
+    /// On a one-PR batch with unknown CI failure, run target-tip checks before evicting.
+    #[serde(default)]
+    pub solo_unknown_tip_validation: bool,
 }
 
 impl Default for EngineConfig {
@@ -84,6 +92,7 @@ impl Default for EngineConfig {
             hotfix_priority_threshold: 100,
             block_reenqueue_without_new_arm: false,
             attribution: AttributionConfig::default(),
+            solo_unknown_tip_validation: true,
         }
     }
 }
@@ -295,6 +304,14 @@ impl Engine {
                     failure_evidence.as_ref(),
                     &mut commands,
                 )?;
+                run_maybe_start_batch = self.bisect_idle_for_formation();
+            }
+            EngineEvent::TipValidationComplete {
+                batch,
+                batch_failed,
+                tip_failed,
+            } => {
+                self.tip_validation_complete(batch, batch_failed, tip_failed, &mut commands)?;
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::MergeSucceeded { pr } => {
@@ -1129,6 +1146,7 @@ impl Engine {
                     (action, plan_reason, plan_kind, belief)
                 };
                 self.apply_batch_failure_action(
+                    Some(batch),
                     action,
                     &prs,
                     plan_reason,
@@ -1263,7 +1281,7 @@ impl Engine {
                     item.status = QueueItemStatus::Pending;
                 }
             }
-            self.apply_batch_failure_resolution(&mates, reason, kind, None, None, commands)?;
+            self.apply_batch_failure_resolution(None, &mates, reason, kind, None, None, commands)?;
         }
         Ok(())
     }
@@ -1469,6 +1487,7 @@ impl Engine {
                 session.belief = observe_probe_fail(&session.belief, &probe_ids);
                 let kind_for_resolution = session.kind;
                 self.apply_batch_failure_resolution(
+                    Some(batch),
                     &prs,
                     reason,
                     kind_for_resolution,
@@ -1484,6 +1503,7 @@ impl Engine {
         }
 
         self.apply_batch_failure_resolution(
+            Some(batch),
             &prs,
             reason,
             kind,
@@ -1568,6 +1588,7 @@ impl Engine {
 
     fn apply_batch_failure_resolution(
         &mut self,
+        batch: Option<BatchId>,
         prs: &[PullRequestId],
         reason: String,
         kind: CiFailureKind,
@@ -1575,6 +1596,16 @@ impl Engine {
         failure_evidence: Option<&coalesce_attribution::LogOddsEvidence>,
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
+        let is_probe = batch.is_some_and(|id| {
+            self.inner
+                .batches
+                .iter()
+                .find(|b| b.id == id)
+                .is_some_and(|b| b.is_bisect_probe)
+        });
+        let tip_validation = self.inner.config.solo_unknown_tip_validation
+            && !is_probe
+            && self.inner.config.max_parallel_batches <= 1;
         let (action, belief) = resolve_batch_failure_with_attribution(
             prs,
             &reason,
@@ -1583,12 +1614,14 @@ impl Engine {
             culprit_belief,
             failure_evidence,
             &self.inner.config.attribution,
+            tip_validation,
         );
-        self.apply_batch_failure_action(action, prs, reason, kind, belief, commands)
+        self.apply_batch_failure_action(batch, action, prs, reason, kind, belief, commands)
     }
 
     fn apply_batch_failure_action(
         &mut self,
+        batch: Option<BatchId>,
         action: BatchFailureAction,
         prs: &[PullRequestId],
         reason: String,
@@ -1664,6 +1697,62 @@ impl Engine {
                 }
                 self.start_probe_batch(probe, commands);
             }
+            BatchFailureAction::ValidateTip => {
+                let Some(batch) = batch else {
+                    return self.apply_batch_failure_action(
+                        batch,
+                        BatchFailureAction::Evict(
+                            prs.iter().copied().map(|pr| (pr, reason.clone())).collect(),
+                        ),
+                        prs,
+                        reason,
+                        kind,
+                        belief,
+                        commands,
+                    );
+                };
+                let base = self.inner.target_head_revision.clone();
+                commands.push(EngineCommand::RunTipChecks {
+                    batch,
+                    base_revision: base,
+                });
+                self.record_batch_failure_outcome(false);
+            }
+        }
+        Ok(())
+    }
+
+    fn tip_validation_complete(
+        &mut self,
+        batch: BatchId,
+        batch_failed: Vec<String>,
+        tip_failed: Vec<String>,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        let red_base = !batch_failed.is_empty()
+            && batch_failed
+                .iter()
+                .all(|f| tip_failed.iter().any(|t| t == f));
+        if red_base {
+            self.abort_batch_stale(batch, "tip validation: failures also on target branch")?;
+            self.inner.ci_attempts.remove(&batch);
+            self.inner.target_branch_red = true;
+            self.inner.queue_halted = true;
+            return Ok(());
+        }
+        let prs = self.batch_pull_requests(batch);
+        if prs.len() == 1 {
+            let reason: String =
+                "tip validation: failure not reproduced on target branch alone".into();
+            for pr in prs {
+                for (evicted_pr, cascade_reason) in self.evict(pr, reason.clone())? {
+                    commands.push(EngineCommand::NotifyEvicted {
+                        pr: evicted_pr,
+                        reason: cascade_reason,
+                    });
+                }
+            }
+            self.record_batch_failure_outcome(true);
         }
         Ok(())
     }
@@ -2678,6 +2767,7 @@ fn should_hold_pending_failure(
             None,
             None,
             &inner.config.attribution,
+            inner.config.solo_unknown_tip_validation,
         )
         .0,
         BatchFailureAction::Bisect { .. }
@@ -2959,6 +3049,7 @@ mod tests {
         let config = EngineConfig {
             max_batch_size: 1,
             block_reenqueue_without_new_arm: true,
+            solo_unknown_tip_validation: false,
             ..EngineConfig::default()
         };
         let mut engine = Engine::new(config);

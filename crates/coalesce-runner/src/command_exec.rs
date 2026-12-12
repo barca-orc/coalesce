@@ -63,6 +63,35 @@ fn journal_command(
     Ok(())
 }
 
+fn batch_failed_from_journal(
+    store: &StateStore,
+    batch: coalesce_engine::BatchId,
+) -> Result<Vec<String>, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    for line in journal.iter().rev() {
+        if line.kind != "failure_observed" {
+            continue;
+        }
+        if line.detail.get("batch").and_then(|v| v.as_u64()) != Some(batch.0 as u64) {
+            continue;
+        }
+        let failed = line
+            .detail
+            .get("batch_failed")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Ok(failed);
+    }
+    Ok(Vec::new())
+}
+
 fn journal_failure_observed(
     store: &StateStore,
     batch: coalesce_engine::BatchId,
@@ -76,6 +105,7 @@ fn journal_failure_observed(
                 "batch": batch.0,
                 "run": run.0,
                 "batch_failed": observed.batch_failed,
+                "develop_failed": observed.develop_failed,
                 "deterministic": observed.deterministic,
                 "log_len": observed.log_excerpt.len(),
             }),
@@ -331,6 +361,48 @@ async fn dispatch_run_ci(
     Ok(events)
 }
 
+async fn dispatch_run_tip_checks(
+    store: &StateStore,
+    ci: &HostCi<'_>,
+    batch: coalesce_engine::BatchId,
+    base_revision: Revision,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    store
+        .append_journal(&JournalLine {
+            kind: "tip_validation_started".into(),
+            detail: serde_json::json!({ "batch": batch.0, "revision": base_revision.0 }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+
+    let batch_failed = batch_failed_from_journal(store, batch)?;
+    let run = ci.trigger_tip_check(base_revision).await?;
+    let status = ci.poll_until_complete(&run).await?;
+    let tip_failed = match status {
+        coalesce_effects::CiStatus::Failed { .. }
+        | coalesce_effects::CiStatus::Cancelled { .. } => {
+            let (observed, _) = ci_observed_failure(ci, &run).await?;
+            observed.batch_failed
+        }
+        _ => Vec::new(),
+    };
+    store
+        .append_journal(&JournalLine {
+            kind: "tip_validation_complete".into(),
+            detail: serde_json::json!({
+                "batch": batch.0,
+                "run": run.0,
+                "tip_failed": tip_failed,
+            }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+
+    Ok(vec![EngineEvent::TipValidationComplete {
+        batch,
+        batch_failed,
+        tip_failed,
+    }])
+}
+
 async fn dispatch_one(
     store: &StateStore,
     dispatcher: &HostDispatcherKind,
@@ -343,6 +415,12 @@ async fn dispatch_one(
     match cmd {
         EngineCommand::RunCi { batch, revision } if opts.write_mode.dispatches_ci() => {
             dispatch_run_ci(store, github, ci, engine, batch, revision, opts).await
+        }
+        EngineCommand::RunTipChecks {
+            batch,
+            base_revision,
+        } if opts.write_mode.dispatches_ci() => {
+            dispatch_run_tip_checks(store, ci, batch, base_revision).await
         }
         other => dispatcher.dispatch(other).await,
     }

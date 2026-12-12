@@ -3,6 +3,15 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct MaterializeSpec {
+    pub git_repo: Option<PathBuf>,
+    pub base_sha: Option<String>,
+    /// PR number (string) → commit SHA applied on top of base in arming order.
+    #[serde(default)]
+    pub pr_commits: HashMap<String, String>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct BatchBlameCase {
     pub id: String,
@@ -12,6 +21,8 @@ pub struct BatchBlameCase {
     pub arming_order: Vec<u64>,
     pub prs: Vec<PullRequestMeta>,
     pub observed: ObservedFailures,
+    #[serde(default)]
+    pub materialize: MaterializeSpec,
 }
 
 #[derive(Clone, Debug, Deserialize)]

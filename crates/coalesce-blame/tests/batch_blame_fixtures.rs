@@ -1,8 +1,8 @@
 use coalesce_attribution::AttributionConfig;
 use coalesce_blame::{
-    analyze_batch_from_blame, belief_from_import_implication, blame_by_imports,
-    decide_batch_outcome, first_probe_prs, materialize_batch_tree, BatchBlameAnswer,
-    BatchBlameCase, FailureCauseTag, FailureClass, LogEvidenceConfig,
+    analyses_from_blame, analyze_batch_from_blame, belief_from_import_implication,
+    blame_by_imports, decide_with_replay_rules, first_probe_prs, materialize_batch_tree,
+    BatchBlameAnswer, BatchBlameCase, FailureCauseTag, FailureClass, LogEvidenceConfig,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -124,6 +124,7 @@ fn twelve_case_decision_from_blame_and_observed_evidence() {
         materialize_batch_tree(&case_dir, &case, tmp.path()).expect("materialize");
         let blamed = blame_by_imports(tmp.path(), &case).expect("blame");
         let analyses = analyze_batch_from_blame(&case, &blamed);
+        let replay_analyses = analyses_from_blame(&case, &blamed);
 
         assert_eq!(
             analyses.len(),
@@ -155,7 +156,7 @@ fn twelve_case_decision_from_blame_and_observed_evidence() {
             );
         }
 
-        let got = decide_batch_outcome(&case.arming_order, &analyses);
+        let got = decide_with_replay_rules(&case, &replay_analyses, &blamed);
         let mut want_reject = answer.reject.clone();
         want_reject.sort();
         let mut got_reject = got.reject.clone();

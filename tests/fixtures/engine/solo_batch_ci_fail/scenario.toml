@@ -1,6 +1,8 @@
 [config]
 max_batch_size = 1
 max_parallel_batches = 1
+# Evict-without-tip path; see solo_unknown_tip_validation default in engine unit tests.
+solo_unknown_tip_validation = false
 
 [[step]]
 enqueue = 1

@@ -68,6 +68,7 @@ pub async fn build_blame_case_for_batch<P: PullRequestPort + ?Sized>(
             deterministic: observed.deterministic,
             ..ObservedFailures::default()
         },
+        materialize: Default::default(),
     })
 }
 
@@ -107,7 +108,7 @@ pub async fn attribution_bundle_for_batch<P: PullRequestPort + ?Sized>(
     let file_owner = file_to_pr_map(&case);
     let import_implicated = import_implicated_prs(workspace, &case);
     let suspect_prs: Vec<u64> = case.arming_order.clone();
-    if suspect_prs.len() < 2 {
+    if suspect_prs.is_empty() {
         return Ok(None);
     }
     let input = FailureAttributionInput {

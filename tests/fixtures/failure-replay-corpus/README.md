@@ -12,12 +12,16 @@ cases/<id>/
   answer.json        # expected reject, land, retry (+ failure analysis keys)
   replay.json        # optional: { "no_fix": true, "notes": "…" }
   log.txt            # optional: CI stdout (overrides `batch_failed` via log digest)
-  observed_depot.json # optional: `{ "jobs": [...], "tip_failed_tests": [], "retry_passed": false }`
+  observed_depot.json   # optional: `{ "jobs": [...], "tip_failed_tests": [], "retry_passed": false }`
+  observed_jobs.json    # optional: per-job batch vs tip attempt (`JobObservationFile`)
+  tip_jobs.json         # optional: tip-run overlay (same schema)
 ```
+
+Cases may use `case.materialize.git_repo` + `base_sha` + `pr_commits` instead of a copied `base/` tree.
 
 ## Pass criteria
 
-- Every case with `"no_fix": true` in `replay.json` must get **no reject** (outcome `retry` or `defer` is fine).
+- Every case with `"no_fix": true` in `replay.json` must get **no reject** (`matches_answer` ignores `land` / `retry` for those rows).
 - All other cases must match `answer.json` `reject`, `land`, and `retry`.
 
 ## Run

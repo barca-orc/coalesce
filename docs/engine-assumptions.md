@@ -80,7 +80,7 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Reality:** Multiple bad PRs, interaction-only failures, or mis-labeled `Unknown` break solo bisect. Use `batch_failure_policy = "evict_all"`, set `CulpritSupport::NWay`, or mark `Interaction`.
 
-**Engine impact:** `coalesce-attribution` holds `CulpritBelief`; `BatchCiFailed { culprit_belief, failure_evidence }` may be filled by effects from parsers. `EngineConfig::attribution` sets evict threshold and solo-probe margin. `BatchFailurePolicy::Standard` (default): attribute on unknown multi-PR; interaction → favor queue head (A4). Held PRs use `BisectHeld`.
+**Engine impact:** `coalesce-attribution` holds `CulpritBelief`; `BatchCiFailed { culprit_belief, failure_evidence }` may be filled by effects from parsers. `EngineConfig::attribution` sets evict threshold and solo-probe margin. `BatchFailurePolicy::Standard` (default): attribute on unknown multi-PR; interaction → favor queue head (A4). Held PRs use `BisectHeld`. Solo unknown failures on serial queues (`solo_unknown_tip_validation`, `max_parallel_batches == 1`) emit `RunTipChecks` then `TipValidationComplete` before evicting the head PR.
 
 ## A8′ — Bayesian updates from probes and evidence
 

@@ -199,6 +199,10 @@ fn parse_scenario(path: &Path) -> Scenario {
                 .and_then(|v| v.as_float())
                 .unwrap_or(1.75),
         },
+        solo_unknown_tip_validation: config_table
+            .get("solo_unknown_tip_validation")
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| EngineConfig::default().solo_unknown_tip_validation),
     };
 
     let mut steps = Vec::new();
@@ -405,6 +409,34 @@ fn parse_step(table: &toml::Table) -> EngineEvent {
                 .unwrap_or(CiFailureKind::Unknown),
             culprit_belief: t.get("culprit_belief").map(parse_culprit_belief),
             failure_evidence: t.get("failure_evidence").map(parse_failure_evidence),
+        };
+    }
+    if let Some(v) = table.get("tip_validation_complete") {
+        let t = v.as_table().unwrap();
+        let batch_failed = t
+            .get("batch_failed")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| s.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tip_failed = t
+            .get("tip_failed")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| s.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        return EngineEvent::TipValidationComplete {
+            batch: coalesce_engine::BatchId(
+                t.get("batch").and_then(|b| b.as_integer()).unwrap() as u32,
+            ),
+            batch_failed,
+            tip_failed,
         };
     }
     if let Some(v) = table.get("batch_ci_passed") {

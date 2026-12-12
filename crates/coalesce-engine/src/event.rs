@@ -76,6 +76,14 @@ pub enum EngineEvent {
         #[serde(default)]
         failure_evidence: Option<LogOddsEvidence>,
     },
+    /// Target-tip CI finished after [`EngineCommand::RunTipChecks`].
+    TipValidationComplete {
+        batch: BatchId,
+        #[serde(default)]
+        batch_failed: Vec<String>,
+        #[serde(default)]
+        tip_failed: Vec<String>,
+    },
     /// CI never reported before deadline (catalog #28).
     BatchCiTimedOut {
         batch: BatchId,

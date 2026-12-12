@@ -46,6 +46,12 @@ impl DepotConnector {
             .await
     }
 
+    pub async fn trigger_tip_check(&self, revision: Revision) -> Result<CiRunId, EffectsError> {
+        let git_ref = revision.0.clone();
+        let run_id = self.client.dispatch_workflow(&git_ref, 0).await?;
+        Ok(CiRunId(ci_run_id(&run_id)))
+    }
+
     pub async fn per_job_results(
         &self,
         run: &CiRunId,

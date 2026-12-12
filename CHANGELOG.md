@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.4 (2026-12-12)
+
+- Replay: `decide_with_replay_rules` (single-PR no-defer, import-only reject guard, deferred bisect simulation), `observed_jobs.json` / `tip_jobs.json` overlays, git materialize (`materialize.git_repo` + SHAs), `no_fix` scoring without requiring `land`/`retry`.
+- Live path: `EngineCommand::RunTipChecks` + `TipValidationComplete` for solo unknown failures (`EngineConfig::solo_unknown_tip_validation`, default on for serial queues); Depot `trigger_tip_check`; single-PR attribution bundle.
+
+## 0.0.3 (2026-12-12)
+
+- Python import graph: discover package roots (`pyproject.toml` / `pytest.ini` / `conftest.py`), resolve packages and `from pkg import submodule`, link `conftest.py` ancestors to tests.
+- Docs: batch-blame replay corpus improvements backlog ([`docs/replay-corpus-improvements.md`](docs/replay-corpus-improvements.md)).
+
 ## 0.0.2 (2026-12-12)
 
 - Apply `cargo fmt` across the workspace (Depot CI gate).

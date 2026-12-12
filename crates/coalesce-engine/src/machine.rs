@@ -95,6 +95,8 @@ pub enum BatchFailureAction {
         probe: Vec<PullRequestId>,
         defer: Vec<Vec<PullRequestId>>,
     },
+    /// Single-PR unknown failure: validate target tip before evicting the queue head.
+    ValidateTip,
 }
 
 /// Split ordered PR list for binary bisection (left = first half).

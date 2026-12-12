@@ -49,6 +49,7 @@ enum Todo {
     LandFreeze(bool),
     Resume,
     Timeout(u32),
+    Tip(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +72,7 @@ fn todo_allowed_during_land(t: &Todo) -> bool {
         Todo::Merged(_)
             | Todo::Rev(_)
             | Todo::Ci(_)
+            | Todo::Tip(_)
             | Todo::Flush
             | Todo::Resume
             | Todo::LandFreeze(false)
@@ -95,7 +97,7 @@ fn todo_drain_priority(t: &Todo) -> u8 {
         | Todo::LandFreeze(false)
         | Todo::TargetHealth(false)
         | Todo::CiAvail(true) => 1,
-        Todo::Ci(_) => 2,
+        Todo::Ci(_) | Todo::Tip(_) => 2,
         Todo::Rev(_) => 3,
         Todo::Flush => 4,
         Todo::CiAvail(false) | Todo::LandFreeze(true) | Todo::TargetHealth(true) => 20,
@@ -150,6 +152,7 @@ fn params_from_seed(seed: u64, nbad_pct: usize, profile: FuzzProfile) -> (FuzzPa
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let n = 2 + rng.below(5) as u64;
     let mut cfg = EngineConfig::default();
+    cfg.solo_unknown_tip_validation = false;
     cfg.max_batch_size = 1 + rng.below(3);
     cfg.max_parallel_batches = 1 + rng.below(3);
     if profile == FuzzProfile::Extended && rng.chance(40) {
@@ -265,6 +268,11 @@ fn todo_to_event(
             land_without_retest: false,
         },
         Todo::Resume => EngineEvent::ResumeQueue,
+        Todo::Tip(b) => EngineEvent::TipValidationComplete {
+            batch: BatchId(*b),
+            batch_failed: Vec::new(),
+            tip_failed: Vec::new(),
+        },
     }
 }
 
@@ -399,7 +407,7 @@ impl FuzzRun {
                 .batches
                 .iter()
                 .any(|row| row.id.0 == *b),
-            Todo::Ci(b) => self.ci_run.contains(b) && !self.ci_finished.contains(b),
+            Todo::Ci(b) | Todo::Tip(b) => self.ci_run.contains(b) && !self.ci_finished.contains(b),
             _ => true,
         });
     }
@@ -415,6 +423,7 @@ impl FuzzRun {
                 Todo::Enq(_) => "Enq",
                 Todo::Rev(_) => "Rev",
                 Todo::Ci(_) => "Ci",
+                Todo::Tip(_) => "Tip",
                 Todo::Merged(_) => "Merged",
                 Todo::Flush => "Flush",
                 Todo::Dequeue(_) => "Dequeue",
@@ -890,6 +899,9 @@ impl FuzzRun {
                 let s: BTreeSet<u64> = pull_requests.iter().map(|p| p.0).collect();
                 self.tree.insert(batch.0, s);
                 self.todo.push(Todo::Rev(batch.0));
+            }
+            EngineCommand::RunTipChecks { batch, .. } => {
+                self.push_todo_unique(Todo::Tip(batch.0));
             }
             EngineCommand::RunCi { batch, .. } => {
                 let first_ci = self.ci_run.insert(batch.0);

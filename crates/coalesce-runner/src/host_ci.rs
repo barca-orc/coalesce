@@ -34,4 +34,11 @@ impl<'a> HostCi<'a> {
             HostCi::GitHubActions(g) => g.fetch_run_log(run).await,
         }
     }
+
+    pub async fn trigger_tip_check(&self, revision: Revision) -> Result<CiRunId, EffectsError> {
+        match self {
+            HostCi::Depot(d) => d.trigger_tip_check(revision).await,
+            HostCi::GitHubActions(g) => g.trigger_batch(BatchId(0), revision).await,
+        }
+    }
 }

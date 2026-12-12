@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: depot-ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            name: linux-x86_64
+            archive: tar.gz
+          - os: depot-ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            name: linux-arm64
+            archive: tar.gz
+          - os: depot-macos-15
+            target: aarch64-apple-darwin
+            name: macos-arm64
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-v1-${{ matrix.target }}
+      - name: Build coalesce CLI
+        run: cargo build --release -p coalesce-runner --target ${{ matrix.target }}
+      - name: Package
+        if: matrix.archive == 'tar.gz'
+        run: |
+          if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION=$(cargo metadata --no-deps --format-version=1 -q | jq -r '.packages[] | select(.name=="coalesce-runner") | .version')
+          fi
+          STEM="coalesce-${VERSION}-${{ matrix.name }}"
+          BIN="target/${{ matrix.target }}/release/coalesce"
+          mkdir -p "dist/${STEM}"
+          cp "$BIN" "dist/${STEM}/"
+          chmod +x "dist/${STEM}/coalesce"
+          tar -czf "dist/${STEM}.tar.gz" -C dist "${STEM}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coalesce-${{ matrix.name }}
+          path: dist/*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: coalesce-*
+          merge-multiple: true
+      - name: SHA256 checksums
+        run: |
+          cd artifacts
+          shopt -s nullglob
+          : > SHA256SUMS.txt
+          for f in *.tar.gz; do
+            sha256sum "$f" >> SHA256SUMS.txt
+          done
+          cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*
+          generate_release_notes: true

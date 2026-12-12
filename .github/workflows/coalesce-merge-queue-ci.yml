@@ -1,0 +1,47 @@
+# Batch CI on `coalesce/batch-*` when Depot is not configured (GitHub Actions `CiPort`).
+# With `DEPOT_PROJECT_ID` set, coalesce dispatches `.depot/workflows/pr-checks.yml` instead.
+name: Coalesce merge queue CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "coalesce/batch-*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: target
+      CARGO_INCREMENTAL: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        id: toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Restore the build directory
+        id: rust-cache
+        uses: ./.depot/actions/rust-cache-restore
+        with:
+          name: merge-queue-ci
+          toolchain: ${{ steps.toolchain.outputs.cachekey }}
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace
+      - name: Save the build directory
+        if: success()
+        uses: ./.depot/actions/rust-cache-save
+        with:
+          key: ${{ steps.rust-cache.outputs.key }}

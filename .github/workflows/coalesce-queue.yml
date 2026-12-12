@@ -1,0 +1,94 @@
+# Merge-queue operator for barca-orc/coalesce (dogfoods coalesce itself — not the barca app repo).
+name: Coalesce queue
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      write_mode:
+        description: "dry_run | shadow | shadow_simulate | live"
+        required: false
+        default: dry_run
+
+concurrency:
+  group: coalesce-queue-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  statuses: write
+  actions: write
+  checks: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  run:
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coalesce-queue-cli
+
+      - name: Restore queue state
+        uses: actions/cache@v4
+        with:
+          path: .coalesce
+          key: coalesce-state-${{ github.repository }}-${{ github.ref_name }}
+          restore-keys: |
+            coalesce-state-${{ github.repository }}-
+
+      - name: Build coalesce CLI
+        run: cargo build --release -p coalesce-runner
+
+      - name: Depot config (optional)
+        run: |
+          if [ -f config/coalesce.depot.json ]; then
+            echo "depot_args=--depot-config config/coalesce.depot.json" >> "$GITHUB_ENV"
+          elif [ -n "${{ secrets.DEPOT_PROJECT_ID }}" ]; then
+            cat > config/coalesce.depot.json <<EOF
+          {
+            "project_id": "${{ secrets.DEPOT_PROJECT_ID }}",
+            "owner": "barca-orc",
+            "repo": "coalesce",
+            "workflow_path": "pr-checks.yml"
+          }
+          EOF
+            echo "depot_args=--depot-config config/coalesce.depot.json" >> "$GITHUB_ENV"
+          else
+            echo "depot_args=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Resolve write mode
+        id: mode
+        run: |
+          case "${{ github.event.inputs.write_mode || 'dry_run' }}" in
+            live) echo "args=--no-dry-run" >> "$GITHUB_OUTPUT" ;;
+            shadow) echo "args=--no-dry-run --shadow" >> "$GITHUB_OUTPUT" ;;
+            shadow_simulate) echo "args=--no-dry-run --shadow-simulate" >> "$GITHUB_OUTPUT" ;;
+            *) echo "args=--dry-run" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Run merge queue tick
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPOT_TOKEN: ${{ secrets.DEPOT_TOKEN }}
+        run: |
+          mkdir -p .coalesce
+          ./target/release/coalesce run \
+            --state-dir .coalesce \
+            --github-config config/coalesce.github.json \
+            ${depot_args} \
+            --failure-workspace "${{ github.workspace }}" \
+            --budget-secs 540 \
+            --poll-interval-secs 45 \
+            ${{ steps.mode.outputs.args }}
+
+      - name: Replay scoreboard
+        run: ./target/release/coalesce replay --state-dir .coalesce

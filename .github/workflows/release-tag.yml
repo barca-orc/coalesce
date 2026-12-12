@@ -1,0 +1,63 @@
+name: Release tag
+
+# When a release commit (`chore(release): vX.Y.Z`) lands on main with a matching Cargo.toml
+# version, tag that commit and dispatch release.yml on the tag (GITHUB_TOKEN tag pushes do not
+# trigger `on: push: tags`).
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: startsWith(github.event.head_commit.message, 'chore(release): v')
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Tag the merge commit and start the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SUBJECT=$(git log -1 --format=%s "$SHA")
+          if ! [[ "$SUBJECT" =~ ^chore\(release\):\ (v[0-9]+\.[0-9]+\.[0-9]+)(\ \(#[0-9]+\))?$ ]]; then
+            echo "::error::commit subject '$SUBJECT' does not name a version chore(release): vX.Y.Z"; exit 1
+          fi
+          TAG="${BASH_REMATCH[1]}"
+          VERSION=$(cargo metadata --no-deps --format-version=1 -q | jq -r '.packages[] | select(.name=="coalesce-runner") | .version')
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::commit says $TAG but Cargo.toml version is $VERSION"; exit 1
+          fi
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+
+          if existing=$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}"); then
+            if [ "$existing" = "$SHA" ]; then
+              echo "$TAG already points at $SHA; dispatching release.yml"
+              gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+              exit 0
+            fi
+            echo "::error::$TAG already exists at $existing, not $SHA"; exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG" "$SHA"
+          git push origin "refs/tags/$TAG"
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "Tagged $SHA as $TAG and started release.yml." >> "$GITHUB_STEP_SUMMARY"

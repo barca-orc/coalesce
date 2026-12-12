@@ -625,6 +625,33 @@ impl Engine {
             .collect();
     }
 
+    /// Pending PR with no active/passed batch may sit at the front while parallel batches finished (extended fuzz).
+    fn inert_pending_not_blocking_land(
+        item: &QueueItem,
+        queue: &[QueueItem],
+        batches: &[Batch],
+        land_min_index: usize,
+    ) -> bool {
+        if !matches!(item.status, QueueItemStatus::Pending) {
+            return false;
+        }
+        let Some(item_idx) = queue.iter().position(|q| q.pr == item.pr) else {
+            return false;
+        };
+        if item_idx >= land_min_index {
+            return false;
+        }
+        !batches.iter().any(|b| {
+            b.pull_requests.contains(&item.pr)
+                && matches!(
+                    b.status,
+                    BatchStatus::Forming
+                        | BatchStatus::Testing { .. }
+                        | BatchStatus::Passed { .. }
+                )
+        })
+    }
+
     /// Dependency waiter enqueued ahead of its dependency must not block unrelated lands.
     fn dependency_waiter_not_blocking_land(
         item: &QueueItem,
@@ -665,6 +692,14 @@ impl Engine {
                 break;
             }
             if Self::dependency_waiter_not_blocking_land(item, &self.inner.queue, min_index) {
+                continue;
+            }
+            if Self::inert_pending_not_blocking_land(
+                item,
+                &self.inner.queue,
+                &self.inner.batches,
+                min_index,
+            ) {
                 continue;
             }
             if !matches!(

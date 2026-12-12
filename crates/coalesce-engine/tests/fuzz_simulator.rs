@@ -137,7 +137,7 @@ fn fuzz_extended_control_plane_event_coverage() {
 /// Extended profile: control-plane events interleaved (gate ≥90% as bugs are fixed).
 #[test]
 fn fuzz_extended_event_gate_1000() {
-    const MIN_PASS_RATE: f64 = 0.90;
+    const MIN_PASS_RATE: f64 = 0.95;
     let total = 1000usize * 2;
     let mut failing = 0usize;
     for seed in 1..=1000u64 {
@@ -189,7 +189,7 @@ fn fuzz_extended_seed_10_lands_after_unfreeze_drain() {
 
 #[test]
 fn fuzz_extended_regression_seeds_clean() {
-    for seed in [485u64, 745, 915] {
+    for seed in [32u64, 485, 745, 915] {
         for pct in [0usize, 25] {
             let crit = critical_violations(run_fuzz_extended(seed, pct));
             assert!(

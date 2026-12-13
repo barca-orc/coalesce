@@ -7,6 +7,7 @@ use crate::decision::{
 };
 use crate::evidence::{analyze_failure_from_evidence, implicated_for_failure};
 use crate::failure_classifier::FailureClass;
+use crate::test_id::pytest_node_ids_match;
 use std::collections::BTreeSet;
 
 fn is_defer(d: &BatchOutcomeDecision) -> bool {
@@ -17,7 +18,7 @@ fn solo_lists_failure(case: &BatchBlameCase, pr: u64, failed: &str) -> bool {
     case.observed
         .solo_on_tip_failed
         .get(&pr)
-        .is_some_and(|fs| fs.iter().any(|f| f == failed))
+        .is_some_and(|fs| fs.iter().any(|f| pytest_node_ids_match(f, failed)))
 }
 
 fn import_implicated_for_pr(blamed: &[BlameResult], failed: &str, pr: u64) -> bool {
@@ -71,6 +72,36 @@ fn reject_confirmed_for_failure(
     false
 }
 
+fn batch_has_unlinked_real_failure(
+    case: &BatchBlameCase,
+    blamed: &[BlameResult],
+    analyses: &[FailureAnalysis],
+) -> bool {
+    case.observed
+        .batch_failed
+        .iter()
+        .enumerate()
+        .any(|(idx, failed)| {
+            let implicated = implicated_for_failure(blamed, failed);
+            if !implicated.is_empty() {
+                return false;
+            }
+            let Some(analysis) = analyses.get(idx) else {
+                return true;
+            };
+            if matches!(
+                analysis.cause,
+                FailureCauseTag::DevelopRed
+                    | FailureCauseTag::Flake
+                    | FailureCauseTag::LegNotRunOnPr
+            ) || analysis.class == FailureClass::Flake
+            {
+                return false;
+            }
+            analysis.culprit_sets.is_empty()
+        })
+}
+
 pub fn decide_with_replay_rules(
     case: &BatchBlameCase,
     analyses: &[FailureAnalysis],
@@ -83,6 +114,27 @@ pub fn decide_with_replay_rules(
     }
 
     let base = decide_batch_outcome(&case.arming_order, analyses);
+    if case.arming_order.len() > 1
+        && batch_has_unlinked_real_failure(case, blamed, analyses)
+        && base.reject.is_empty()
+        && !base.retry
+    {
+        return BatchOutcomeDecision {
+            reject: vec![],
+            land: vec![],
+            retry: false,
+        };
+    }
+    if !base.reject.is_empty()
+        && case.arming_order.len() > 1
+        && batch_has_unlinked_real_failure(case, blamed, analyses)
+    {
+        return BatchOutcomeDecision {
+            reject: vec![],
+            land: vec![],
+            retry: false,
+        };
+    }
     if is_defer(&base) {
         if let Some(simulated) = simulate_deferred_outcome(case, analyses, blamed) {
             return simulated;

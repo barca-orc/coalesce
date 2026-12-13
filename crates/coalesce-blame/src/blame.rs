@@ -5,7 +5,10 @@ use coalesce_parser::failure_entry_file;
 use coalesce_parser::parse_failure_reference;
 use coalesce_parser::ImportGraph;
 use coalesce_parser::WorkspaceRoot;
-use coalesce_parser_python::build_import_graph as python_imports;
+use coalesce_parser_python::{
+    build_import_graph as python_imports, discover_python_source_roots,
+    import_targets_including_missing,
+};
 use coalesce_parser_typescript::build_import_graph as typescript_imports;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -35,7 +38,14 @@ pub fn blame_by_imports(
     let mut results = Vec::new();
     for raw in &case.observed.batch_failed {
         let reference = parse_failure_reference(raw);
-        let implicated = implicate_prs(&graph, &reference, &owners, &file_index)?;
+        let implicated = implicate_prs(
+            workspace,
+            case.language.as_str(),
+            &graph,
+            &reference,
+            &owners,
+            &file_index,
+        )?;
         results.push(BlameResult {
             failure: raw.clone(),
             implicated_prs: implicated.into_iter().collect(),
@@ -45,6 +55,8 @@ pub fn blame_by_imports(
 }
 
 fn implicate_prs(
+    workspace: &Path,
+    language: &str,
     graph: &ImportGraph,
     failure: &coalesce_parser::FailureReference,
     owners: &std::collections::BTreeMap<std::path::PathBuf, u64>,
@@ -58,6 +70,9 @@ fn implicate_prs(
     let mut prs = BTreeSet::new();
     for file in closure {
         if !file_index.contains_key(&file) {
+            if let Some(pr) = owners.get(&file) {
+                prs.insert(*pr);
+            }
             continue;
         }
         if let Some(pr) = owners.get(&file) {
@@ -69,5 +84,32 @@ fn implicate_prs(
             prs.insert(*pr);
         }
     }
+    if language == "python" {
+        implicate_deleted_python_imports(workspace, &entry, owners, file_index, &mut prs)?;
+    }
     Ok(prs)
+}
+
+fn implicate_deleted_python_imports(
+    workspace: &Path,
+    entry: &Path,
+    owners: &std::collections::BTreeMap<std::path::PathBuf, u64>,
+    file_index: &std::collections::BTreeMap<std::path::PathBuf, ()>,
+    prs: &mut BTreeSet<u64>,
+) -> Result<(), coalesce_parser::ParseError> {
+    let path = workspace.join(entry);
+    let Ok(source) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let roots = discover_python_source_roots(workspace);
+    let imported = import_targets_including_missing(workspace, &roots, entry, &source)?;
+    for file in imported {
+        if file_index.contains_key(&file) {
+            continue;
+        }
+        if let Some(pr) = owners.get(&file) {
+            prs.insert(*pr);
+        }
+    }
+    Ok(())
 }

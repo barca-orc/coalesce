@@ -157,9 +157,7 @@ fn row_from_pipeline(
     land.sort();
     let outcome = outcome_kind_from_decision(&pipeline.decision);
     let matches_answer = if meta.no_fix {
-        reject == expected_reject
-            && reject.is_empty()
-            && pipeline.decision.retry == answer.retry
+        reject == expected_reject && reject.is_empty() && pipeline.decision.retry == answer.retry
     } else if expected_outcome == FailureOutcomeKind::Defer {
         outcome == FailureOutcomeKind::Defer
     } else {

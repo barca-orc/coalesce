@@ -4,6 +4,7 @@ use crate::blame::BlameResult;
 use crate::case::BatchBlameCase;
 use crate::decision::{FailureAnalysis, FailureCauseTag};
 use crate::failure_classifier::FailureClass;
+use crate::test_id::pytest_node_ids_match;
 use coalesce_parser::{parse_failure_reference, FailureKind};
 
 fn arming_index(order: &[u64], pr: u64) -> usize {
@@ -14,14 +15,19 @@ fn solo_tip_pr_for_signal(case: &BatchBlameCase, failed: &str) -> Option<u64> {
     case.observed
         .solo_on_tip_failed
         .iter()
-        .find_map(|(pr, failures)| failures.iter().any(|f| f == failed).then_some(*pr))
+        .find_map(|(pr, failures)| {
+            failures
+                .iter()
+                .any(|f| pytest_node_ids_match(f, failed))
+                .then_some(*pr)
+        })
 }
 
 fn solo_on_tip_lists_failure(case: &BatchBlameCase, pr: u64, failed: &str) -> bool {
     case.observed
         .solo_on_tip_failed
         .get(&pr)
-        .is_some_and(|f| f.iter().any(|x| x == failed))
+        .is_some_and(|f| f.iter().any(|x| pytest_node_ids_match(x, failed)))
 }
 
 fn leg_not_run_on_pr(case: &BatchBlameCase, failed: &str) -> Option<u64> {
@@ -70,7 +76,12 @@ pub fn analyze_failure_from_evidence(
     let retry_passed = (case.observed.deterministic == Some(false)).then_some(true);
     let class = case.observed.failure_class_for(failed, retry_passed);
 
-    let cause = if case.observed.develop_failed.iter().any(|f| f == failed) {
+    let cause = if case
+        .observed
+        .develop_failed
+        .iter()
+        .any(|f| pytest_node_ids_match(f, failed))
+    {
         FailureCauseTag::DevelopRed
     } else if class == FailureClass::Flake {
         FailureCauseTag::Flake

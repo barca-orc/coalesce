@@ -6,7 +6,8 @@
 - **Tick survival:** persist deferred commands in the journal (`command_deferred`) and replay on the next drain; re-poll CI after `ci_poll_deferred` while a batch is still testing.
 - **Shadow:** reconcile host batch runs only when observed PR set exactly matches engine batch members; `merge_commit_prs` mode reads PR lists from batch-branch merge commits (run-id refs); journal `shadow_depot_run_scored` avoids reusing Depot runs.
 - **Depot:** retry transient HTTP failures on RPC (502/503/504/429).
-- **Replay trees:** drop `diff-tree -M` so rename lines parse correctly.
+- **Replay trees:** drop `diff-tree -M` so rename lines parse correctly; apply full `base..head` commit range; import targets for deleted modules; pytest `[param]` node id matching for solo-on-tip jobs.
+- **Blame replay:** defer multi-PR rejects when some failures have no import link (target-red guard); infrastructure flakes from CI logs.
 - Docs: `docs/audit-feedback-v0.0.10-full.md` (post-0.0.10 re-audit).
 
 ## 0.0.10 (2026-12-13)

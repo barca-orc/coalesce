@@ -11,6 +11,7 @@ mod log_evidence;
 mod materialize;
 mod probe_prior;
 mod replay_outcome;
+mod test_id;
 
 pub use blame::{blame_by_imports, BlameResult};
 pub use case::{

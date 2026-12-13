@@ -5,7 +5,10 @@ mod imports;
 use coalesce_parser::{
     path_is_file, DependencyGraph, LanguageParser, ParseError, TargetId, TargetKind, WorkspaceRoot,
 };
-pub use imports::{build_import_graph, discover_python_source_roots, imports_in_python_source};
+pub use imports::{
+    build_import_graph, discover_python_source_roots, import_targets_including_missing,
+    imports_in_python_source,
+};
 
 pub struct PythonParser;
 

@@ -1,6 +1,8 @@
 //! Host batch_runs from Depot ListRuns + GetRunStatus (no journal).
 
-use coalesce_connectors::{depot_batch_runs_for_snapshot, DepotConfig, DepotConnector};
+use coalesce_connectors::{
+    depot_batch_runs_for_snapshot, DepotConfig, DepotConnector, ObserveBatchRefMode,
+};
 use coalesce_engine::reconcile::HostSuiteState;
 use coalesce_engine::{BatchId, Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
 use wiremock::matchers::{method, path};
@@ -55,7 +57,13 @@ async fn batch_run_suite_from_list_runs_by_batch_branch_ref() {
         })
         .unwrap();
 
-    let runs = depot_batch_runs_for_snapshot(engine.snapshot(), "coalesce/batch-", &[], &depot)
+    let runs = depot_batch_runs_for_snapshot(
+        engine.snapshot(),
+        "coalesce/batch-",
+        &[],
+        &depot,
+        ObserveBatchRefMode::ExactBatchId,
+    )
         .await
         .expect("batch runs");
     assert_eq!(runs.len(), 1);
@@ -107,7 +115,13 @@ async fn list_runs_does_not_cross_match_batch_id_in_ref() {
         })
         .unwrap();
 
-    let runs = depot_batch_runs_for_snapshot(engine.snapshot(), "coalesce/batch-", &[], &depot)
+    let runs = depot_batch_runs_for_snapshot(
+        engine.snapshot(),
+        "coalesce/batch-",
+        &[],
+        &depot,
+        ObserveBatchRefMode::ExactBatchId,
+    )
         .await
         .expect("batch runs");
     assert_eq!(runs.len(), 1);

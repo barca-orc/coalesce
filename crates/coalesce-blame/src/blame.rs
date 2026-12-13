@@ -1,4 +1,5 @@
 use crate::case::BatchBlameCase;
+use crate::failure_paths::file_index_for_case;
 use crate::materialize::file_to_pr_map;
 use coalesce_parser::failure_entry_file;
 use coalesce_parser::parse_failure_reference;
@@ -30,10 +31,11 @@ pub fn blame_by_imports(
         }
     };
     let owners = file_to_pr_map(case);
+    let file_index = file_index_for_case(workspace);
     let mut results = Vec::new();
     for raw in &case.observed.batch_failed {
         let reference = parse_failure_reference(raw);
-        let implicated = implicate_prs(&graph, &reference, &owners)?;
+        let implicated = implicate_prs(&graph, &reference, &owners, &file_index)?;
         results.push(BlameResult {
             failure: raw.clone(),
             implicated_prs: implicated.into_iter().collect(),
@@ -46,6 +48,7 @@ fn implicate_prs(
     graph: &ImportGraph,
     failure: &coalesce_parser::FailureReference,
     owners: &std::collections::BTreeMap<std::path::PathBuf, u64>,
+    file_index: &std::collections::BTreeMap<std::path::PathBuf, ()>,
 ) -> Result<BTreeSet<u64>, coalesce_parser::ParseError> {
     let Some(entry) = failure_entry_file(failure) else {
         return Ok(BTreeSet::new());
@@ -54,12 +57,17 @@ fn implicate_prs(
     let closure = graph.closure_from(&entry);
     let mut prs = BTreeSet::new();
     for file in closure {
+        if !file_index.contains_key(&file) {
+            continue;
+        }
         if let Some(pr) = owners.get(&file) {
             prs.insert(*pr);
         }
     }
-    if let Some(pr) = owners.get(&entry) {
-        prs.insert(*pr);
+    if file_index.contains_key(&entry) {
+        if let Some(pr) = owners.get(&entry) {
+            prs.insert(*pr);
+        }
     }
     Ok(prs)
 }

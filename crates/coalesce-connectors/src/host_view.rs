@@ -5,7 +5,8 @@ use crate::depot::{
     RunStatusResponse,
 };
 use crate::failure_observation::observed_from_depot_jobs;
-use crate::github::{GitHubConfig, GitHubConnector};
+use crate::github::{GitHubConfig, GitHubConnector, ObserveBatchRefMode};
+use coalesce_engine::PullRequestId;
 use coalesce_effects::EffectsError;
 use coalesce_effects::{CiLogPort, CiRunId};
 use coalesce_engine::reconcile::{HostBatchRun, HostReconcileView, HostSuiteState};
@@ -76,6 +77,57 @@ fn host_suite_from_depot_run(resp: &RunStatusResponse) -> HostSuiteState {
 
 fn batch_branch_ref(batch_ref_prefix: &str, batch_id: u32) -> String {
     format!("refs/heads/{batch_ref_prefix}{batch_id}")
+}
+
+/// Legacy batch-queue refs like `refs/heads/batch-queue/batch-801-802`.
+pub fn parse_prs_from_batch_ref(ref_full: &str, batch_ref_prefix: &str) -> Option<Vec<PullRequestId>> {
+    let head = format!("refs/heads/{batch_ref_prefix}");
+    let suffix = ref_full.strip_prefix(&head)?;
+    if suffix.is_empty() {
+        return None;
+    }
+    let prs: Vec<PullRequestId> = suffix
+        .split('-')
+        .filter_map(|s| s.parse::<u64>().ok())
+        .map(PullRequestId)
+        .collect();
+    if prs.is_empty() {
+        None
+    } else {
+        Some(prs)
+    }
+}
+
+fn pick_depot_run_row<'a>(
+    batch_id: u32,
+    batch_ref_prefix: &str,
+    revision: Option<&Revision>,
+    mode: ObserveBatchRefMode,
+    rows: &'a [ListRunsRow],
+) -> Option<&'a ListRunsRow> {
+    match mode {
+        ObserveBatchRefMode::ExactBatchId => revision
+            .and_then(|rev| pick_run_for_batch(batch_id, batch_ref_prefix, rev, rows))
+            .or_else(|| {
+                let want_ref = batch_branch_ref(batch_ref_prefix, batch_id);
+                rows.iter().find(|row| row.r#ref == want_ref)
+            }),
+        ObserveBatchRefMode::PrefixAndSha => {
+            let prefix = format!("refs/heads/{batch_ref_prefix}");
+            let sha = revision.map(|r| r.0.as_str()).filter(|s| !s.is_empty());
+            rows.iter().find(|row| {
+                row.r#ref.starts_with(&prefix)
+                    && sha.is_none_or(|want| row.sha == want)
+            })
+        }
+        ObserveBatchRefMode::PrSuffix => {
+            let sha = revision.map(|r| r.0.as_str()).filter(|s| !s.is_empty());
+            rows.iter().find(|row| {
+                parse_prs_from_batch_ref(&row.r#ref, batch_ref_prefix).is_some()
+                    && sha.is_none_or(|want| row.sha == want)
+            })
+        }
+    }
 }
 
 fn depot_api_run_id(run: &str) -> &str {
@@ -153,6 +205,7 @@ async fn resolve_depot_run_id(
     batch_id: u32,
     revision: Option<&Revision>,
     batch_ref_prefix: &str,
+    ref_mode: ObserveBatchRefMode,
     depot: &DepotConnector,
     journal_hints: &[CiRunJournalHint],
 ) -> Result<Option<String>, EffectsError> {
@@ -161,18 +214,13 @@ async fn resolve_depot_run_id(
             return Ok(Some(id.to_string()));
         }
     }
-    let Some(revision) = revision else {
-        let want_ref = batch_branch_ref(batch_ref_prefix, batch_id);
-        let listed = depot.list_runs_for_repo(None).await?;
-        return Ok(listed
-            .runs
-            .iter()
-            .find(|row| row.r#ref == want_ref)
-            .map(|r| r.run_id.clone()));
+    let listed = if let Some(revision) = revision.filter(|r| !r.0.is_empty()) {
+        depot.list_runs_for_repo(Some(revision.0.as_str())).await?
+    } else {
+        depot.list_runs_for_repo(None).await?
     };
-    let listed = depot.list_runs_for_repo(Some(revision.0.as_str())).await?;
     Ok(
-        pick_run_for_batch(batch_id, batch_ref_prefix, revision, &listed.runs)
+        pick_depot_run_row(batch_id, batch_ref_prefix, revision, ref_mode, &listed.runs)
             .map(|r| r.run_id.clone()),
     )
 }
@@ -183,6 +231,7 @@ pub async fn depot_batch_runs_for_snapshot(
     batch_ref_prefix: &str,
     journal_hints: &[CiRunJournalHint],
     depot: &DepotConnector,
+    ref_mode: ObserveBatchRefMode,
 ) -> Result<Vec<HostBatchRun>, EffectsError> {
     let mut runs = Vec::new();
     for batch_row in &snapshot.batches {
@@ -195,17 +244,20 @@ pub async fn depot_batch_runs_for_snapshot(
             BatchStatus::Testing { revision } => Some(revision.clone()),
             _ => None,
         };
-        let pull_requests = batch_row.pull_requests.clone();
+        let mut pull_requests = batch_row.pull_requests.clone();
         let mut revision = revision;
         if revision.as_ref().is_none_or(|r| r.0.is_empty()) {
-            let want_ref = batch_branch_ref(batch_ref_prefix, batch_row.id.0);
             if let Ok(listed) = depot.list_runs_for_repo(None).await {
-                if let Some(row) = listed
-                    .runs
-                    .iter()
-                    .find(|r| r.r#ref == want_ref && !r.sha.is_empty())
-                {
-                    revision = Some(Revision(row.sha.clone()));
+                if let Some(row) = pick_depot_run_row(
+                    batch_row.id.0,
+                    batch_ref_prefix,
+                    None,
+                    ref_mode,
+                    &listed.runs,
+                ) {
+                    if !row.sha.is_empty() {
+                        revision = Some(Revision(row.sha.clone()));
+                    }
                 }
             }
         }
@@ -213,10 +265,27 @@ pub async fn depot_batch_runs_for_snapshot(
             batch_row.id.0,
             revision.as_ref(),
             batch_ref_prefix,
+            ref_mode,
             depot,
             journal_hints,
         )
         .await?;
+        if ref_mode == ObserveBatchRefMode::PrSuffix {
+            if let Ok(listed) = depot.list_runs_for_repo(revision.as_ref().map(|r| r.0.as_str())).await
+            {
+                if let Some(row) = pick_depot_run_row(
+                    batch_row.id.0,
+                    batch_ref_prefix,
+                    revision.as_ref(),
+                    ref_mode,
+                    &listed.runs,
+                ) {
+                    if let Some(observed) = parse_prs_from_batch_ref(&row.r#ref, batch_ref_prefix) {
+                        pull_requests = observed;
+                    }
+                }
+            }
+        }
         let suite = if let Some(ref run_id) = depot_run_id {
             let status =
                 depot
@@ -249,12 +318,19 @@ pub async fn host_reconcile_view_with_depot(
     journal_ci_started_details: &[serde_json::Value],
     depot: &DepotConnector,
     batch_ref_prefix: &str,
+    ref_mode: ObserveBatchRefMode,
 ) -> Result<HostReconcileView, EffectsError> {
     let mut view = host_reconcile_view_from_github(github).await?;
     if let Some(snap) = snapshot {
         let hints = ci_run_hints_from_journal_lines(journal_ci_started_details);
-        view.batch_runs =
-            depot_batch_runs_for_snapshot(snap, batch_ref_prefix, &hints, depot).await?;
+        view.batch_runs = depot_batch_runs_for_snapshot(
+            snap,
+            batch_ref_prefix,
+            &hints,
+            depot,
+            ref_mode,
+        )
+        .await?;
     }
     view.tip_failed_tests =
         tip_failed_tests_for_target(depot, &github_cfg.target_branch, &view.branch_tip).await?;
@@ -385,6 +461,17 @@ mod tests {
         )];
         let rev = Revision("sha_twelve_only".into());
         assert!(pick_run_for_batch(1, "coalesce/batch-", &rev, &rows).is_none());
+    }
+
+    #[test]
+    fn parse_prs_from_legacy_batch_ref_suffix() {
+        let prs = super::parse_prs_from_batch_ref(
+            "refs/heads/batch-queue/batch-801-802",
+            "batch-queue/batch-",
+        )
+        .expect("prs");
+        assert_eq!(prs.len(), 2);
+        assert_eq!(prs[0].0, 801);
     }
 
     #[test]

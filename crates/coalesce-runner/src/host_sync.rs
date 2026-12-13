@@ -82,6 +82,11 @@ pub async fn sync_host(
         } else {
             cfg.batch_ref_prefix.as_str()
         };
+        let ref_mode = if shadow_observe {
+            cfg.observe_batch_ref_mode
+        } else {
+            coalesce_connectors::ObserveBatchRefMode::ExactBatchId
+        };
         host_reconcile_view_with_depot(
             &github,
             &cfg,
@@ -89,6 +94,7 @@ pub async fn sync_host(
             &ci_details,
             depot,
             batch_prefix,
+            ref_mode,
         )
         .await
     } else if cfg.ci_workflow.is_some() {

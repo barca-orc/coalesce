@@ -47,6 +47,10 @@ pub enum EngineEvent {
         drop_pr: PullRequestId,
         reason: String,
     },
+    /// Blame chose flake retry while bisect had started; reopen batch CI (catalog flake+bisect).
+    BatchFlakeRetry {
+        batch: BatchId,
+    },
     Dequeue {
         pr: PullRequestId,
         reason: String,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.10 (2026-12-13)
+
+- **Shadow:** `observe_batch_ref_mode` (`exact_batch_id`, `prefix_and_sha`, `pr_suffix`) and PR list from legacy ref suffix; subset PR guard on reconcile unchanged.
+- **GitHub:** GraphQL `disablePullRequestAutoMerge`; paginated open PRs (base branch, non-draft) and PR files; HTTP retry on 5xx/429.
+- **Blame / replay:** normalize failure paths against Python roots; file-tree index for import blame; skip syntax-broken Python files; git materialize deletes + multi-commit `pr_commit_sequences`; defer outcomes scored separately in corpus report.
+- **Engine:** `BatchFlakeRetry` clears bisect and re-runs CI after flake decision on a failed batch; stores `last_batch_test_revision`.
+- **State:** optional `COALESCE_STATE_BACKUP_DIR` mirrors snapshot/journal/host after CAS save.
+
 ## 0.0.9 (2026-12-13)
 
 - **Blame replay:** tip job status must be explicitly `passed`/`success` for solo-on-tip; strip tip-red failures from solo lists; `Unknown` + import-only rejects require solo confirmation (pr-pair / invisible culprits unchanged).

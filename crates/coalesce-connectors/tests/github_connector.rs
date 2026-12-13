@@ -54,13 +54,17 @@ async fn github_lists_labeled_armed_prs() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
             {
                 "number": 7,
+                "draft": false,
                 "mergeable_state": "clean",
-                "labels": [{ "name": "merge-queue" }]
+                "labels": [{ "name": "merge-queue" }],
+                "base": { "ref": "main" }
             },
             {
                 "number": 8,
+                "draft": false,
                 "mergeable_state": "clean",
-                "labels": [{ "name": "other" }]
+                "labels": [{ "name": "other" }],
+                "base": { "ref": "main" }
             }
         ])))
         .mount(&server)
@@ -183,14 +187,18 @@ async fn github_lists_auto_merge_armed_prs() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
             {
                 "number": 12,
+                "draft": false,
                 "mergeable_state": "clean",
                 "labels": [],
+                "base": { "ref": "main" },
                 "auto_merge": { "enabled_by": { "login": "bot" } }
             },
             {
                 "number": 13,
+                "draft": false,
                 "mergeable_state": "clean",
                 "labels": [],
+                "base": { "ref": "main" },
                 "auto_merge": null
             }
         ])))

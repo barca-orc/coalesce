@@ -155,6 +155,7 @@ impl StateStore {
                 generation: expected_generation.saturating_add(1),
             };
             self.write_meta_under_lock(&next)?;
+            mirror_state_dir(&self.dir)?;
             Ok(next.generation)
         })
     }
@@ -205,6 +206,26 @@ impl StateStore {
             Ok(None)
         }
     }
+}
+
+fn mirror_state_dir(primary: &Path) -> Result<(), StateStoreError> {
+    let Some(backup) = std::env::var_os("COALESCE_STATE_BACKUP_DIR") else {
+        return Ok(());
+    };
+    let backup = PathBuf::from(backup);
+    fs::create_dir_all(&backup)?;
+    for name in [
+        "snapshot.json",
+        "snapshot.meta.json",
+        "journal.jsonl",
+        "host.json",
+    ] {
+        let src = primary.join(name);
+        if src.is_file() {
+            fs::copy(&src, backup.join(name))?;
+        }
+    }
+    Ok(())
 }
 
 pub fn load_host_file(path: &Path) -> Result<HostReconcileView, StateStoreError> {

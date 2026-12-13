@@ -1,11 +1,11 @@
 //! Historical failure replay (checklist C13): fixture trees → decision vs answer key.
 
 use crate::failure_pipeline::{
-    run_failure_pipeline, run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult,
+    run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult,
 };
 use coalesce_blame::{
-    materialize_batch_tree, merge_job_observations, merge_solo_from_job_records, BatchBlameAnswer,
-    BatchBlameCase, JobObservationFile,
+    materialize_batch_tree, merge_job_observations, merge_solo_from_job_records,
+    normalize_failure_ids, BatchBlameAnswer, BatchBlameCase, JobObservationFile,
 };
 use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,7 @@ pub struct FailureReplayCaseRow {
     pub expected_land: Vec<u64>,
     pub expected_retry: bool,
     pub matches_answer: bool,
+    pub expected_outcome: FailureOutcomeKind,
     pub no_fix: bool,
     /// `no_fix` set but we would reject someone.
     pub no_fix_violation: bool,
@@ -70,6 +71,7 @@ pub struct FailureReplayReport {
     pub cases_run: usize,
     pub passed: usize,
     pub failed: usize,
+    pub deferred_cases: usize,
     pub no_fix_violations: usize,
     pub results: Vec<FailureReplayCaseRow>,
 }
@@ -127,11 +129,24 @@ fn load_replay_meta(case_dir: &Path) -> FailureReplayMeta {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
+fn expected_outcome_from_answer(answer: &BatchBlameAnswer) -> FailureOutcomeKind {
+    if answer.retry && answer.reject.is_empty() {
+        FailureOutcomeKind::Retry
+    } else if !answer.reject.is_empty() {
+        FailureOutcomeKind::Reject
+    } else if !answer.land.is_empty() {
+        FailureOutcomeKind::Land
+    } else {
+        FailureOutcomeKind::Defer
+    }
+}
+
 fn row_from_pipeline(
     pipeline: &FailurePipelineResult,
     answer: &BatchBlameAnswer,
     meta: &FailureReplayMeta,
 ) -> FailureReplayCaseRow {
+    let expected_outcome = expected_outcome_from_answer(answer);
     let mut expected_reject = answer.reject.clone();
     let mut expected_land = answer.land.clone();
     expected_reject.sort();
@@ -140,14 +155,17 @@ fn row_from_pipeline(
     let mut land = pipeline.decision.land.clone();
     reject.sort();
     land.sort();
+    let outcome = outcome_kind_from_decision(&pipeline.decision);
     let matches_answer = if meta.no_fix {
         reject == expected_reject && reject.is_empty()
+    } else if expected_outcome == FailureOutcomeKind::Defer {
+        outcome == FailureOutcomeKind::Defer
     } else {
         reject == expected_reject
             && land == expected_land
             && pipeline.decision.retry == answer.retry
+            && outcome == expected_outcome
     };
-    let outcome = outcome_kind_from_decision(&pipeline.decision);
     let no_fix_violation = meta.no_fix && !reject.is_empty();
     FailureReplayCaseRow {
         id: pipeline.case.id.clone(),
@@ -159,6 +177,7 @@ fn row_from_pipeline(
         expected_land,
         expected_retry: answer.retry,
         matches_answer: matches_answer && !no_fix_violation,
+        expected_outcome,
         no_fix: meta.no_fix,
         no_fix_violation,
         error: None,
@@ -240,9 +259,14 @@ pub fn replay_failure_case(case_dir: &Path) -> Result<FailureReplayCaseRow, Fail
         let tmp = tempfile::tempdir().map_err(FailureReplayError::Io)?;
         materialize_batch_tree(case_dir, &case, tmp.path())
             .map_err(|e| FailureReplayError::Corpus(e.to_string()))?;
+        normalize_failure_ids(tmp.path(), &case.language, &mut case.observed.batch_failed);
         run_failure_pipeline_on_case(tmp.path(), case)?
     } else {
-        run_failure_pipeline(case_dir)?
+        let tmp = tempfile::tempdir().map_err(FailureReplayError::Io)?;
+        materialize_batch_tree(case_dir, &case, tmp.path())
+            .map_err(|e| FailureReplayError::Corpus(e.to_string()))?;
+        normalize_failure_ids(tmp.path(), &case.language, &mut case.observed.batch_failed);
+        run_failure_pipeline_on_case(tmp.path(), case)?
     };
     let answer_json = fs::read_to_string(case_dir.join("answer.json"))?;
     let answer: BatchBlameAnswer = serde_json::from_str(&answer_json)?;
@@ -271,6 +295,7 @@ pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, Failu
                     expected_land: vec![],
                     expected_retry: false,
                     matches_answer: false,
+                    expected_outcome: FailureOutcomeKind::Defer,
                     no_fix: false,
                     no_fix_violation: false,
                     error: Some(e.to_string()),
@@ -279,6 +304,10 @@ pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, Failu
         }
     }
     let passed = results.iter().filter(|r| r.matches_answer).count();
+    let deferred_cases = results
+        .iter()
+        .filter(|r| r.expected_outcome == FailureOutcomeKind::Defer)
+        .count();
     let no_fix_violations = results.iter().filter(|r| r.no_fix_violation).count();
     let failed = results.len() - passed;
     Ok(FailureReplayReport {
@@ -286,6 +315,7 @@ pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, Failu
         cases_run: results.len(),
         passed,
         failed,
+        deferred_cases,
         no_fix_violations,
         results,
     })

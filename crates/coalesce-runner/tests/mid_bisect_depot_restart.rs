@@ -1,6 +1,8 @@
 //! Restart mid-bisect: snapshot + reconcile from host with Depot run id (wiremock).
 
-use coalesce_connectors::{depot_batch_runs_for_snapshot, DepotConfig, DepotConnector};
+use coalesce_connectors::{
+    depot_batch_runs_for_snapshot, DepotConfig, DepotConnector, ObserveBatchRefMode,
+};
 use coalesce_engine::reconcile::{
     apply_reconcile_plan, reconcile_to_events, HostBatchRun, HostSuiteState,
 };
@@ -68,7 +70,13 @@ async fn checkpoint_restart_applies_depot_failed_suite() {
 
     let snap = store.load_snapshot().unwrap().expect("snap");
     let mut restarted = Engine::from_snapshot(snap);
-    let runs = depot_batch_runs_for_snapshot(restarted.snapshot(), "coalesce/batch-", &[], &depot)
+    let runs = depot_batch_runs_for_snapshot(
+        restarted.snapshot(),
+        "coalesce/batch-",
+        &[],
+        &depot,
+        ObserveBatchRefMode::ExactBatchId,
+    )
         .await
         .expect("depot runs");
     assert_eq!(runs.len(), 1);

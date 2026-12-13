@@ -1,4 +1,5 @@
 use crate::github::config::GitHubConfig;
+use crate::github::retry;
 use coalesce_effects::EffectsError;
 use coalesce_engine::Revision;
 use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
@@ -57,29 +58,21 @@ impl GitHubClient {
         )
     }
 
+    fn authed(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        builder
+            .header(AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(ACCEPT, API_VERSION)
+            .header(USER_AGENT, "coalesce-connectors")
+    }
+
     pub(crate) async fn get_json<T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
     ) -> Result<T, EffectsError> {
         let url = self.api_url(path);
-        let res = self
-            .http
-            .get(&url)
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(ACCEPT, API_VERSION)
-            .header(USER_AGENT, "coalesce-connectors")
-            .send()
-            .await
-            .map_err(|e| EffectsError::Vcs(e.to_string()))?;
+        let res = retry::send_with_retry(|| self.authed(self.http.get(&url)), "GET").await?;
         if res.status() == StatusCode::NOT_FOUND {
             return Err(EffectsError::Vcs(format!("GitHub GET 404: {path}")));
-        }
-        if !res.status().is_success() {
-            return Err(EffectsError::Vcs(format!(
-                "GitHub GET {}: {}",
-                path,
-                res.status()
-            )));
         }
         res.json()
             .await
@@ -92,23 +85,8 @@ impl GitHubClient {
         body: serde_json::Value,
     ) -> Result<T, EffectsError> {
         let url = self.api_url(path);
-        let res = self
-            .http
-            .post(&url)
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(ACCEPT, API_VERSION)
-            .header(USER_AGENT, "coalesce-connectors")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| EffectsError::Vcs(e.to_string()))?;
-        if !res.status().is_success() {
-            return Err(EffectsError::Vcs(format!(
-                "GitHub POST {}: {}",
-                path,
-                res.status()
-            )));
-        }
+        let res =
+            retry::send_with_retry(|| self.authed(self.http.post(&url).json(&body)), "POST").await?;
         res.json()
             .await
             .map_err(|e| EffectsError::Vcs(e.to_string()))
@@ -116,47 +94,29 @@ impl GitHubClient {
 
     async fn delete(&self, path: &str) -> Result<(), EffectsError> {
         let url = self.api_url(path);
-        let res = self
-            .http
-            .delete(&url)
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(ACCEPT, API_VERSION)
-            .header(USER_AGENT, "coalesce-connectors")
-            .send()
-            .await
-            .map_err(|e| EffectsError::Vcs(e.to_string()))?;
+        let res = retry::send_with_retry(|| self.authed(self.http.delete(&url)), "DELETE").await?;
         if res.status() == StatusCode::NOT_FOUND || res.status() == StatusCode::UNPROCESSABLE_ENTITY
         {
             return Ok(());
-        }
-        if !res.status().is_success() {
-            return Err(EffectsError::Vcs(format!(
-                "GitHub DELETE {}: {}",
-                path,
-                res.status()
-            )));
         }
         Ok(())
     }
 
     async fn put_empty(&self, path: &str, body: serde_json::Value) -> Result<(), EffectsError> {
         let url = self.api_url(path);
-        let res = self
-            .http
-            .put(&url)
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(ACCEPT, API_VERSION)
-            .header(USER_AGENT, "coalesce-connectors")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| EffectsError::Vcs(e.to_string()))?;
-        if !res.status().is_success() {
-            return Err(EffectsError::Vcs(format!(
-                "GitHub PUT {}: {}",
-                path,
-                res.status()
-            )));
+        let _res =
+            retry::send_with_retry(|| self.authed(self.http.put(&url).json(&body)), "PUT").await?;
+        Ok(())
+    }
+
+    async fn post_graphql(&self, query: &str, variables: serde_json::Value) -> Result<(), EffectsError> {
+        let url = format!("{}/graphql", self.config.api_base.trim_end_matches('/'));
+        let body = json!({ "query": query, "variables": variables });
+        let res = retry::send_with_retry(|| self.authed(self.http.post(&url).json(&body)), "GraphQL")
+            .await?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err(EffectsError::Vcs(format!("GitHub GraphQL: {status}")));
         }
         Ok(())
     }
@@ -202,8 +162,24 @@ impl GitHubClient {
         Ok(Revision(pull.head.sha))
     }
 
-    /// Disable pull request auto-merge (best-effort; ignores 404/422).
+    /// Disable pull request auto-merge (GraphQL; falls back to legacy DELETE).
     pub async fn disable_auto_merge(&self, pr: u64) -> Result<(), EffectsError> {
+        #[derive(Deserialize)]
+        struct Pull {
+            node_id: String,
+        }
+        let pull: Pull = match self.get_json(&format!("/pulls/{pr}")).await {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = self.delete(&format!("/pulls/{pr}/merge")).await;
+                return Err(e);
+            }
+        };
+        let query = "mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }";
+        let vars = json!({ "id": pull.node_id });
+        if self.post_graphql(query, vars).await.is_ok() {
+            return Ok(());
+        }
         self.delete(&format!("/pulls/{pr}/merge")).await
     }
 
@@ -268,8 +244,18 @@ impl GitHubClient {
         struct FileEntry {
             filename: String,
         }
-        let files: Vec<FileEntry> = self.get_json(&format!("/pulls/{pr}/files")).await?;
-        Ok(files.into_iter().map(|f| f.filename).collect())
+        let mut paths = Vec::new();
+        for page in 1..=20 {
+            let files: Vec<FileEntry> = self
+                .get_json(&format!("/pulls/{pr}/files?per_page=100&page={page}"))
+                .await?;
+            let n = files.len();
+            paths.extend(files.into_iter().map(|f| f.filename));
+            if n < 100 {
+                break;
+            }
+        }
+        Ok(paths)
     }
 
     pub async fn post_issue_comment(&self, pr: u64, body: &str) -> Result<(), EffectsError> {
@@ -285,20 +271,38 @@ impl GitHubClient {
         #[derive(Deserialize)]
         struct PullRow {
             number: u64,
+            draft: Option<bool>,
             mergeable_state: Option<String>,
             labels: Vec<Label>,
             auto_merge: Option<serde_json::Value>,
+            base: BaseRef,
+        }
+        #[derive(Deserialize)]
+        struct BaseRef {
+            r#ref: String,
         }
         #[derive(Deserialize)]
         struct Label {
             name: String,
         }
-        let rows: Vec<PullRow> = self.get_json("/pulls?state=open&per_page=100").await?;
         let label = self.config.armed_label.as_deref();
         let auto_merge = self.config.armed_auto_merge;
-        Ok(rows
-            .into_iter()
-            .filter(|row| {
+        let target = self.config.target_branch.as_str();
+        let mut out = Vec::new();
+        for page in 1..=10 {
+            let rows: Vec<PullRow> = self
+                .get_json(&format!(
+                    "/pulls?state=open&per_page=100&page={page}&base={target}"
+                ))
+                .await?;
+            let n = rows.len();
+            out.extend(rows.into_iter().filter(|row| {
+                if row.draft.unwrap_or(false) {
+                    return false;
+                }
+                if row.base.r#ref != target {
+                    return false;
+                }
                 let by_label = label.is_some_and(|want| row.labels.iter().any(|l| l.name == want));
                 let by_auto = auto_merge && row.auto_merge.is_some();
                 match (label, auto_merge) {
@@ -307,7 +311,13 @@ impl GitHubClient {
                     (None, true) => by_auto,
                     (Some(_), true) => by_label || by_auto,
                 }
-            })
+            }));
+            if n < 100 {
+                break;
+            }
+        }
+        Ok(out
+            .into_iter()
             .map(|row| ListedPull {
                 number: row.number,
                 mergeable_state: row.mergeable_state,

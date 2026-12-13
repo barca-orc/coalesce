@@ -20,6 +20,7 @@ pub fn materialize_batch_tree(
             base,
             &case.arming_order,
             &case.materialize.pr_commits,
+            &case.materialize.pr_commit_sequences,
             dest,
         )
         .is_ok()
@@ -51,6 +52,7 @@ fn materialize_from_git(
     base_sha: &str,
     arming_order: &[u64],
     pr_commits: &std::collections::HashMap<String, String>,
+    pr_commit_sequences: &std::collections::HashMap<String, Vec<String>>,
     dest: &Path,
 ) -> Result<(), ParseError> {
     if !repo.is_dir() {
@@ -92,7 +94,12 @@ fn materialize_from_git(
         return Err(ParseError::IoMessage("tar extract failed".into()));
     }
     for pr in arming_order {
-        if let Some(sha) = pr_commits.get(&pr.to_string()) {
+        let key = pr.to_string();
+        if let Some(seq) = pr_commit_sequences.get(&key) {
+            for sha in seq {
+                extract_commit_into(repo, sha, dest)?;
+            }
+        } else if let Some(sha) = pr_commits.get(&key) {
             extract_commit_into(repo, sha, dest)?;
         }
     }
@@ -107,7 +114,7 @@ fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseE
             "diff-tree",
             "--no-commit-id",
             "-r",
-            "--name-only",
+            "--name-status",
             "-M",
             sha,
         ])
@@ -117,7 +124,18 @@ fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseE
         return Err(ParseError::IoMessage("git diff-tree".into()));
     }
     let names = String::from_utf8_lossy(&out.stdout);
-    for rel in names.lines().filter(|l| !l.is_empty()) {
+    for line in names.lines().filter(|l| !l.is_empty()) {
+        let mut parts = line.splitn(2, '\t');
+        let status = parts.next().unwrap_or("");
+        let rel = parts.next().unwrap_or("").trim();
+        if rel.is_empty() {
+            continue;
+        }
+        let target = dest.join(rel);
+        if status.starts_with('D') {
+            let _ = fs::remove_file(&target);
+            continue;
+        }
         let blob = Command::new("git")
             .args([
                 "-C",
@@ -130,7 +148,6 @@ fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseE
         if !blob.status.success() {
             continue;
         }
-        let target = dest.join(rel);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| ParseError::IoMessage(e.to_string()))?;
         }

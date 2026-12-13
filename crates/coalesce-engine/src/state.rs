@@ -120,6 +120,9 @@ pub struct EngineSnapshot {
     pub target_branch_red: bool,
     pub target_head_revision: crate::ids::Revision,
     pub last_tested_target_revision: Option<crate::ids::Revision>,
+    /// Revision last CI-tested per batch (for flake retry after bisect).
+    #[serde(default)]
+    pub last_batch_test_revision: std::collections::BTreeMap<BatchId, crate::ids::Revision>,
     /// PRs from a dispatched `LandTestedRevision` not yet `MergeSucceeded` (adapter A14).
     #[serde(default)]
     pub land_merge_pending: Vec<PullRequestId>,
@@ -144,6 +147,7 @@ impl Default for EngineSnapshot {
             target_branch_red: false,
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
+            last_batch_test_revision: std::collections::BTreeMap::new(),
             land_merge_pending: Vec::new(),
             next_batch_id: 0,
         }
@@ -257,6 +261,9 @@ impl Engine {
                 drop_pr,
                 reason: _,
             } => self.batch_tree_conflict(batch, drop_pr, &mut commands)?,
+            EngineEvent::BatchFlakeRetry { batch } => {
+                self.batch_flake_retry(batch, &mut commands)?;
+            }
             EngineEvent::Dequeue { pr, reason } => {
                 if !self.dequeue_from_testing_batch(pr) {
                     self.detach_from_forming_batch(pr);
@@ -1363,8 +1370,21 @@ impl Engine {
             }
         };
 
+        if let Some(rev) = revision.as_ref() {
+            self.inner
+                .last_batch_test_revision
+                .insert(batch, rev.clone());
+        }
+
+        if kind == CiFailureKind::Transient {
+            if self.inner.bisect.session.is_some() {
+                self.inner.bisect.clear_session();
+                self.clear_bisect_segments();
+            }
+        }
+
         if kind == CiFailureKind::Transient && self.inner.ci_available {
-            if let Some(revision) = revision {
+            if let Some(revision) = revision.clone() {
                 let attempt = self.inner.ci_attempts.entry(batch).or_insert(0);
                 *attempt += 1;
                 if *attempt < self.inner.config.max_ci_attempts {
@@ -2347,6 +2367,41 @@ impl Engine {
                 }
             }
         }
+    }
+
+  fn batch_flake_retry(
+        &mut self,
+        batch: BatchId,
+        commands: &mut Vec<EngineCommand>,
+    ) -> Result<(), EngineError> {
+        self.inner.bisect.clear_session();
+        self.clear_bisect_segments();
+        let Some(revision) = self.inner.last_batch_test_revision.get(&batch).cloned() else {
+            return Ok(());
+        };
+        let pull_requests = {
+            let b = self
+                .inner
+                .batches
+                .iter_mut()
+                .find(|b| b.id == batch)
+                .ok_or(EngineError::UnknownBatch(batch))?;
+            b.status = BatchStatus::Testing {
+                revision: revision.clone(),
+            };
+            b.pull_requests.clone()
+        };
+        for pr in pull_requests {
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                item.status = QueueItemStatus::InBatch { batch };
+            }
+        }
+        self.inner.ci_attempts.remove(&batch);
+        commands.push(EngineCommand::RunCi {
+            batch,
+            revision,
+        });
+        Ok(())
     }
 
     /// Remove a PR from a forming batch after VCS could not build the combined tree.

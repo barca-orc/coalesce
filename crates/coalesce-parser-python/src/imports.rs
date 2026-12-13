@@ -150,9 +150,15 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
             .strip_prefix(workspace)
             .map_err(|e| ParseError::IoMessage(e.to_string()))?
             .to_path_buf();
-        let source =
-            std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
-        let imported = imports_in_python_source(workspace, &roots, &rel, &source)?;
+        let source = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let imported = match imports_in_python_source(workspace, &roots, &rel, &source) {
+            Ok(v) => v,
+            Err(ParseError::SyntaxMessage(_)) => continue,
+            Err(e) => return Err(e),
+        };
         if !imported.is_empty() {
             graph.edges.insert(rel, imported);
         }

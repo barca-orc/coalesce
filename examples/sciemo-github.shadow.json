@@ -6,6 +6,7 @@
   "armed_auto_merge": true,
   "batch_ref_prefix": "coalesce/batch-",
   "observe_batch_ref_prefix": "batch-queue/batch-",
+  "observe_batch_ref_mode": "pr_suffix",
   "tested_status_context": "batch-queue / tested",
   "disarm_auto_merge_on_evict": true
 }

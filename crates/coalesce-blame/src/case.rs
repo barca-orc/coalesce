@@ -10,6 +10,9 @@ pub struct MaterializeSpec {
     /// PR number (string) → commit SHA applied on top of base in arming order.
     #[serde(default)]
     pub pr_commits: HashMap<String, String>,
+    /// PR number → ordered commits applied in sequence (multi-commit PRs).
+    #[serde(default)]
+    pub pr_commit_sequences: HashMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

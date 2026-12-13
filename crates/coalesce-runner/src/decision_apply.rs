@@ -26,10 +26,14 @@ pub fn engine_events_from_decision(
         });
     }
     if decision.retry && decision.reject.is_empty() {
-        let still_testing = snapshot.batches.iter().any(|b| {
-            b.id == batch && matches!(b.status, coalesce_engine::BatchStatus::Testing { .. })
-        });
-        if still_testing {
+        let batch_row = snapshot.batches.iter().find(|b| b.id == batch);
+        let failed = batch_row
+            .is_some_and(|b| matches!(b.status, coalesce_engine::BatchStatus::Failed { .. }));
+        let still_testing = batch_row
+            .is_some_and(|b| matches!(b.status, coalesce_engine::BatchStatus::Testing { .. }));
+        if failed {
+            events.push(EngineEvent::BatchFlakeRetry { batch });
+        } else if still_testing {
             events.push(EngineEvent::BatchCiFailed {
                 batch,
                 reason: "blame classified flake; operator retry".into(),

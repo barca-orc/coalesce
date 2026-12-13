@@ -3,9 +3,10 @@
 pub mod actions_ci;
 mod client;
 mod config;
+mod retry;
 
 pub use actions_ci::TipCheckOutcome;
-pub use config::GitHubConfig;
+pub use config::{GitHubConfig, ObserveBatchRefMode};
 
 use async_trait::async_trait;
 use client::GitHubClient as Api;

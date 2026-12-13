@@ -1,5 +1,18 @@
 use serde::{Deserialize, Serialize};
 
+/// How shadow observe matches legacy queue batch refs on Depot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObserveBatchRefMode {
+    /// `refs/heads/{prefix}{batch_id}` (coalesce-native).
+    #[default]
+    ExactBatchId,
+    /// `{prefix}*` with exact revision SHA (other queues with different id in ref).
+    PrefixAndSha,
+    /// `{prefix}{pr}-{pr}-…` suffix lists PR numbers (batch-queue style).
+    PrSuffix,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GitHubConfig {
     pub owner: String,
@@ -21,6 +34,8 @@ pub struct GitHubConfig {
     /// When shadow-observing the legacy queue, match Depot runs on this ref prefix instead.
     #[serde(default)]
     pub observe_batch_ref_prefix: Option<String>,
+    #[serde(default)]
+    pub observe_batch_ref_mode: ObserveBatchRefMode,
     /// Commit status context after land (Sciemo: `batch-queue / tested`).
     #[serde(default = "default_tested_status_context")]
     pub tested_status_context: String,
@@ -68,6 +83,7 @@ impl GitHubConfig {
             batch_ref_prefix: default_batch_prefix(),
             max_batch_size: None,
             observe_batch_ref_prefix: None,
+            observe_batch_ref_mode: ObserveBatchRefMode::default(),
             tested_status_context: default_tested_status_context(),
             disarm_auto_merge_on_evict: true,
             ci_workflow: None,

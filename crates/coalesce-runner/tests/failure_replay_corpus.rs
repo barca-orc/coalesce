@@ -11,8 +11,7 @@ fn prod_replay_corpus_cases() -> PathBuf {
 }
 
 fn github_issue_replay_corpus() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/github-issue-replay")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/github-issue-replay")
 }
 
 fn ensure_github_issue_git_fixtures(corpus: &std::path::Path) {
@@ -20,9 +19,13 @@ fn ensure_github_issue_git_fixtures(corpus: &std::path::Path) {
     if !script.is_file() {
         return;
     }
-    let need = ["09-renamed-test-file", "10-deleted-module", "11-two-commit-pr"]
-        .iter()
-        .any(|id| !corpus.join(id).join("repo").is_dir());
+    let need = [
+        "09-renamed-test-file",
+        "10-deleted-module",
+        "11-two-commit-pr",
+    ]
+    .iter()
+    .any(|id| !corpus.join(id).join("repo").is_dir());
     if !need {
         return;
     }
@@ -63,7 +66,10 @@ fn github_issues_replay_corpus_matches_answers() {
     let corpus = github_issue_replay_corpus();
     ensure_github_issue_git_fixtures(&corpus);
     let report = replay_failure_corpus(&corpus).expect("replay");
-    assert_eq!(report.cases_run, 11, "expected 11 GitHub issue replay cases");
+    assert_eq!(
+        report.cases_run, 11,
+        "expected 11 GitHub issue replay cases"
+    );
     assert_eq!(
         report.failed,
         0,

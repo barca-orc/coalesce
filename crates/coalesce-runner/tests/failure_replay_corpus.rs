@@ -15,6 +15,25 @@ fn github_issue_replay_corpus() -> PathBuf {
         .join("../../tests/fixtures/github-issue-replay")
 }
 
+fn ensure_github_issue_git_fixtures(corpus: &std::path::Path) {
+    let script = corpus.join("build-git-repos.sh");
+    if !script.is_file() {
+        return;
+    }
+    let need = ["09-renamed-test-file", "10-deleted-module", "11-two-commit-pr"]
+        .iter()
+        .any(|id| !corpus.join(id).join("repo").is_dir());
+    if !need {
+        return;
+    }
+    let status = std::process::Command::new("sh")
+        .arg("build-git-repos.sh")
+        .current_dir(corpus)
+        .status()
+        .expect("spawn build-git-repos.sh");
+    assert!(status.success(), "build-git-repos.sh failed");
+}
+
 #[test]
 fn twelve_blame_fixtures_match_answer_keys() {
     let report = replay_failure_corpus(&blame_fixtures_cases()).expect("replay");
@@ -41,7 +60,9 @@ fn twelve_blame_fixtures_match_answer_keys() {
 
 #[test]
 fn github_issues_replay_corpus_matches_answers() {
-    let report = replay_failure_corpus(&github_issue_replay_corpus()).expect("replay");
+    let corpus = github_issue_replay_corpus();
+    ensure_github_issue_git_fixtures(&corpus);
+    let report = replay_failure_corpus(&corpus).expect("replay");
     assert_eq!(report.cases_run, 11, "expected 11 GitHub issue replay cases");
     assert_eq!(
         report.failed,

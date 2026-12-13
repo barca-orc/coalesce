@@ -13,3 +13,4 @@ node_modules/
 .coalesce/
 dist/
 config/coalesce.depot.json
+tests/fixtures/github-issue-replay/*/repo/

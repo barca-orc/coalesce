@@ -159,7 +159,7 @@ pub fn is_unmodeled_change_path(path: &Path) -> bool {
         .unwrap_or_default()
         .to_lowercase();
     let lossy = path.to_string_lossy().to_lowercase();
-    if matches!(
+    matches!(
         name.as_str(),
         "pyproject.toml"
             | "poetry.lock"
@@ -181,10 +181,6 @@ pub fn is_unmodeled_change_path(path: &Path) -> bool {
         || lossy.contains("/migrations/")
         || lossy.ends_with(".sql")
         || name.ends_with(".json") && path.starts_with("tests/")
-    {
-        return true;
-    }
-    false
 }
 
 fn score_pr(

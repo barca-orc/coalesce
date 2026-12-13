@@ -59,7 +59,10 @@ async fn batch_run_suite_from_list_runs_by_batch_branch_ref() {
         .await
         .expect("batch runs");
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].depot_run_id.as_deref(), Some("run_batch_0"));
+    assert_eq!(
+        runs[0].depot_run_id.as_deref(),
+        Some("depot-run-run_batch_0")
+    );
     assert_eq!(runs[0].suite, HostSuiteState::Passed);
 }
 

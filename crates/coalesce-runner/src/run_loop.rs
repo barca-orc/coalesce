@@ -276,6 +276,20 @@ pub async fn run_tick(
     let mut decisions = Vec::new();
     let mut command_count = 0usize;
 
+    let formation_step = engine.step(EngineEvent::FormationDeadlineElapsed {
+        force_partial: true,
+    })?;
+    command_count += drain_after_step(
+        &mut engine,
+        store,
+        host,
+        opts,
+        runtime,
+        observe,
+        formation_step.commands,
+    )
+    .await?;
+
     let journal = store.read_journal()?;
     for pending in pending_decisions_from_journal(&journal) {
         decisions.push(pending.decision.clone());
@@ -293,6 +307,15 @@ pub async fn run_tick(
                 step.commands,
             )
             .await?;
+        }
+        for pr in &pending.decision.reject {
+            store.append_journal(&JournalLine {
+                kind: "pr_evicted".into(),
+                detail: serde_json::json!({
+                    "batch": pending.batch.0,
+                    "pr": pr,
+                }),
+            })?;
         }
         store.append_journal(&JournalLine {
             kind: "decision_applied".into(),

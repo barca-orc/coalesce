@@ -241,7 +241,12 @@ impl GitHubClient {
         self.put_empty(&format!("/pulls/{pr}/merge"), body).await
     }
 
+    pub async fn delete_branch_ref(&self, ref_suffix: &str) -> Result<(), EffectsError> {
+        self.delete(&format!("/git/refs/heads/{ref_suffix}")).await
+    }
+
     pub async fn create_branch_ref(&self, ref_suffix: &str, sha: &str) -> Result<(), EffectsError> {
+        let _ = self.delete_branch_ref(ref_suffix).await;
         #[derive(Deserialize)]
         struct Created {}
         let _created: Created = self

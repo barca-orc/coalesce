@@ -142,7 +142,7 @@ async fn github_merge_includes_tested_sha() {
         .and(path("/repos/acme/queue/pulls/9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "number": 9,
-            "head": { "sha": "prheadsha" },
+            "head": { "sha": "testedsha" },
             "base": { "ref": "develop" },
             "merged": false,
         })))
@@ -152,7 +152,7 @@ async fn github_merge_includes_tested_sha() {
         .and(path("/repos/acme/queue/pulls/9/merge"))
         .and(body_partial_json(serde_json::json!({
             "merge_method": "squash",
-            "sha": "prheadsha"
+            "sha": "testedsha"
         })))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(serde_json::json!({ "merged": true })),
@@ -160,7 +160,7 @@ async fn github_merge_includes_tested_sha() {
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path("/repos/acme/queue/statuses/prheadsha"))
+        .and(path("/repos/acme/queue/statuses/testedsha"))
         .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({ "id": 1 })))
         .mount(&server)
         .await;

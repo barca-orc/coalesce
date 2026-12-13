@@ -78,6 +78,18 @@ fn batch_branch_ref(batch_ref_prefix: &str, batch_id: u32) -> String {
     format!("refs/heads/{batch_ref_prefix}{batch_id}")
 }
 
+fn depot_api_run_id(run: &str) -> &str {
+    parse_ci_run_id(run).unwrap_or(run)
+}
+
+fn storage_ci_run_id(run: &str) -> String {
+    if run.starts_with("depot-run-") || run.starts_with("gha-run-") {
+        run.to_string()
+    } else {
+        ci_run_id(run)
+    }
+}
+
 fn target_branch_ref(target_branch: &str) -> String {
     format!("refs/heads/{target_branch}")
 }
@@ -208,7 +220,7 @@ pub async fn depot_batch_runs_for_snapshot(
         let suite = if let Some(ref run_id) = depot_run_id {
             let status =
                 depot
-                    .client_run_status(run_id)
+                    .client_run_status(depot_api_run_id(run_id))
                     .await
                     .unwrap_or_else(|_| RunStatusResponse {
                         status: "running".into(),
@@ -218,6 +230,7 @@ pub async fn depot_batch_runs_for_snapshot(
         } else {
             HostSuiteState::Pending
         };
+        let depot_run_id = depot_run_id.map(|id| storage_ci_run_id(&id));
         runs.push(HostBatchRun {
             batch: batch_row.id,
             pull_requests,
@@ -292,7 +305,7 @@ pub async fn github_actions_batch_runs_for_snapshot(
         let depot_run_id = journal_hints
             .iter()
             .find(|h| h.batch == batch_row.id.0)
-            .map(|h| h.run.clone());
+            .map(|h| storage_ci_run_id(&h.run));
         let suite = if let Some(ref rev) = revision {
             suite_state_from_sha(github.client(), rev).await?
         } else {

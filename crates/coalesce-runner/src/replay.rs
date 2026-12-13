@@ -96,12 +96,8 @@ fn tally_line(board: &mut ReplayScoreboard, line: &JournalLine) {
         "tip_validation_started" => board.tip_validation_started += 1,
         "tip_validation_complete" => board.tip_validation_complete += 1,
         "failure_observed" => board.failure_observed += 1,
-        "decision_applied" => {
-            board.decisions_applied += 1;
-            if let Some(reject) = line.detail.get("reject").and_then(|v| v.as_array()) {
-                board.prs_rejected += reject.len();
-            }
-        }
+        "decision_applied" => board.decisions_applied += 1,
+        "pr_evicted" => board.prs_rejected += 1,
         "adapter_deferred_land_before_tree" => board.adapter_land_deferred += 1,
         "failure_observe_error" => board.failure_observe_errors += 1,
         _ => {}

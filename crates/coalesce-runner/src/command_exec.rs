@@ -15,7 +15,7 @@ use coalesce_connectors::{
     observed_from_depot_jobs, observed_with_retry_pass, DepotConnector, GitHubConnector,
     MemoryConnector,
 };
-use coalesce_effects::{CiRunId, CommandDispatcher, EffectsError};
+use coalesce_effects::{CiRunId, CommandDispatcher, EffectsError, VcsPort};
 use coalesce_engine::reconcile::{HostReconcileView, HostSuiteState};
 use coalesce_engine::{Engine, EngineCommand, EngineEvent, Revision};
 use std::collections::VecDeque;
@@ -105,6 +105,82 @@ fn journal_command(
         detail: serde_json::json!({ "cmd": format!("{:?}", cmd) }),
     })?;
     Ok(())
+}
+
+fn batch_pr_heads_from_journal(
+    store: &StateStore,
+    batch: coalesce_engine::BatchId,
+) -> Result<std::collections::HashMap<u64, Revision>, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    for line in journal.iter().rev() {
+        if line.kind != "batch_pr_heads" {
+            continue;
+        }
+        if line.detail.get("batch").and_then(|v| v.as_u64()) != Some(batch.0 as u64) {
+            continue;
+        }
+        let Some(map) = line.detail.get("heads").and_then(|v| v.as_object()) else {
+            continue;
+        };
+        let mut out = std::collections::HashMap::new();
+        for (k, v) in map {
+            if let (Ok(pr), Some(sha)) = (k.parse::<u64>(), v.as_str()) {
+                out.insert(pr, Revision(sha.to_string()));
+            }
+        }
+        return Ok(out);
+    }
+    Ok(std::collections::HashMap::new())
+}
+
+async fn journal_batch_pr_heads(
+    store: &StateStore,
+    github: &GitHubConnector,
+    engine: &Engine,
+    batch: coalesce_engine::BatchId,
+) -> Result<(), EffectsError> {
+    let prs = engine
+        .snapshot()
+        .batches
+        .iter()
+        .find(|b| b.id == batch)
+        .map(|b| b.pull_requests.clone())
+        .unwrap_or_default();
+    let mut heads = serde_json::Map::new();
+    for pr in prs {
+        let sha = github.pull_head_sha(pr).await?;
+        heads.insert(pr.0.to_string(), serde_json::Value::String(sha.0));
+    }
+    store
+        .append_journal(&JournalLine {
+            kind: "batch_pr_heads".into(),
+            detail: serde_json::json!({ "batch": batch.0, "heads": heads }),
+        })
+        .map_err(|e| EffectsError::Vcs(e.to_string()))?;
+    Ok(())
+}
+
+async fn dispatch_land_tested(
+    store: &StateStore,
+    github: &GitHubConnector,
+    batch: coalesce_engine::BatchId,
+    pull_requests: Vec<coalesce_engine::PullRequestId>,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let heads = batch_pr_heads_from_journal(store, batch)?;
+    let mut events = Vec::with_capacity(pull_requests.len());
+    for pr in pull_requests {
+        match github.merge_pull_request(pr, heads.get(&pr.0)).await
+        {
+            Ok(()) => events.push(EngineEvent::MergeSucceeded { pr }),
+            Err(e) => events.push(EngineEvent::MergeFailed {
+                pr,
+                reason: e.to_string(),
+            }),
+        }
+    }
+    Ok(events)
 }
 
 fn latest_ci_run_for_batch(
@@ -312,7 +388,24 @@ async fn dispatch_run_ci(
     let run = if let Some(existing) = latest_ci_run_for_batch(store, batch)? {
         existing
     } else {
-        let run = ci.trigger_batch(batch, revision.clone()).await?;
+        let run = match ci.trigger_batch(batch, revision.clone()).await {
+            Ok(run) => run,
+            Err(e) => {
+                if let Some(reason) = dispatch_error_deferrable(&e) {
+                    store
+                        .append_journal(&JournalLine {
+                            kind: "ci_poll_deferred".into(),
+                            detail: serde_json::json!({
+                                "batch": batch.0,
+                                "reason": reason,
+                            }),
+                        })
+                        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                    return Ok(vec![]);
+                }
+                return Err(e);
+            }
+        };
         store
             .append_journal(&JournalLine {
                 kind: "ci_run_started".into(),
@@ -322,7 +415,25 @@ async fn dispatch_run_ci(
         run
     };
 
-    let status = ci.poll_until_complete(&run).await?;
+    let status = match ci.poll_until_complete(&run).await {
+        Ok(s) => s,
+        Err(e) => {
+            if let Some(reason) = dispatch_error_deferrable(&e) {
+                store
+                    .append_journal(&JournalLine {
+                        kind: "ci_poll_deferred".into(),
+                        detail: serde_json::json!({
+                            "batch": batch.0,
+                            "run": run.0,
+                            "reason": reason,
+                        }),
+                    })
+                    .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                return Ok(vec![]);
+            }
+            return Err(e);
+        }
+    };
     let tip_failed = tip_failed_tests_from_store(store);
     let (mut events, observed, log_text, active_run) = match status {
         coalesce_effects::CiStatus::Passed => (
@@ -369,18 +480,13 @@ async fn dispatch_run_ci(
             } else {
                 coalesce_engine::CiFailureKind::Unknown
             };
-            if let Ok(TipCheckOutcome::Failed(tip_failures)) = github
-                .tip_check_outcome(&engine.snapshot().target_head_revision)
-                .await
+            if !tip_failed.is_empty()
+                && observed
+                    .batch_failed
+                    .iter()
+                    .any(|f| tip_failed.iter().any(|t| t == f))
             {
-                let overlap = observed.batch_failed.iter().any(|f| {
-                    tip_failures
-                        .iter()
-                        .any(|t| t == f || f.contains(t.as_str()) || t.contains(f))
-                });
-                if overlap {
-                    kind = coalesce_engine::CiFailureKind::BrokenBase;
-                }
+                kind = coalesce_engine::CiFailureKind::BrokenBase;
             }
             (
                 vec![EngineEvent::BatchCiFailed {
@@ -539,7 +645,30 @@ async fn dispatch_one(
         } if opts.write_mode.dispatches_ci() => {
             dispatch_run_tip_checks(store, ci, batch, base_revision).await
         }
+        EngineCommand::LandTestedRevision {
+            batch,
+            pull_requests,
+            ..
+        } if opts.write_mode.dispatches_commands() => {
+            dispatch_land_tested(store, github, batch, pull_requests).await
+        }
         other => dispatcher.dispatch(other).await,
+    }
+}
+
+fn dispatch_error_deferrable(err: &EffectsError) -> Option<String> {
+    let msg = err.to_string();
+    let transient = |m: &str| {
+        m.contains("502")
+            || m.contains("503")
+            || m.contains("504")
+            || m.contains("429")
+            || m.to_lowercase().contains("timeout")
+    };
+    match err {
+        EffectsError::Vcs(m) if transient(m) => Some(msg),
+        EffectsError::Ci(m) if transient(m) => Some(msg),
+        _ => None,
     }
 }
 
@@ -616,9 +745,26 @@ pub async fn drain_command_queue(
             )));
         };
         journal_command(store, "command_dispatched", &cmd)?;
-        let events = dispatch_one(store, dispatcher, github, ci, engine, opts, cmd).await?;
+        let events = match dispatch_one(store, dispatcher, github, ci, engine, opts, cmd).await {
+            Ok(events) => events,
+            Err(e) => {
+                if let Some(reason) = dispatch_error_deferrable(&e) {
+                    store
+                        .append_journal(&JournalLine {
+                            kind: "command_dispatch_deferred".into(),
+                            detail: serde_json::json!({ "reason": reason }),
+                        })
+                        .map_err(CommandExecError::State)?;
+                    continue;
+                }
+                return Err(CommandExecError::Effects(e));
+            }
+        };
         executed += 1;
         for event in events {
+            if let EngineEvent::BatchRevisionReady { batch, .. } = &event {
+                journal_batch_pr_heads(store, github, engine, *batch).await?;
+            }
             if let EngineEvent::BatchCiFailed { batch, reason, .. } = &event {
                 if opts.failure_workspace.is_none() {
                     if let Some(fixture) = opts.failure_fixture {

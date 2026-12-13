@@ -1406,6 +1406,7 @@ impl Engine {
         if kind == CiFailureKind::BrokenBase || self.inner.target_branch_red {
             self.abort_batch_stale(batch, "target branch red; not blaming queued pull requests")?;
             self.inner.ci_attempts.remove(&batch);
+            self.inner.target_branch_red = true;
             self.inner.queue_halted = true;
             return Ok(());
         }

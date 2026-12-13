@@ -36,7 +36,9 @@ fn parse_tree_conflict_pr(
     pull_requests: &[PullRequestId],
 ) -> Option<PullRequestId> {
     let msg = err.to_string();
-    let rest = msg.strip_prefix("COALESCE_TREE_CONFLICT:")?;
+    let marker = "COALESCE_TREE_CONFLICT:";
+    let pos = msg.find(marker)?;
+    let rest = &msg[pos + marker.len()..];
     let pr_num = rest.split(':').next()?.parse::<u64>().ok()?;
     let pr = PullRequestId(pr_num);
     if pull_requests.contains(&pr) {
@@ -159,5 +161,23 @@ where
                 EngineCommand::RunTipChecks { .. } => Ok(vec![]),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use coalesce_engine::PullRequestId;
+
+    #[test]
+    fn tree_conflict_parses_vcs_prefixed_error() {
+        let err = EffectsError::Vcs(
+            "vcs: COALESCE_TREE_CONFLICT:42:GitHub PUT merge 409 Conflict".into(),
+        );
+        let prs = vec![PullRequestId(40), PullRequestId(42)];
+        assert_eq!(
+            parse_tree_conflict_pr(&err, &prs),
+            Some(PullRequestId(42))
+        );
     }
 }

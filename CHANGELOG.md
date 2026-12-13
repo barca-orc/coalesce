@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.8 (2026-12-13)
+
+- **Tick survival:** parse `COALESCE_TREE_CONFLICT` inside `vcs:` errors; delete batch ref before recreate; defer 502/503/504/429/timeouts via `command_dispatch_deferred` / `ci_poll_deferred` instead of aborting the run loop.
+- **Develop red:** `BrokenBase` only when journaled `tip_failed` test ids overlap batch failures (not check-name vs test-id); set `target_branch_red` on halt so `TargetBranchHealth { red: false }` can clear the halt.
+- **Land tested head:** journal `batch_pr_heads` at `BatchRevisionReady`; `LandTestedRevision` merges per-PR heads from the journal (reject if head moved).
+- **Shadow host:** normalize `depot_run_id` to `depot-run-*` in host view so failure observe sees runs.
+- **Scoreboard:** count `pr_evicted` journal lines (not decision `reject` array length).
+- **Formation:** emit `FormationDeadlineElapsed { force_partial: true }` at the start of each tick so sub-minimum batches can start.
+- Docs: `docs/audit-feedback-v0.0.7-full.md` (post-0.0.7 re-audit).
+
 ## 0.0.7 (2026-12-13)
 
 - **CI in-flight:** reuse journaled run id; poll timeout / still-running → `ci_poll_deferred` with no reject (no new suite per tick).

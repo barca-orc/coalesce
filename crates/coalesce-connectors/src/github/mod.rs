@@ -52,6 +52,10 @@ impl GitHubConnector {
         &self.config
     }
 
+    pub async fn pull_head_sha(&self, pr: PullRequestId) -> Result<Revision, EffectsError> {
+        self.client.pull_head_sha(pr.0).await
+    }
+
     pub(crate) fn client(&self) -> &Api {
         &self.client
     }
@@ -182,16 +186,24 @@ impl VcsPort for GitHubConnector {
     async fn merge_pull_request(
         &self,
         pr: PullRequestId,
-        _expected_revision: Option<&Revision>,
+        expected_revision: Option<&Revision>,
     ) -> Result<(), EffectsError> {
         let head = self.client.pull_head_sha(pr.0).await?;
-        self.client
-            .merge_pull(pr.0, Some(head.0.as_str()))
-            .await?;
+        let merge_sha = match expected_revision {
+            Some(expected) if head.0 == expected.0 => expected.0.as_str(),
+            Some(expected) => {
+                return Err(EffectsError::Vcs(format!(
+                    "PR {} head moved since batch test (tested {}, current {})",
+                    pr.0, expected.0, head.0
+                )));
+            }
+            None => head.0.as_str(),
+        };
+        self.client.merge_pull(pr.0, Some(merge_sha)).await?;
         let _ = self
             .client
             .create_commit_status(
-                &head.0,
+                merge_sha,
                 &self.config.tested_status_context,
                 "Tested by coalesce merge queue",
                 "success",

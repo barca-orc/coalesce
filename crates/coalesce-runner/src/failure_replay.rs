@@ -60,6 +60,8 @@ pub struct FailureReplayCaseRow {
     pub no_fix: bool,
     /// `no_fix` set but we would reject someone.
     pub no_fix_violation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -159,6 +161,7 @@ fn row_from_pipeline(
         matches_answer: matches_answer && !no_fix_violation,
         no_fix: meta.no_fix,
         no_fix_violation,
+        error: None,
     }
 }
 
@@ -251,7 +254,29 @@ pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, Failu
     let case_dirs = discover_corpus_cases(corpus)?;
     let mut results = Vec::with_capacity(case_dirs.len());
     for case_dir in &case_dirs {
-        results.push(replay_failure_case(case_dir)?);
+        match replay_failure_case(case_dir) {
+            Ok(row) => results.push(row),
+            Err(e) => {
+                let id = case_dir
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| case_dir.display().to_string());
+                results.push(FailureReplayCaseRow {
+                    id,
+                    outcome: FailureOutcomeKind::Defer,
+                    reject: vec![],
+                    land: vec![],
+                    retry: false,
+                    expected_reject: vec![],
+                    expected_land: vec![],
+                    expected_retry: false,
+                    matches_answer: false,
+                    no_fix: false,
+                    no_fix_violation: false,
+                    error: Some(e.to_string()),
+                });
+            }
+        }
     }
     let passed = results.iter().filter(|r| r.matches_answer).count();
     let no_fix_violations = results.iter().filter(|r| r.no_fix_violation).count();

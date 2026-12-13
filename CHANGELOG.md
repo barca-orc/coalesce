@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.7 (2026-12-13)
+
+- **CI in-flight:** reuse journaled run id; poll timeout / still-running → `ci_poll_deferred` with no reject (no new suite per tick).
+- **Develop red:** tip check pending defers blame; overlapping target-branch failures → `BrokenBase` (halt, no PR rejects).
+- **Land:** merge API uses PR head SHA (not batch tree SHA).
+- **Merge conflict:** drop the conflicting PR (409 only); 5xx propagate; clear `start_dispatched` on tree conflict retry.
+- **Shadow observe:** resolve Depot runs by batch branch when revision unknown; journal `prs_rejected` on scoreboard.
+- **Replay:** per-case errors collected instead of aborting whole corpus.
+- Docs: full audit feedback at `docs/audit-feedback-v0.0.6-full.md`.
+
 ## 0.0.6 (2026-12-12)
 
 - **Shadow:** `--shadow` / `--shadow-simulate` win over default dry-run; observe mode synthesizes host-backed `StartBatch`/`RunCi` outcomes and journals blame decisions without GitHub/Depot writes.

@@ -107,6 +107,26 @@ fn journal_command(
     Ok(())
 }
 
+fn latest_ci_run_for_batch(
+    store: &StateStore,
+    batch: coalesce_engine::BatchId,
+) -> Result<Option<CiRunId>, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let mut last = None;
+    for line in &journal {
+        if line.kind == "ci_run_started"
+            && line.detail.get("batch").and_then(|v| v.as_u64()) == Some(batch.0 as u64)
+        {
+            if let Some(run) = line.detail.get("run").and_then(|v| v.as_str()) {
+                last = Some(CiRunId(run.to_string()));
+            }
+        }
+    }
+    Ok(last)
+}
+
 fn batch_failed_from_journal(
     store: &StateStore,
     batch: coalesce_engine::BatchId,
@@ -289,13 +309,18 @@ async fn dispatch_run_ci(
     revision: coalesce_engine::Revision,
     opts: &RunOptions<'_>,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
-    let run = ci.trigger_batch(batch, revision.clone()).await?;
-    store
-        .append_journal(&JournalLine {
-            kind: "ci_run_started".into(),
-            detail: serde_json::json!({ "batch": batch.0, "run": run.0 }),
-        })
-        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let run = if let Some(existing) = latest_ci_run_for_batch(store, batch)? {
+        existing
+    } else {
+        let run = ci.trigger_batch(batch, revision.clone()).await?;
+        store
+            .append_journal(&JournalLine {
+                kind: "ci_run_started".into(),
+                detail: serde_json::json!({ "batch": batch.0, "run": run.0 }),
+            })
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        run
+    };
 
     let status = ci.poll_until_complete(&run).await?;
     let tip_failed = tip_failed_tests_from_store(store);
@@ -320,11 +345,43 @@ async fn dispatch_run_ci(
             )
             .await?;
             journal_failure_observed(store, batch, &active_run, &observed)?;
-            let kind = if observed.deterministic == Some(false) {
+            use coalesce_connectors::TipCheckOutcome;
+            if matches!(
+                github
+                    .tip_check_outcome(&engine.snapshot().target_head_revision)
+                    .await,
+                Ok(TipCheckOutcome::Pending)
+            ) {
+                store
+                    .append_journal(&JournalLine {
+                        kind: "ci_poll_deferred".into(),
+                        detail: serde_json::json!({
+                            "batch": batch.0,
+                            "run": run.0,
+                            "reason": "target branch checks still running",
+                        }),
+                    })
+                    .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                return Ok(vec![]);
+            }
+            let mut kind = if observed.deterministic == Some(false) {
                 coalesce_engine::CiFailureKind::Transient
             } else {
                 coalesce_engine::CiFailureKind::Unknown
             };
+            if let Ok(TipCheckOutcome::Failed(tip_failures)) = github
+                .tip_check_outcome(&engine.snapshot().target_head_revision)
+                .await
+            {
+                let overlap = observed.batch_failed.iter().any(|f| {
+                    tip_failures
+                        .iter()
+                        .any(|t| t == f || f.contains(t.as_str()) || t.contains(f))
+                });
+                if overlap {
+                    kind = coalesce_engine::CiFailureKind::BrokenBase;
+                }
+            }
             (
                 vec![EngineEvent::BatchCiFailed {
                     batch,
@@ -354,18 +411,19 @@ async fn dispatch_run_ci(
                 run,
             )
         }
-        coalesce_effects::CiStatus::Transient { reason } => (
-            vec![EngineEvent::BatchCiFailed {
-                batch,
-                reason: reason.clone(),
-                kind: coalesce_engine::CiFailureKind::Transient,
-                culprit_belief: None,
-                failure_evidence: None,
-            }],
-            None,
-            String::new(),
-            run,
-        ),
+        coalesce_effects::CiStatus::Transient { reason } => {
+            store
+                .append_journal(&JournalLine {
+                    kind: "ci_poll_deferred".into(),
+                    detail: serde_json::json!({
+                        "batch": batch.0,
+                        "run": run.0,
+                        "reason": reason,
+                    }),
+                })
+                .map_err(|e| EffectsError::Ci(e.to_string()))?;
+            return Ok(vec![]);
+        }
     };
 
     if let Some(observed) = observed.as_ref() {
@@ -430,7 +488,19 @@ async fn dispatch_run_tip_checks(
             let (observed, _) = ci_observed_failure(ci, &run).await?;
             observed.batch_failed
         }
-        _ => Vec::new(),
+        coalesce_effects::CiStatus::Transient { reason } => {
+            store
+                .append_journal(&JournalLine {
+                    kind: "tip_validation_deferred".into(),
+                    detail: serde_json::json!({
+                        "batch": batch.0,
+                        "reason": reason,
+                    }),
+                })
+                .map_err(|e| EffectsError::Ci(e.to_string()))?;
+            return Ok(vec![]);
+        }
+        coalesce_effects::CiStatus::Passed => Vec::new(),
     };
     store
         .append_journal(&JournalLine {

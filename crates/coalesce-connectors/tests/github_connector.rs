@@ -138,11 +138,21 @@ async fn github_creates_batch_ref_and_posts_reject_comment() {
 #[tokio::test]
 async fn github_merge_includes_tested_sha() {
     let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/pulls/9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "number": 9,
+            "head": { "sha": "prheadsha" },
+            "base": { "ref": "develop" },
+            "merged": false,
+        })))
+        .mount(&server)
+        .await;
     Mock::given(method("PUT"))
         .and(path("/repos/acme/queue/pulls/9/merge"))
         .and(body_partial_json(serde_json::json!({
             "merge_method": "squash",
-            "sha": "testedsha"
+            "sha": "prheadsha"
         })))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(serde_json::json!({ "merged": true })),
@@ -150,7 +160,7 @@ async fn github_merge_includes_tested_sha() {
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path("/repos/acme/queue/statuses/testedsha"))
+        .and(path("/repos/acme/queue/statuses/prheadsha"))
         .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({ "id": 1 })))
         .mount(&server)
         .await;

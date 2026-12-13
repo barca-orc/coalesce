@@ -150,7 +150,13 @@ async fn resolve_depot_run_id(
         }
     }
     let Some(revision) = revision else {
-        return Ok(None);
+        let want_ref = batch_branch_ref(batch_ref_prefix, batch_id);
+        let listed = depot.list_runs_for_repo(None).await?;
+        return Ok(listed
+            .runs
+            .iter()
+            .find(|row| row.r#ref == want_ref)
+            .map(|r| r.run_id.clone()));
     };
     let listed = depot.list_runs_for_repo(Some(revision.0.as_str())).await?;
     Ok(
@@ -178,6 +184,19 @@ pub async fn depot_batch_runs_for_snapshot(
             _ => None,
         };
         let pull_requests = batch_row.pull_requests.clone();
+        let mut revision = revision;
+        if revision.as_ref().is_none_or(|r| r.0.is_empty()) {
+            let want_ref = batch_branch_ref(batch_ref_prefix, batch_row.id.0);
+            if let Ok(listed) = depot.list_runs_for_repo(None).await {
+                if let Some(row) = listed
+                    .runs
+                    .iter()
+                    .find(|r| r.r#ref == want_ref && !r.sha.is_empty())
+                {
+                    revision = Some(Revision(row.sha.clone()));
+                }
+            }
+        }
         let depot_run_id = resolve_depot_run_id(
             batch_row.id.0,
             revision.as_ref(),

@@ -25,11 +25,26 @@ pub use notify::NotifyPort;
 pub use pull_request::{PullRequestDiff, PullRequestPort};
 pub use vcs::{LandSpec, MergeRefSpec, PullRequestHead, VcsPort};
 
-use coalesce_engine::{EngineCommand, EngineEvent};
+use coalesce_engine::{EngineCommand, EngineEvent, PullRequestId};
 use std::future::Future;
 use std::pin::Pin;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+fn parse_tree_conflict_pr(
+    err: &EffectsError,
+    pull_requests: &[PullRequestId],
+) -> Option<PullRequestId> {
+    let msg = err.to_string();
+    let rest = msg.strip_prefix("COALESCE_TREE_CONFLICT:")?;
+    let pr_num = rest.split(':').next()?.parse::<u64>().ok()?;
+    let pr = PullRequestId(pr_num);
+    if pull_requests.contains(&pr) {
+        Some(pr)
+    } else {
+        pull_requests.last().copied()
+    }
+}
 
 /// Routes [`EngineCommand`] values from the engine to the appropriate port.
 pub struct CommandDispatcher<V, C, N> {
@@ -67,15 +82,15 @@ where
                     match self.vcs.create_speculative_merge(spec).await {
                         Ok(revision) => Ok(vec![EngineEvent::BatchRevisionReady { batch, revision }]),
                         Err(e) => {
-                            let drop_pr = pull_requests
-                                .last()
-                                .copied()
-                                .unwrap_or_else(|| pull_requests[0]);
-                            Ok(vec![EngineEvent::BatchTreeConflict {
-                                batch,
-                                drop_pr,
-                                reason: e.to_string(),
-                            }])
+                            if let Some(drop_pr) = parse_tree_conflict_pr(&e, &pull_requests) {
+                                Ok(vec![EngineEvent::BatchTreeConflict {
+                                    batch,
+                                    drop_pr,
+                                    reason: e.to_string(),
+                                }])
+                            } else {
+                                Err(e)
+                            }
                         }
                     }
                 }

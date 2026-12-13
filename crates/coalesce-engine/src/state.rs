@@ -2378,7 +2378,9 @@ impl Engine {
 
         if remaining.is_empty() {
             self.inner.batches.retain(|b| b.id != batch);
-        } else {
+        } else if let Some(b) = self.inner.batches.iter_mut().find(|b| b.id == batch) {
+            b.start_dispatched = false;
+            b.formation_closed = false;
             self.emit_start_batch(batch, remaining, commands);
         }
         Ok(())

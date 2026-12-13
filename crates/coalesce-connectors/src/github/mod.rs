@@ -1,9 +1,10 @@
 //! GitHub: VCS, Actions CI, PR metadata, and workflow logs.
 
-pub(crate) mod actions_ci;
+pub mod actions_ci;
 mod client;
 mod config;
 
+pub use actions_ci::TipCheckOutcome;
 pub use config::GitHubConfig;
 
 use async_trait::async_trait;
@@ -19,6 +20,11 @@ use coalesce_parser::ChangedFiles;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+fn merge_heads_is_conflict(err: &EffectsError) -> bool {
+    let msg = err.to_string();
+    msg.contains("409") || msg.contains("409 Conflict")
+}
 
 /// Pull request suitable for [`HostReconcileView::armed_pull_requests`].
 #[derive(Clone, Debug)]
@@ -52,6 +58,13 @@ impl GitHubConnector {
 
     pub async fn target_branch_tip(&self) -> Result<Revision, EffectsError> {
         self.client.target_branch_tip().await
+    }
+
+    pub async fn tip_check_outcome(
+        &self,
+        tip: &Revision,
+    ) -> Result<actions_ci::TipCheckOutcome, EffectsError> {
+        actions_ci::tip_check_outcome(self.client(), tip).await
     }
 
     /// PRs the engine still tracks as landing but GitHub already merged into the target branch.
@@ -148,10 +161,20 @@ impl VcsPort for GitHubConnector {
         let mut tip = spec.base_revision;
         for pr in spec.pull_requests {
             let head = self.client.pull_head_sha(pr.0).await?;
-            tip = self
+            match self
                 .client
                 .merge_heads_into_ref(&ref_name, head.0.as_str())
-                .await?;
+                .await
+            {
+                Ok(merged) => tip = merged,
+                Err(e) if merge_heads_is_conflict(&e) => {
+                    return Err(EffectsError::Vcs(format!(
+                        "COALESCE_TREE_CONFLICT:{}:{e}",
+                        pr.0
+                    )));
+                }
+                Err(e) => return Err(e),
+            }
         }
         Ok(tip)
     }
@@ -159,21 +182,21 @@ impl VcsPort for GitHubConnector {
     async fn merge_pull_request(
         &self,
         pr: PullRequestId,
-        expected_revision: Option<&Revision>,
+        _expected_revision: Option<&Revision>,
     ) -> Result<(), EffectsError> {
-        let sha = expected_revision.map(|r| r.0.as_str());
-        self.client.merge_pull(pr.0, sha).await?;
-        if let Some(rev) = expected_revision {
-            let _ = self
-                .client
-                .create_commit_status(
-                    &rev.0,
-                    &self.config.tested_status_context,
-                    "Tested by coalesce merge queue",
-                    "success",
-                )
-                .await;
-        }
+        let head = self.client.pull_head_sha(pr.0).await?;
+        self.client
+            .merge_pull(pr.0, Some(head.0.as_str()))
+            .await?;
+        let _ = self
+            .client
+            .create_commit_status(
+                &head.0,
+                &self.config.tested_status_context,
+                "Tested by coalesce merge queue",
+                "success",
+            )
+            .await;
         Ok(())
     }
 

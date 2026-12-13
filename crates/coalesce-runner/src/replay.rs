@@ -26,6 +26,8 @@ pub struct ReplayScoreboard {
     pub adapter_land_deferred: usize,
     pub failure_observe_errors: usize,
     #[serde(default)]
+    pub prs_rejected: usize,
+    #[serde(default)]
     pub last_decision: Option<serde_json::Value>,
     #[serde(default)]
     pub queue_len_at_save: Option<usize>,
@@ -57,6 +59,7 @@ pub fn scoreboard_from_journal(lines: &[JournalLine]) -> ReplayScoreboard {
         decisions_applied: 0,
         adapter_land_deferred: 0,
         failure_observe_errors: 0,
+        prs_rejected: 0,
         last_decision: None,
         queue_len_at_save: None,
     };
@@ -93,7 +96,12 @@ fn tally_line(board: &mut ReplayScoreboard, line: &JournalLine) {
         "tip_validation_started" => board.tip_validation_started += 1,
         "tip_validation_complete" => board.tip_validation_complete += 1,
         "failure_observed" => board.failure_observed += 1,
-        "decision_applied" => board.decisions_applied += 1,
+        "decision_applied" => {
+            board.decisions_applied += 1;
+            if let Some(reject) = line.detail.get("reject").and_then(|v| v.as_array()) {
+                board.prs_rejected += reject.len();
+            }
+        }
         "adapter_deferred_land_before_tree" => board.adapter_land_deferred += 1,
         "failure_observe_error" => board.failure_observe_errors += 1,
         _ => {}
@@ -141,8 +149,8 @@ pub fn format_scoreboard_markdown(board: &ReplayScoreboard) -> String {
     .unwrap();
     writeln!(
         out,
-        "| Decisions applied / land deferred | {} / {} |",
-        board.decisions_applied, board.adapter_land_deferred
+        "| Decisions applied / PRs rejected / land deferred | {} / {} / {} |",
+        board.decisions_applied, board.prs_rejected, board.adapter_land_deferred
     )
     .unwrap();
     if board.failure_observe_errors > 0 {

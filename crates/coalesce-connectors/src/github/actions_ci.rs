@@ -95,16 +95,50 @@ pub async fn suite_state_from_sha(
     Ok(coalesce_engine::reconcile::HostSuiteState::Passed)
 }
 
+pub enum TipCheckOutcome {
+    /// No check runs yet.
+    Unknown,
+    /// Checks still running; do not treat tip as green or red.
+    Pending,
+    /// Terminal failures on the target tip.
+    Failed(Vec<String>),
+}
+
+pub async fn tip_check_outcome(
+    client: &GitHubClient,
+    tip: &Revision,
+) -> Result<TipCheckOutcome, EffectsError> {
+    let checks = client.list_check_runs_for_sha(&tip.0).await?;
+    if checks.is_empty() {
+        return Ok(TipCheckOutcome::Unknown);
+    }
+    if checks.iter().any(|c| {
+        matches!(
+            c.status.as_str(),
+            "queued" | "in_progress" | "pending" | "waiting"
+        )
+    }) {
+        return Ok(TipCheckOutcome::Pending);
+    }
+    let failed: Vec<String> = checks
+        .iter()
+        .filter(|c| c.conclusion.as_deref() == Some("failure"))
+        .map(|c| c.name.clone())
+        .collect();
+    if failed.is_empty() {
+        return Ok(TipCheckOutcome::Unknown);
+    }
+    Ok(TipCheckOutcome::Failed(failed))
+}
+
 pub async fn tip_failed_check_names(
     client: &GitHubClient,
     tip: &Revision,
 ) -> Result<Vec<String>, EffectsError> {
-    let checks = client.list_check_runs_for_sha(&tip.0).await?;
-    Ok(checks
-        .into_iter()
-        .filter(|c| c.conclusion.as_deref() == Some("failure"))
-        .map(|c| c.name)
-        .collect())
+    match tip_check_outcome(client, tip).await? {
+        TipCheckOutcome::Failed(names) => Ok(names),
+        TipCheckOutcome::Unknown | TipCheckOutcome::Pending => Ok(Vec::new()),
+    }
 }
 
 pub async fn resolve_workflow_run_id(

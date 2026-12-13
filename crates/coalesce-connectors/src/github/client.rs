@@ -85,8 +85,8 @@ impl GitHubClient {
         body: serde_json::Value,
     ) -> Result<T, EffectsError> {
         let url = self.api_url(path);
-        let res =
-            retry::send_with_retry(|| self.authed(self.http.post(&url).json(&body)), "POST").await?;
+        let res = retry::send_with_retry(|| self.authed(self.http.post(&url).json(&body)), "POST")
+            .await?;
         res.json()
             .await
             .map_err(|e| EffectsError::Vcs(e.to_string()))
@@ -109,11 +109,16 @@ impl GitHubClient {
         Ok(())
     }
 
-    async fn post_graphql(&self, query: &str, variables: serde_json::Value) -> Result<(), EffectsError> {
+    async fn post_graphql(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<(), EffectsError> {
         let url = format!("{}/graphql", self.config.api_base.trim_end_matches('/'));
         let body = json!({ "query": query, "variables": variables });
-        let res = retry::send_with_retry(|| self.authed(self.http.post(&url).json(&body)), "GraphQL")
-            .await?;
+        let res =
+            retry::send_with_retry(|| self.authed(self.http.post(&url).json(&body)), "GraphQL")
+                .await?;
         let status = res.status();
         if !status.is_success() {
             return Err(EffectsError::Vcs(format!("GitHub GraphQL: {status}")));
@@ -460,6 +465,53 @@ impl GitHubClient {
             .await
             .map_err(|e| EffectsError::Ci(e.to_string()))?;
         Ok(text.chars().take(32_000).collect())
+    }
+
+    /// Parse `#N` from GitHub merge/squash commit messages.
+    pub fn pull_request_from_merge_message(message: &str) -> Option<u64> {
+        let lower = message.to_ascii_lowercase();
+        if let Some(idx) = lower.find("merge pull request #") {
+            let rest = &message[idx + "merge pull request #".len()..];
+            let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            return num.parse().ok();
+        }
+        if let Some(open) = message.rfind('(') {
+            if let Some(close) = message[open..].find(')') {
+                let inner = message[open + 1..open + close].trim();
+                if let Some(stripped) = inner.strip_prefix('#') {
+                    return stripped.parse().ok();
+                }
+            }
+        }
+        None
+    }
+
+    /// PR numbers merged into a batch branch (merge commits), queue order oldest-first.
+    pub async fn pull_requests_on_branch_ref(
+        &self,
+        ref_full: &str,
+    ) -> Result<Vec<u64>, EffectsError> {
+        let sha = ref_full.strip_prefix("refs/heads/").unwrap_or(ref_full);
+        #[derive(Deserialize)]
+        struct CommitRow {
+            commit: CommitMsg,
+        }
+        #[derive(Deserialize)]
+        struct CommitMsg {
+            message: String,
+        }
+        let path = format!("/commits?sha={sha}&per_page=50");
+        let rows: Vec<CommitRow> = self.get_json(&path).await?;
+        let mut prs = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for row in rows.iter().rev() {
+            if let Some(n) = Self::pull_request_from_merge_message(&row.commit.message) {
+                if seen.insert(n) {
+                    prs.push(n);
+                }
+            }
+        }
+        Ok(prs)
     }
 
     pub async fn combined_status_ok(&self, sha: &str) -> Result<bool, EffectsError> {

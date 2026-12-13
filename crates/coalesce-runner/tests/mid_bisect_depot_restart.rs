@@ -1,7 +1,8 @@
 //! Restart mid-bisect: snapshot + reconcile from host with Depot run id (wiremock).
 
 use coalesce_connectors::{
-    depot_batch_runs_for_snapshot, DepotConfig, DepotConnector, ObserveBatchRefMode,
+    depot_batch_runs_for_snapshot, DepotConfig, DepotConnector, GitHubConfig, GitHubConnector,
+    ObserveBatchRefMode,
 };
 use coalesce_engine::reconcile::{
     apply_reconcile_plan, reconcile_to_events, HostBatchRun, HostSuiteState,
@@ -70,15 +71,20 @@ async fn checkpoint_restart_applies_depot_failed_suite() {
 
     let snap = store.load_snapshot().unwrap().expect("snap");
     let mut restarted = Engine::from_snapshot(snap);
+    let github =
+        GitHubConnector::new(GitHubConfig::new("acme", "api").with_token("tok")).expect("gh");
+    let scored = std::collections::BTreeSet::new();
     let runs = depot_batch_runs_for_snapshot(
         restarted.snapshot(),
         "coalesce/batch-",
         &[],
         &depot,
         ObserveBatchRefMode::ExactBatchId,
+        &github,
+        &scored,
     )
-        .await
-        .expect("depot runs");
+    .await
+    .expect("depot runs");
     assert_eq!(runs.len(), 1);
     assert!(matches!(runs[0].suite, HostSuiteState::Failed { .. }));
 
@@ -91,6 +97,7 @@ async fn checkpoint_restart_applies_depot_failed_suite() {
             revision: Some(Revision("midrev".into())),
             suite: runs[0].suite.clone(),
             depot_run_id: runs[0].depot_run_id.clone(),
+            observe_external_prs: false,
         }],
         merged_pull_requests: vec![],
         tip_failed_tests: vec![],

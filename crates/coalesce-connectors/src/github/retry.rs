@@ -16,8 +16,10 @@ pub(crate) async fn send_with_retry(
             Err(e) => {
                 last_err = Some(e);
                 if attempt < 3 {
-                    tokio::time::sleep(std::time::Duration::from_millis(200 * (attempt as u64 + 1)))
-                        .await;
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        200 * (attempt as u64 + 1),
+                    ))
+                    .await;
                 }
                 continue;
             }
@@ -38,8 +40,5 @@ pub(crate) async fn send_with_retry(
 }
 
 fn retryable_status(status: StatusCode) -> bool {
-    matches!(
-        status.as_u16(),
-        429 | 500 | 502 | 503 | 504 | 408
-    )
+    matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504 | 408)
 }

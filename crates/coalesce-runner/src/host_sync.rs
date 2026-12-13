@@ -73,6 +73,11 @@ pub async fn sync_host(
         .filter(|l| l.kind == "ci_run_started")
         .map(|l| l.detail.clone())
         .collect();
+    let shadow_scored: Vec<serde_json::Value> = journal
+        .iter()
+        .filter(|l| l.kind == "shadow_depot_run_scored")
+        .map(|l| l.detail.clone())
+        .collect();
 
     let view = if let Some(depot) = depot.as_ref() {
         let batch_prefix = if shadow_observe {
@@ -92,6 +97,7 @@ pub async fn sync_host(
             &cfg,
             snapshot.as_ref(),
             &ci_details,
+            &shadow_scored,
             depot,
             batch_prefix,
             ref_mode,

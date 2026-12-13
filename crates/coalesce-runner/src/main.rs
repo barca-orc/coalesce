@@ -331,9 +331,10 @@ fn main() {
             compare_after,
         } => {
             if let (Some(before), Some(after)) = (compare_before, compare_after) {
-                let before_board: replay::ReplayScoreboard =
-                    serde_json::from_slice(&std::fs::read(&before).expect("read before scoreboard"))
-                        .expect("parse before scoreboard");
+                let before_board: replay::ReplayScoreboard = serde_json::from_slice(
+                    &std::fs::read(&before).expect("read before scoreboard"),
+                )
+                .expect("parse before scoreboard");
                 let after_board: replay::ReplayScoreboard =
                     serde_json::from_slice(&std::fs::read(&after).expect("read after scoreboard"))
                         .expect("parse after scoreboard");

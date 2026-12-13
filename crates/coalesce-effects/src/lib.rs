@@ -82,7 +82,9 @@ where
                         base_revision,
                     };
                     match self.vcs.create_speculative_merge(spec).await {
-                        Ok(revision) => Ok(vec![EngineEvent::BatchRevisionReady { batch, revision }]),
+                        Ok(revision) => {
+                            Ok(vec![EngineEvent::BatchRevisionReady { batch, revision }])
+                        }
                         Err(e) => {
                             if let Some(drop_pr) = parse_tree_conflict_pr(&e, &pull_requests) {
                                 Ok(vec![EngineEvent::BatchTreeConflict {
@@ -175,9 +177,6 @@ mod tests {
             "vcs: COALESCE_TREE_CONFLICT:42:GitHub PUT merge 409 Conflict".into(),
         );
         let prs = vec![PullRequestId(40), PullRequestId(42)];
-        assert_eq!(
-            parse_tree_conflict_pr(&err, &prs),
-            Some(PullRequestId(42))
-        );
+        assert_eq!(parse_tree_conflict_pr(&err, &prs), Some(PullRequestId(42)));
     }
 }

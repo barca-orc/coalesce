@@ -52,6 +52,7 @@ fn snapshot_restart_reconciles_mid_bisect_ci_failure() {
                 kind: coalesce_engine::CiFailureKind::Unknown,
             },
             depot_run_id: None,
+            observe_external_prs: false,
         }],
         merged_pull_requests: vec![],
         tip_failed_tests: vec![],

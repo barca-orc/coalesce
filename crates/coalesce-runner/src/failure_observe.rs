@@ -67,9 +67,8 @@ pub async fn record_failure_decision(
 
     if let Some(fixture) = failure_fixture {
         let pipeline = run_failure_pipeline(fixture)?;
-        journal_failure_pipeline(store, batch, &pipeline, reason).map_err(|e| {
-            FailurePipelineError::Io(std::io::Error::other(e.to_string()))
-        })?;
+        journal_failure_pipeline(store, batch, &pipeline, reason)
+            .map_err(|e| FailurePipelineError::Io(std::io::Error::other(e.to_string())))?;
         return Ok(Some(pipeline.decision));
     }
     let Some(ws) = failure_workspace else {
@@ -97,8 +96,14 @@ pub async fn record_failure_decision(
         ws,
     )
     .await?;
-    journal_failure_pipeline(store, batch, &pipeline, reason).map_err(|e| {
-        FailurePipelineError::Io(std::io::Error::other(e.to_string()))
-    })?;
+    journal_failure_pipeline(store, batch, &pipeline, reason)
+        .map_err(|e| FailurePipelineError::Io(std::io::Error::other(e.to_string())))?;
+    let _ = store.append_journal(&crate::state_store::JournalLine {
+        kind: "shadow_depot_run_scored".into(),
+        detail: serde_json::json!({
+            "batch": batch.0,
+            "depot_run_id": depot_id,
+        }),
+    });
     Ok(Some(pipeline.decision))
 }

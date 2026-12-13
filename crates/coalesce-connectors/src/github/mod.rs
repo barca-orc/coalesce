@@ -57,6 +57,23 @@ impl GitHubConnector {
         self.client.pull_head_sha(pr.0).await
     }
 
+    pub async fn pull_merged_on_target(&self, pr: PullRequestId) -> Result<bool, EffectsError> {
+        self.client.pull_merged_on_target(pr.0).await
+    }
+
+    pub async fn pull_requests_on_branch_ref(
+        &self,
+        ref_full: &str,
+    ) -> Result<Vec<PullRequestId>, EffectsError> {
+        Ok(self
+            .client
+            .pull_requests_on_branch_ref(ref_full)
+            .await?
+            .into_iter()
+            .map(PullRequestId)
+            .collect())
+    }
+
     pub(crate) fn client(&self) -> &Api {
         &self.client
     }
@@ -163,9 +180,13 @@ impl VcsPort for GitHubConnector {
         self.client
             .create_branch_ref(&ref_name, spec.base_revision.0.as_str())
             .await?;
-        let mut tip = spec.base_revision;
-        for pr in spec.pull_requests {
+        let mut heads = Vec::with_capacity(spec.pull_requests.len());
+        for pr in &spec.pull_requests {
             let head = self.client.pull_head_sha(pr.0).await?;
+            heads.push((*pr, head));
+        }
+        let mut tip = spec.base_revision;
+        for (pr, head) in heads {
             match self
                 .client
                 .merge_heads_into_ref(&ref_name, head.0.as_str())

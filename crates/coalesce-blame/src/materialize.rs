@@ -115,7 +115,6 @@ fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseE
             "--no-commit-id",
             "-r",
             "--name-status",
-            "-M",
             sha,
         ])
         .output()

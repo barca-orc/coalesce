@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.11 (2026-12-13)
+
+- **Writer / land safety:** store `tested_base_revision` per batch; invalidate passed batches and block land when the target tip moves; journal PR heads at `StartBatch` (before speculative merge) and merge using that snapshot; recover transient merge failures and already-merged PRs instead of evicting.
+- **Tick survival:** persist deferred commands in the journal (`command_deferred`) and replay on the next drain; re-poll CI after `ci_poll_deferred` while a batch is still testing.
+- **Shadow:** reconcile host batch runs only when observed PR set exactly matches engine batch members; `merge_commit_prs` mode reads PR lists from batch-branch merge commits (run-id refs); journal `shadow_depot_run_scored` avoids reusing Depot runs.
+- **Depot:** retry transient HTTP failures on RPC (502/503/504/429).
+- **Replay trees:** drop `diff-tree -M` so rename lines parse correctly.
+- Docs: `docs/audit-feedback-v0.0.10-full.md` (post-0.0.10 re-audit).
+
 ## 0.0.10 (2026-12-13)
 
 - **Shadow:** `observe_batch_ref_mode` (`exact_batch_id`, `prefix_and_sha`, `pr_suffix`) and PR list from legacy ref suffix; subset PR guard on reconcile unchanged.

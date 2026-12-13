@@ -74,6 +74,9 @@ pub struct HostBatchRun {
     /// Depot `runId` when the host polled CI for this batch (shadow sync).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depot_run_id: Option<String>,
+    /// PR list came from the observed queue branch (not coalesce batch membership).
+    #[serde(default)]
+    pub observe_external_prs: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,13 +152,18 @@ pub fn reconcile_to_events(
         let Some(batch) = snap.batches.iter().find(|b| b.id == run.batch) else {
             continue;
         };
-        if !run.pull_requests.is_empty()
-            && !run
-                .pull_requests
-                .iter()
-                .all(|p| batch.pull_requests.contains(p))
-        {
-            continue;
+        if !run.pull_requests.is_empty() {
+            use std::collections::BTreeSet;
+            let run_set: BTreeSet<_> = run.pull_requests.iter().collect();
+            let batch_set: BTreeSet<_> = batch.pull_requests.iter().collect();
+            let ok = if run.observe_external_prs {
+                !run_set.is_disjoint(&batch_set)
+            } else {
+                run_set == batch_set
+            };
+            if !ok {
+                continue;
+            }
         }
         if let Some(rev) = &run.revision {
             let needs_revision = match &batch.status {
@@ -392,6 +400,7 @@ mod tests {
                 revision: Some(Revision("r0".into())),
                 suite: HostSuiteState::Passed,
                 depot_run_id: None,
+                observe_external_prs: false,
             }],
             merged_pull_requests: vec![],
             tip_failed_tests: vec![],
@@ -434,6 +443,7 @@ mod tests {
                     kind: CiFailureKind::Unknown,
                 },
                 depot_run_id: None,
+                observe_external_prs: false,
             }],
             merged_pull_requests: vec![],
             tip_failed_tests: vec![],

@@ -31,9 +31,7 @@ pub fn normalize_failure_ids(workspace: &Path, language: &str, failures: &mut [S
     }
 }
 
-pub fn file_index_for_case(
-    workspace: &Path,
-) -> std::collections::BTreeMap<PathBuf, ()> {
+pub fn file_index_for_case(workspace: &Path) -> std::collections::BTreeMap<PathBuf, ()> {
     let mut index = std::collections::BTreeMap::new();
     for entry in walkdir::WalkDir::new(workspace)
         .into_iter()

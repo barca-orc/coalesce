@@ -5,6 +5,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 const CONNECT_VERSION: &str = "1";
 
@@ -27,8 +28,12 @@ impl DepotCiClient {
                     "Depot CI needs DEPOT_TOKEN (organization token) in config or env".into(),
                 )
             })?;
+        let http = Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
         Ok(Self {
-            http: Client::new(),
+            http,
             config,
             token,
         })

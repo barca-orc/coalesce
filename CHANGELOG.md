@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.12 (2026-12-13)
+
+- **Writer:** skip landed/terminal PRs in merge stack and flake retries; tree-conflict re-queue posts `NotifyUser` (no disarm); land only armed PRs; dequeue when journaled PR head drifts before CI poll.
+- **GitHub / Depot:** 120s HTTP client timeouts; GraphQL checks `errors` on 200 responses; batch ref recreate only deletes refs under `batch_ref_prefix`.
+- **Target red / tip validation:** `pytest_node_ids_match` for batch vs tip failure overlap (`BrokenBase`, engine tip validation).
+- **Replay:** `deferred_cases` counts engine `Defer` outcomes, not expected answers.
+- **CI:** clippy/fmt clean (engine, parser-python, blame, connectors, runner).
+
 ## 0.0.11 (2026-12-13)
 
 - **Writer / land safety:** store `tested_base_revision` per batch; invalidate passed batches and block land when the target tip moves; journal PR heads at `StartBatch` (before speculative merge) and merge using that snapshot; recover transient merge failures and already-merged PRs instead of evicting.

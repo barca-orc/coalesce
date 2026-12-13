@@ -17,7 +17,8 @@ use coalesce_connectors::{
 };
 use coalesce_effects::{CiRunId, CommandDispatcher, EffectsError, VcsPort};
 use coalesce_engine::reconcile::{HostReconcileView, HostSuiteState};
-use coalesce_engine::{Engine, EngineCommand, EngineEvent, Revision};
+use coalesce_engine::{BatchId, Engine, EngineCommand, EngineEvent, PullRequestId, Revision};
+use coalesce_parser::pytest_node_ids_match;
 use std::collections::VecDeque;
 use thiserror::Error;
 
@@ -165,6 +166,29 @@ async fn journal_batch_pr_heads(
     Ok(())
 }
 
+async fn batch_pr_head_drift_events(
+    store: &StateStore,
+    github: &GitHubConnector,
+    batch: BatchId,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let recorded = batch_pr_heads_from_journal(store, batch)?;
+    let mut events = Vec::new();
+    for (pr_num, rev) in recorded {
+        let pr = PullRequestId(pr_num);
+        let live = github.pull_head_sha(pr).await?;
+        if live != rev {
+            events.push(EngineEvent::Dequeue {
+                pr,
+                reason: format!(
+                    "PR head changed during batch testing (was {}, now {})",
+                    rev.0, live.0
+                ),
+            });
+        }
+    }
+    Ok(events)
+}
+
 async fn dispatch_land_tested(
     store: &StateStore,
     github: &GitHubConnector,
@@ -186,6 +210,17 @@ async fn dispatch_land_tested(
     let heads = batch_pr_heads_from_journal(store, batch)?;
     let mut events = Vec::with_capacity(pull_requests.len());
     for pr in pull_requests {
+        if github.pull_merged_on_target(pr).await? {
+            events.push(EngineEvent::MergeSucceeded { pr });
+            continue;
+        }
+        if !github.pull_request_armed(pr).await? {
+            events.push(EngineEvent::MergeFailed {
+                pr,
+                reason: "PR no longer armed on merge queue".into(),
+            });
+            continue;
+        }
         match github.merge_pull_request(pr, heads.get(&pr.0)).await {
             Ok(()) => events.push(EngineEvent::MergeSucceeded { pr }),
             Err(e) => {
@@ -408,6 +443,10 @@ async fn dispatch_run_ci(
     revision: coalesce_engine::Revision,
     opts: &RunOptions<'_>,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
+    let drift = batch_pr_head_drift_events(store, github, batch).await?;
+    if !drift.is_empty() {
+        return Ok(drift);
+    }
     let run = if let Some(existing) = latest_ci_run_for_batch(store, batch)? {
         existing
     } else {
@@ -507,7 +546,7 @@ async fn dispatch_run_ci(
                 && observed
                     .batch_failed
                     .iter()
-                    .any(|f| tip_failed.iter().any(|t| t == f))
+                    .any(|f| tip_failed.iter().any(|t| pytest_node_ids_match(f, t)))
             {
                 kind = coalesce_engine::CiFailureKind::BrokenBase;
             }
@@ -785,11 +824,7 @@ pub async fn drain_command_queue(
     for cmd in deferred_commands_from_journal(store)
         .map_err(CommandExecError::State)?
         .into_iter()
-        .chain(
-            deferred_ci_poll_commands(store, engine)
-                .map_err(CommandExecError::State)?
-                .into_iter(),
-        )
+        .chain(deferred_ci_poll_commands(store, engine).map_err(CommandExecError::State)?)
     {
         pending.push_front(cmd);
     }

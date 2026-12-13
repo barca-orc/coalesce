@@ -6,6 +6,7 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::json;
+use std::time::Duration;
 
 const API_VERSION: &str = "application/vnd.github+json";
 
@@ -41,8 +42,12 @@ impl GitHubClient {
                     "GitHub token missing: set GITHUB_TOKEN or GitHubConfig::token".into(),
                 )
             })?;
+        let http = Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|e| EffectsError::Vcs(e.to_string()))?;
         Ok(Self {
-            http: Client::new(),
+            http,
             config,
             token,
         })
@@ -123,7 +128,30 @@ impl GitHubClient {
         if !status.is_success() {
             return Err(EffectsError::Vcs(format!("GitHub GraphQL: {status}")));
         }
+        #[derive(Deserialize)]
+        struct GraphQlBody {
+            errors: Option<Vec<serde_json::Value>>,
+        }
+        let body: GraphQlBody = res
+            .json()
+            .await
+            .map_err(|e| EffectsError::Vcs(e.to_string()))?;
+        if let Some(errors) = &body.errors {
+            if !errors.is_empty() {
+                return Err(EffectsError::Vcs(format!(
+                    "GitHub GraphQL errors: {errors:?}"
+                )));
+            }
+        }
         Ok(())
+    }
+
+    pub async fn pull_request_armed(&self, pr: u64) -> Result<bool, EffectsError> {
+        Ok(self
+            .list_open_pulls()
+            .await?
+            .iter()
+            .any(|row| row.number == pr))
     }
 
     pub async fn target_branch_tip(&self) -> Result<Revision, EffectsError> {
@@ -234,7 +262,9 @@ impl GitHubClient {
             "sha": sha,
         });
         for attempt in 0..2 {
-            let _ = self.delete_branch_ref(ref_suffix).await;
+            if ref_suffix.starts_with(self.config.batch_ref_prefix.as_str()) {
+                let _ = self.delete_branch_ref(ref_suffix).await;
+            }
             match self.post_json::<Created>("/git/refs", body.clone()).await {
                 Ok(_created) => return Ok(()),
                 Err(e) if attempt == 0 && e.to_string().contains("422") => continue,

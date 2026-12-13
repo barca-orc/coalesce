@@ -13,6 +13,21 @@ use coalesce_attribution::{observe_probe_fail, observe_probe_pass, AttributionCo
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 
+fn pytest_node_ids_equal(a: &str, b: &str) -> bool {
+    fn pytest_base_id(node_id: &str) -> &str {
+        let Some(open) = node_id.rfind('[') else {
+            return node_id;
+        };
+        let probe = node_id.rfind("::").unwrap_or(0);
+        if node_id.ends_with(']') && open > probe {
+            &node_id[..open]
+        } else {
+            node_id
+        }
+    }
+    a == b || pytest_base_id(a) == pytest_base_id(b)
+}
+
 /// Commands for the effect layer to execute after an engine step.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum EngineCommand {
@@ -39,6 +54,11 @@ pub enum EngineCommand {
         pull_requests: Vec<PullRequestId>,
     },
     NotifyEvicted {
+        pr: PullRequestId,
+        reason: String,
+    },
+    /// User-visible queue message without disarm (e.g. tree conflict re-queue).
+    NotifyUser {
         pr: PullRequestId,
         reason: String,
     },
@@ -1491,11 +1511,9 @@ impl Engine {
                 .insert(batch, rev.clone());
         }
 
-        if kind == CiFailureKind::Transient {
-            if self.inner.bisect.session.is_some() {
-                self.inner.bisect.clear_session();
-                self.clear_bisect_segments();
-            }
+        if kind == CiFailureKind::Transient && self.inner.bisect.session.is_some() {
+            self.inner.bisect.clear_session();
+            self.clear_bisect_segments();
         }
 
         if kind == CiFailureKind::Transient && self.inner.ci_available {
@@ -1868,7 +1886,7 @@ impl Engine {
         let red_base = !batch_failed.is_empty()
             && batch_failed
                 .iter()
-                .all(|f| tip_failed.iter().any(|t| t == f));
+                .all(|f| tip_failed.iter().any(|t| pytest_node_ids_equal(f, t)));
         if red_base {
             self.abort_batch_stale(batch, "tip validation: failures also on target branch")?;
             self.inner.ci_attempts.remove(&batch);
@@ -2087,7 +2105,7 @@ impl Engine {
         self.inner
             .queue
             .iter()
-            .filter(|q| in_batch.contains(&q.pr))
+            .filter(|q| in_batch.contains(&q.pr) && !self.pr_is_terminal(q.pr))
             .map(|q| q.pr)
             .collect()
     }
@@ -2496,7 +2514,7 @@ impl Engine {
         let Some(revision) = self.inner.last_batch_test_revision.get(&batch).cloned() else {
             return Ok(());
         };
-        let pull_requests = {
+        let pull_requests: Vec<PullRequestId> = {
             let b = self
                 .inner
                 .batches
@@ -2508,6 +2526,10 @@ impl Engine {
             };
             b.pull_requests.clone()
         };
+        let pull_requests: Vec<PullRequestId> = pull_requests
+            .into_iter()
+            .filter(|pr| !self.pr_is_terminal(*pr))
+            .collect();
         for pr in pull_requests {
             if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
                 item.status = QueueItemStatus::InBatch { batch };
@@ -2545,6 +2567,10 @@ impl Engine {
         if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == drop_pr) {
             item.status = QueueItemStatus::Pending;
         }
+        commands.push(EngineCommand::NotifyUser {
+            pr: drop_pr,
+            reason: "merge queue: removed from batch due to a tree conflict with another PR in the batch; re-queued".into(),
+        });
 
         if remaining.is_empty() {
             self.inner.batches.retain(|b| b.id != batch);

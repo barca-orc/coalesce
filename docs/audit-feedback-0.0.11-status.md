@@ -2,7 +2,7 @@
 
 Crosswalk for the sciemo unified audit (43 items at `13d3e75` / 0.0.10). **Do not** commit paths or content from `/Users/mukulram/.coalesce-private/failure-replay-corpus`. Public replay gate: `tests/fixtures/github-issue-replay` (11 anonymized cases, issues #1–#9, #10 tracking).
 
-Release: **v0.0.11** (`905d623` squash on main). See [CHANGELOG.md](../CHANGELOG.md).
+Release: **v0.0.12** (post-audit writer/infra). Prior: **v0.0.11** (`905d623`). See [CHANGELOG.md](../CHANGELOG.md).
 
 ## Synthetic 11-case replay (was 0/11 at 13d3e75)
 
@@ -36,11 +36,13 @@ CI: `github_issues_replay_corpus_matches_answers`.
 - **Private 48-case corpus** — not in repo; anonymized 11/11 only on public fixtures. Full blame pass rates unknown until rerun on private data.
 - **#43 / item 43** — log + bisect **simulation** in replay; full bisect replay scoring not end-to-end in engine journal replay.
 - **#8 live** — explicit “run target branch” outcome in production (replay simulates skipped tip for scoring).
-- **#18** — `deferred_cases` metric vs engine-deferred no-fix cases.
+- **#18** — fixed in 0.0.12: `deferred_cases` counts engine `Defer` outcomes (no-fix rows still score on empty reject only).
 - **#9** — replay speed (~17s/case).
-- **#11, #32, #37, #38** — conflicting PR loop, disarm-before-merge, merged-PR-in-batch, flake stuck ReadyToMerge.
-- **#41** — refuse delete of foreign batch branch prefix.
-- **GraphQL** disarm errors in 200 body (#13), **timeouts** on HTTP clients (#16).
-- **Item 34** — halt queue only when same test red on target and batch.
+- **#11** — partial in 0.0.12: user comment on tree conflict (`NotifyUser`); engine still requeues via `start_dispatched` reset.
+- **#37, #38** — partial in 0.0.12: land skips disarmed/merged; terminal PRs dropped from merge stack / flake retry.
+- **#33** — partial in 0.0.12: head drift vs journaled `batch_pr_heads` → `Dequeue` before CI poll.
+- **#41** — fixed in 0.0.12: delete-before-create only under `batch_ref_prefix`.
+- **#13, #16** — fixed in 0.0.12: GraphQL `errors` on 200; 120s HTTP timeouts.
+- **Item 34** — fixed in 0.0.12: pytest param-aware overlap for `BrokenBase` and engine tip validation.
 
 Re-read the coordinator scratchpad after their `main` HEAD refresh for updated line-level status.

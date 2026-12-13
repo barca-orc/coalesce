@@ -104,9 +104,7 @@ pub fn solo_from_job_records(
         if !is_failed(&job.batch) || job.name.is_empty() {
             continue;
         }
-        if is_passed(&job.tip) {
-            failures.push(canonical_batch_failure_id(&job.name, batch_failed));
-        } else if tip_unknown(&job.tip) {
+        if is_passed(&job.tip) || tip_unknown(&job.tip) {
             failures.push(canonical_batch_failure_id(&job.name, batch_failed));
         }
     }

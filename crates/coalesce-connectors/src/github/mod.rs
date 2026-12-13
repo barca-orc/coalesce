@@ -61,6 +61,10 @@ impl GitHubConnector {
         self.client.pull_merged_on_target(pr.0).await
     }
 
+    pub async fn pull_request_armed(&self, pr: PullRequestId) -> Result<bool, EffectsError> {
+        self.client.pull_request_armed(pr.0).await
+    }
+
     pub async fn pull_requests_on_branch_ref(
         &self,
         ref_full: &str,
@@ -331,6 +335,10 @@ impl NotifyPort for GitHubConnector {
         if self.config.disarm_auto_merge_on_evict {
             let _ = self.client.disable_auto_merge(pr.0).await;
         }
+        self.post_rejection_comment(pr, reason).await
+    }
+
+    async fn queue_message(&self, pr: PullRequestId, reason: &str) -> Result<(), EffectsError> {
         self.post_rejection_comment(pr, reason).await
     }
 }

@@ -165,6 +165,10 @@ impl PullRequestPort for MemoryConnector {
 
 #[async_trait]
 impl NotifyPort for MemoryConnector {
+    async fn queue_message(&self, _pr: PullRequestId, _reason: &str) -> Result<(), EffectsError> {
+        Ok(())
+    }
+
     async fn queue_evicted(&self, _pr: PullRequestId, _reason: &str) -> Result<(), EffectsError> {
         Ok(())
     }

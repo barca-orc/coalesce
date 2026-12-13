@@ -318,7 +318,7 @@ pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, Failu
     let passed = results.iter().filter(|r| r.matches_answer).count();
     let deferred_cases = results
         .iter()
-        .filter(|r| r.expected_outcome == FailureOutcomeKind::Defer)
+        .filter(|r| r.outcome == FailureOutcomeKind::Defer)
         .count();
     let no_fix_violations = results.iter().filter(|r| r.no_fix_violation).count();
     let failed = results.len() - passed;

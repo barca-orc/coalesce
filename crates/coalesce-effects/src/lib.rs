@@ -160,6 +160,10 @@ where
                     self.notify.queue_evicted(pr, &reason).await?;
                     Ok(vec![])
                 }
+                EngineCommand::NotifyUser { pr, reason } => {
+                    self.notify.queue_message(pr, &reason).await?;
+                    Ok(vec![])
+                }
                 EngineCommand::RunTipChecks { .. } => Ok(vec![]),
             }
         })

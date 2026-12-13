@@ -349,6 +349,7 @@ pub async fn depot_batch_runs_for_snapshot(
     Ok(runs)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn host_reconcile_view_with_depot(
     github: &GitHubConnector,
     github_cfg: &GitHubConfig,

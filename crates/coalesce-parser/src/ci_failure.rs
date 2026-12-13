@@ -20,6 +20,23 @@ pub enum FailureKind {
 }
 
 /// Canonical `batch_failed` key used in fixtures and live observation.
+/// Pytest node ids match when equal or when only one side has a `[param]` suffix.
+pub fn pytest_node_ids_match(a: &str, b: &str) -> bool {
+    a == b || pytest_base_id(a) == pytest_base_id(b)
+}
+
+pub fn pytest_base_id(node_id: &str) -> &str {
+    let Some(open) = node_id.rfind('[') else {
+        return node_id;
+    };
+    let probe = node_id.rfind("::").unwrap_or(0);
+    if node_id.ends_with(']') && open > probe {
+        &node_id[..open]
+    } else {
+        node_id
+    }
+}
+
 pub fn failure_reference_id(r: &FailureReference) -> String {
     if let Some(node) = &r.pytest_node {
         return node.clone();

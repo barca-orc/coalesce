@@ -68,17 +68,13 @@ pub fn resolve_python_absolute_module(
 
 /// Like [`resolve_python_absolute_module`] but returns the conventional path even when the file is absent.
 pub fn hypothetical_python_module_path(roots: &[PathBuf], module: &str) -> Option<PathBuf> {
-    for root in roots {
-        for candidate in module_path_candidates(module) {
-            let rel = if root.as_os_str().is_empty() {
-                candidate.clone()
-            } else {
-                root.join(&candidate)
-            };
-            return Some(rel);
-        }
-    }
-    None
+    let root = roots.first()?;
+    let candidate = module_path_candidates(module).first()?.clone();
+    Some(if root.as_os_str().is_empty() {
+        candidate
+    } else {
+        root.join(&candidate)
+    })
 }
 
 pub fn import_targets_including_missing(

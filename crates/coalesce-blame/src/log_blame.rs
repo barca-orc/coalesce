@@ -16,11 +16,7 @@ fn quoted_path_tokens(log_text: &str) -> Vec<PathBuf> {
                 break;
             };
             let token = &rest[..end];
-            if token.contains('/') || token.ends_with(".py") || token.ends_with(".json") {
-                out.push(PathBuf::from(token));
-            } else {
-                out.push(PathBuf::from(token));
-            }
+            out.push(PathBuf::from(token));
             rest = &rest[end + 1..];
         }
     }

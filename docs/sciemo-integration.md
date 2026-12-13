@@ -5,7 +5,7 @@ Operator-owned steps in the **Sciemo** repo; coalesce supplies the binary and co
 ## Shadow week (read-only)
 
 1. Copy [`examples/sciemo-github.shadow.json`](../examples/sciemo-github.shadow.json) → Sciemo secrets/config.
-2. Set `observe_batch_ref_prefix` to the **batch-queue** branch prefix your Depot runs use.
+2. Set `observe_batch_ref_prefix` to the **batch-queue** branch prefix your Depot runs use. For run-id/counter branch names (no PR suffix), set `observe_batch_ref_mode` to `merge_commit_prs` so PR lists come from merge commits on the batch branch.
 3. Run coalesce on a schedule:
 
 ```bash

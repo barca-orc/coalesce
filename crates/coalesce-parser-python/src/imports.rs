@@ -18,7 +18,11 @@ pub fn discover_python_source_roots(workspace: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_file())
     {
         let name = entry.file_name().to_string_lossy();
-        if name == "pyproject.toml" || name == "pytest.ini" || name == "conftest.py" {
+        if name == "pyproject.toml"
+            || name == "pytest.ini"
+            || name == "setup.cfg"
+            || name == "conftest.py"
+        {
             if let Some(parent) = entry.path().parent() {
                 if let Ok(rel) = parent.strip_prefix(workspace) {
                     roots.insert(rel.to_path_buf());
@@ -60,6 +64,125 @@ pub fn resolve_python_absolute_module(
         }
     }
     None
+}
+
+/// Like [`resolve_python_absolute_module`] but returns the conventional path even when the file is absent.
+pub fn hypothetical_python_module_path(roots: &[PathBuf], module: &str) -> Option<PathBuf> {
+    for root in roots {
+        for candidate in module_path_candidates(module) {
+            let rel = if root.as_os_str().is_empty() {
+                candidate.clone()
+            } else {
+                root.join(&candidate)
+            };
+            return Some(rel);
+        }
+    }
+    None
+}
+
+pub fn import_targets_including_missing(
+    workspace: &Path,
+    roots: &[PathBuf],
+    relative_file: &Path,
+    source: &str,
+) -> Result<BTreeSet<PathBuf>, ParseError> {
+    let parsed = parse_module(source).map_err(|e| ParseError::SyntaxMessage(e.to_string()))?;
+    let mut out = BTreeSet::new();
+    walk_suite_hypothetical(parsed.suite(), workspace, roots, relative_file, &mut out);
+    Ok(out)
+}
+
+fn walk_suite_hypothetical(
+    suite: &Suite,
+    workspace: &Path,
+    roots: &[PathBuf],
+    relative_file: &Path,
+    out: &mut BTreeSet<PathBuf>,
+) {
+    for stmt in suite {
+        match stmt {
+            Stmt::Import(node) => {
+                for alias in &node.names {
+                    let name = alias.name.as_str();
+                    let top = name.split('.').next().unwrap_or(name);
+                    if !is_stdlib(top) {
+                        if let Some(path) = resolve_python_absolute_module(workspace, roots, name)
+                            .or_else(|| hypothetical_python_module_path(roots, name))
+                        {
+                            out.insert(path);
+                        }
+                    }
+                }
+            }
+            Stmt::ImportFrom(node) => {
+                let module = node.module.as_deref().unwrap_or("");
+                if node.level > 0 || !module.is_empty() {
+                    if let Some(path) =
+                        resolve_relative_import(workspace, roots, relative_file, module, node.level)
+                            .or_else(|| {
+                                if node.level == 0 && !module.is_empty() {
+                                    hypothetical_python_module_path(roots, module)
+                                } else {
+                                    None
+                                }
+                            })
+                    {
+                        out.insert(path);
+                    }
+                }
+                if !node.names.is_empty() {
+                    let prefix = if node.level > 0 {
+                        relative_parent_module(relative_file, node.level, module)
+                    } else {
+                        module.to_string()
+                    };
+                    for alias in &node.names {
+                        if alias.name.as_str() == "*" {
+                            continue;
+                        }
+                        let full = if prefix.is_empty() {
+                            alias.name.to_string()
+                        } else {
+                            format!("{}.{}", prefix, alias.name)
+                        };
+                        let top = full.split('.').next().unwrap_or(full.as_str());
+                        if is_stdlib(top) {
+                            continue;
+                        }
+                        if let Some(path) = resolve_python_absolute_module(workspace, roots, &full)
+                            .or_else(|| hypothetical_python_module_path(roots, &full))
+                        {
+                            out.insert(path);
+                        } else if node.level > 0 {
+                            if let Some(path) = resolve_relative_import(
+                                workspace,
+                                roots,
+                                relative_file,
+                                &full,
+                                node.level,
+                            ) {
+                                out.insert(path);
+                            }
+                        }
+                    }
+                }
+            }
+            Stmt::FunctionDef(f) => {
+                walk_suite_hypothetical(&f.body, workspace, roots, relative_file, out)
+            }
+            Stmt::ClassDef(c) => {
+                walk_suite_hypothetical(&c.body, workspace, roots, relative_file, out)
+            }
+            Stmt::If(i) => {
+                walk_suite_hypothetical(&i.body, workspace, roots, relative_file, out);
+                for clause in &i.elif_else_clauses {
+                    walk_suite_hypothetical(&clause.body, workspace, roots, relative_file, out);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn resolve_relative_import(

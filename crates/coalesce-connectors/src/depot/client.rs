@@ -51,24 +51,53 @@ impl DepotCiClient {
         method: &str,
         body: serde_json::Value,
     ) -> Result<T, EffectsError> {
-        let res = self
-            .http
-            .post(self.rpc_url(method))
-            .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(CONTENT_TYPE, "application/json")
-            .header("Connect-Protocol-Version", CONNECT_VERSION)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| EffectsError::Ci(e.to_string()))?;
-        if !res.status().is_success() {
+        let mut last_err = None;
+        for attempt in 0..4 {
+            let res = self
+                .http
+                .post(self.rpc_url(method))
+                .header(AUTHORIZATION, format!("Bearer {}", self.token))
+                .header(CONTENT_TYPE, "application/json")
+                .header("Connect-Protocol-Version", CONNECT_VERSION)
+                .json(&body.clone())
+                .send()
+                .await
+                .map_err(|e| EffectsError::Ci(e.to_string()));
+            let res = match res {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 3 {
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            200 * (attempt as u64 + 1),
+                        ))
+                        .await;
+                    }
+                    continue;
+                }
+            };
+            if res.status().is_success() {
+                return res
+                    .json()
+                    .await
+                    .map_err(|e| EffectsError::Ci(e.to_string()));
+            }
             let status = res.status();
             let text = res.text().await.unwrap_or_default();
-            return Err(EffectsError::Ci(format!("Depot {method}: {status} {text}")));
+            let err = EffectsError::Ci(format!("Depot {method}: {status} {text}"));
+            let retryable = status.as_u16() == 429
+                || status.as_u16() == 502
+                || status.as_u16() == 503
+                || status.as_u16() == 504;
+            if retryable && attempt < 3 {
+                tokio::time::sleep(std::time::Duration::from_millis(500 * (attempt as u64 + 1)))
+                    .await;
+                last_err = Some(err);
+                continue;
+            }
+            return Err(err);
         }
-        res.json()
-            .await
-            .map_err(|e| EffectsError::Ci(e.to_string()))
+        Err(last_err.unwrap_or_else(|| EffectsError::Ci("Depot request failed".into())))
     }
 
     pub async fn dispatch_workflow(

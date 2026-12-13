@@ -1,0 +1,81 @@
+{
+  "id": "01-eight-prs-chance-link-rejected",
+  "language": "python",
+  "summary": "Eight harmless PRs. The sensor daemon of the CI job did not start, so every test that needs it failed. One failing test file imports a module that the second PR touched.",
+  "arming_order": [
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18
+  ],
+  "prs": [
+    {
+      "number": 11,
+      "title": "say what a step means in kelp",
+      "changed_files": [
+        "tidepool/kelp.py"
+      ]
+    },
+    {
+      "number": 12,
+      "title": "say what a step means in anemone",
+      "changed_files": [
+        "tidepool/anemone.py"
+      ]
+    },
+    {
+      "number": 13,
+      "title": "say what a step means in urchin",
+      "changed_files": [
+        "tidepool/urchin.py"
+      ]
+    },
+    {
+      "number": 14,
+      "title": "say what a step means in limpet",
+      "changed_files": [
+        "tidepool/limpet.py"
+      ]
+    },
+    {
+      "number": 15,
+      "title": "say what a step means in whelk",
+      "changed_files": [
+        "tidepool/whelk.py"
+      ]
+    },
+    {
+      "number": 16,
+      "title": "say what a step means in barnacle",
+      "changed_files": [
+        "tidepool/barnacle.py"
+      ]
+    },
+    {
+      "number": 17,
+      "title": "say what a step means in sponge",
+      "changed_files": [
+        "tidepool/sponge.py"
+      ]
+    },
+    {
+      "number": 18,
+      "title": "say what a step means in coral",
+      "changed_files": [
+        "tidepool/coral.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_anemone.py::test_anemone_reads_salt",
+      "tests/test_anemone.py::test_anemone_reads_light",
+      "tests/test_anemone.py::test_anemone_reads_warmth"
+    ]
+  }
+}

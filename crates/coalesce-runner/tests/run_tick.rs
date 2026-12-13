@@ -84,13 +84,14 @@ fn failure_fixture_produces_decision_on_ci_failed_reconcile() {
         armed_pull_requests: vec![],
         batch_runs: vec![HostBatchRun {
             batch: BatchId(0),
-            pull_requests: vec![PullRequestId(201), PullRequestId(202)],
+            pull_requests: vec![PullRequestId(201), PullRequestId(202), PullRequestId(203)],
             revision: Some(Revision("r".into())),
             suite: coalesce_engine::reconcile::HostSuiteState::Failed {
                 reason: "tests failed".into(),
                 kind: CiFailureKind::Unknown,
             },
             depot_run_id: None,
+            observe_external_prs: false,
         }],
         merged_pull_requests: vec![],
         tip_failed_tests: vec![],

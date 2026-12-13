@@ -1,0 +1,40 @@
+{
+  "id": "06-three-prs-last-breaks-a-scan",
+  "language": "python",
+  "summary": "Three PRs. The last one adds a file without the licence line, and a test that reads every file from disk fails.",
+  "arming_order": [
+    61,
+    62,
+    63
+  ],
+  "prs": [
+    {
+      "number": 61,
+      "title": "add a kelp count",
+      "changed_files": [
+        "tidepool/kelp.py"
+      ]
+    },
+    {
+      "number": 62,
+      "title": "say what a step means in coral",
+      "changed_files": [
+        "tidepool/coral.py"
+      ]
+    },
+    {
+      "number": 63,
+      "title": "add whelk helpers",
+      "changed_files": [
+        "tests/test_whelk.py",
+        "tidepool/whelk.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_licence_line.py::test_every_file_has_the_licence_line"
+    ]
+  }
+}

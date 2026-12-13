@@ -11,12 +11,13 @@ pub fn materialize_batch_tree(
     case: &BatchBlameCase,
     dest: &Path,
 ) -> Result<(), ParseError> {
-    if let (Some(repo), Some(base)) = (
+    if let (Some(repo_rel), Some(base)) = (
         case.materialize.git_repo.as_deref(),
         case.materialize.base_sha.as_deref(),
     ) {
+        let repo = resolve_git_repo(case_dir, repo_rel);
         if materialize_from_git(
-            repo,
+            &repo,
             base,
             &case.arming_order,
             &case.materialize.pr_commits,
@@ -45,6 +46,22 @@ pub fn materialize_batch_tree(
         }
     }
     Ok(())
+}
+
+fn resolve_git_repo(case_dir: &Path, spec: &Path) -> PathBuf {
+    if spec.is_absolute() {
+        return spec.to_path_buf();
+    }
+    let as_str = spec.to_string_lossy();
+    if let Some(rest) = as_str.strip_prefix("cases/") {
+        if let Some((_case_id, tail)) = rest.split_once('/') {
+            let candidate = case_dir.join(tail);
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
+    }
+    case_dir.join(spec)
 }
 
 fn materialize_from_git(
@@ -99,11 +116,40 @@ fn materialize_from_git(
             for sha in seq {
                 extract_commit_into(repo, sha, dest)?;
             }
-        } else if let Some(sha) = pr_commits.get(&key) {
-            extract_commit_into(repo, sha, dest)?;
+        } else if let Some(head) = pr_commits.get(&key) {
+            let commits = commit_range(repo, base_sha, head)?;
+            for sha in &commits {
+                extract_commit_into(repo, sha, dest)?;
+            }
         }
     }
     Ok(())
+}
+
+fn commit_range(repo: &Path, base_sha: &str, head_sha: &str) -> Result<Vec<String>, ParseError> {
+    let out = Command::new("git")
+        .args([
+            "-C",
+            repo.to_str().unwrap_or("."),
+            "rev-list",
+            "--reverse",
+            &format!("{base_sha}..{head_sha}"),
+        ])
+        .output()
+        .map_err(|e| ParseError::IoMessage(e.to_string()))?;
+    if !out.status.success() {
+        return Ok(vec![head_sha.to_string()]);
+    }
+    let shas: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    if shas.is_empty() {
+        Ok(vec![head_sha.to_string()])
+    } else {
+        Ok(shas)
+    }
 }
 
 fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseError> {
@@ -115,7 +161,6 @@ fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseE
             "--no-commit-id",
             "-r",
             "--name-status",
-            "-M",
             sha,
         ])
         .output()
@@ -125,9 +170,13 @@ fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseE
     }
     let names = String::from_utf8_lossy(&out.stdout);
     for line in names.lines().filter(|l| !l.is_empty()) {
-        let mut parts = line.splitn(2, '\t');
-        let status = parts.next().unwrap_or("");
-        let rel = parts.next().unwrap_or("").trim();
+        let cols: Vec<&str> = line.split('\t').collect();
+        let status = cols.first().copied().unwrap_or("");
+        let rel = if status.starts_with('R') && cols.len() >= 3 {
+            cols[2].trim()
+        } else {
+            cols.get(1).copied().unwrap_or("").trim()
+        };
         if rel.is_empty() {
             continue;
         }

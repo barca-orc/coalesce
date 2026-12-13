@@ -1,0 +1,23 @@
+{
+  "failures": [
+    {
+      "failed": "apps/lagoon/tests/test_sponge.py::test_sponge_pores",
+      "cause": "own_failure",
+      "implicated_by_imports": [
+        51
+      ],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          51
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    51
+  ],
+  "land": [],
+  "retry": false,
+  "notes": "The PR changed the failing test file itself. case.json has the full path; the log has the path below apps/lagoon."
+}

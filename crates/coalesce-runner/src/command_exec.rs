@@ -114,7 +114,7 @@ fn batch_pr_heads_from_journal(
     let journal = store
         .read_journal()
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
-    for line in journal.iter().rev() {
+    for line in journal.iter() {
         if line.kind != "batch_pr_heads" {
             continue;
         }
@@ -141,6 +141,9 @@ async fn journal_batch_pr_heads(
     engine: &Engine,
     batch: coalesce_engine::BatchId,
 ) -> Result<(), EffectsError> {
+    if !batch_pr_heads_from_journal(store, batch)?.is_empty() {
+        return Ok(());
+    }
     let prs = engine
         .snapshot()
         .batches
@@ -165,19 +168,39 @@ async fn journal_batch_pr_heads(
 async fn dispatch_land_tested(
     store: &StateStore,
     github: &GitHubConnector,
+    engine: &Engine,
     batch: coalesce_engine::BatchId,
     pull_requests: Vec<coalesce_engine::PullRequestId>,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
+    if let Some(batch_row) = engine.snapshot().batches.iter().find(|b| b.id == batch) {
+        if let Some(tested_base) = &batch_row.tested_base_revision {
+            let live = github.target_branch_tip().await?;
+            if tested_base != &live {
+                return Ok(vec![EngineEvent::TargetBranchAdvanced {
+                    revision: live,
+                    force: false,
+                }]);
+            }
+        }
+    }
     let heads = batch_pr_heads_from_journal(store, batch)?;
     let mut events = Vec::with_capacity(pull_requests.len());
     for pr in pull_requests {
-        match github.merge_pull_request(pr, heads.get(&pr.0)).await
-        {
+        match github.merge_pull_request(pr, heads.get(&pr.0)).await {
             Ok(()) => events.push(EngineEvent::MergeSucceeded { pr }),
-            Err(e) => events.push(EngineEvent::MergeFailed {
-                pr,
-                reason: e.to_string(),
-            }),
+            Err(e) => {
+                if github.pull_merged_on_target(pr).await? {
+                    events.push(EngineEvent::MergeSucceeded { pr });
+                    continue;
+                }
+                if dispatch_error_deferrable(&e).is_some() {
+                    return Err(e);
+                }
+                events.push(EngineEvent::MergeFailed {
+                    pr,
+                    reason: e.to_string(),
+                });
+            }
         }
     }
     Ok(events)
@@ -636,6 +659,10 @@ async fn dispatch_one(
     cmd: EngineCommand,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
     match cmd {
+        EngineCommand::StartBatch { batch, .. } if opts.write_mode.dispatches_commands() => {
+            journal_batch_pr_heads(store, github, engine, batch).await?;
+            dispatcher.dispatch(cmd).await
+        }
         EngineCommand::RunCi { batch, revision } if opts.write_mode.dispatches_ci() => {
             dispatch_run_ci(store, github, ci, engine, batch, revision, opts).await
         }
@@ -650,10 +677,78 @@ async fn dispatch_one(
             pull_requests,
             ..
         } if opts.write_mode.dispatches_commands() => {
-            dispatch_land_tested(store, github, batch, pull_requests).await
+            dispatch_land_tested(store, github, engine, batch, pull_requests).await
         }
         other => dispatcher.dispatch(other).await,
     }
+}
+
+fn deferred_commands_from_journal(
+    store: &StateStore,
+) -> Result<Vec<EngineCommand>, crate::state_store::StateStoreError> {
+    let journal = store.read_journal()?;
+    let mut out = Vec::new();
+    for line in &journal {
+        if line.kind == "command_deferred" {
+            let Some(cmd) = line.detail.get("cmd") else {
+                continue;
+            };
+            if let Ok(cmd) = serde_json::from_value::<EngineCommand>(cmd.clone()) {
+                out.push(cmd);
+            }
+            continue;
+        }
+        if line.kind == "command_dispatched" {
+            let Some(dispatched) = line.detail.get("cmd").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            out.retain(|c| format!("{c:?}") != dispatched);
+        }
+    }
+    Ok(out)
+}
+
+fn deferred_ci_poll_commands(
+    store: &StateStore,
+    engine: &Engine,
+) -> Result<Vec<EngineCommand>, crate::state_store::StateStoreError> {
+    let journal = store.read_journal()?;
+    let snap = engine.snapshot();
+    let mut cmds = Vec::new();
+    for batch in &snap.batches {
+        let coalesce_engine::BatchStatus::Testing { revision } = &batch.status else {
+            continue;
+        };
+        let batch_key = batch.id.0 as u64;
+        let mut needs_poll = false;
+        for line in journal.iter().rev() {
+            if line.detail.get("batch").and_then(|v| v.as_u64()) != Some(batch_key) {
+                continue;
+            }
+            if line.kind == "ci_poll_deferred" {
+                needs_poll = true;
+            }
+            break;
+        }
+        if needs_poll {
+            cmds.push(EngineCommand::RunCi {
+                batch: batch.id,
+                revision: revision.clone(),
+            });
+        }
+    }
+    Ok(cmds)
+}
+
+fn journal_command_deferred(
+    store: &StateStore,
+    cmd: &EngineCommand,
+    reason: &str,
+) -> Result<(), crate::state_store::StateStoreError> {
+    store.append_journal(&JournalLine {
+        kind: "command_deferred".into(),
+        detail: serde_json::json!({ "cmd": cmd, "reason": reason }),
+    })
 }
 
 fn dispatch_error_deferrable(err: &EffectsError) -> Option<String> {
@@ -687,6 +782,17 @@ pub async fn drain_command_queue(
     initial: Vec<EngineCommand>,
 ) -> Result<usize, CommandExecError> {
     let mut pending: VecDeque<EngineCommand> = initial.into();
+    for cmd in deferred_commands_from_journal(store)
+        .map_err(CommandExecError::State)?
+        .into_iter()
+        .chain(
+            deferred_ci_poll_commands(store, engine)
+                .map_err(CommandExecError::State)?
+                .into_iter(),
+        )
+    {
+        pending.push_front(cmd);
+    }
     let mut deferred_tree: Option<EngineCommand> = None;
     let mut executed = 0usize;
 
@@ -745,10 +851,13 @@ pub async fn drain_command_queue(
             )));
         };
         journal_command(store, "command_dispatched", &cmd)?;
+        let cmd_for_defer = cmd.clone();
         let events = match dispatch_one(store, dispatcher, github, ci, engine, opts, cmd).await {
             Ok(events) => events,
             Err(e) => {
                 if let Some(reason) = dispatch_error_deferrable(&e) {
+                    journal_command_deferred(store, &cmd_for_defer, &reason)
+                        .map_err(CommandExecError::State)?;
                     store
                         .append_journal(&JournalLine {
                             kind: "command_dispatch_deferred".into(),
@@ -762,9 +871,6 @@ pub async fn drain_command_queue(
         };
         executed += 1;
         for event in events {
-            if let EngineEvent::BatchRevisionReady { batch, .. } = &event {
-                journal_batch_pr_heads(store, github, engine, *batch).await?;
-            }
             if let EngineEvent::BatchCiFailed {
                 batch,
                 reason,

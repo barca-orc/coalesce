@@ -2,7 +2,8 @@
 
 use coalesce_blame::{
     analyses_from_blame, blame_by_imports, classify_failure, decide_with_replay_rules,
-    materialize_batch_tree, BatchBlameCase, BatchOutcomeDecision, FailureAnalysis, FailureClass,
+    materialize_batch_tree, merge_log_blame, BatchBlameCase, BatchOutcomeDecision,
+    FailureAnalysis, FailureClass,
 };
 use std::path::Path;
 use thiserror::Error;
@@ -51,7 +52,10 @@ pub fn run_failure_pipeline_on_case(
         })
         .collect();
 
-    let blamed = blame_by_imports(workspace, &case)?;
+    let mut blamed = blame_by_imports(workspace, &case)?;
+    if !case.observed.log_excerpt.is_empty() {
+        merge_log_blame(&mut blamed, &case, &case.observed.log_excerpt);
+    }
     let analyses = analyses_from_blame(&case, &blamed);
     let decision = decide_with_replay_rules(&case, &analyses, &blamed);
 

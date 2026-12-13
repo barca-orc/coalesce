@@ -150,7 +150,12 @@ pub fn format_scoreboard_markdown(board: &ReplayScoreboard) -> String {
     )
     .unwrap();
     if board.failure_observe_errors > 0 {
-        writeln!(out, "| Failure observe errors | {} |", board.failure_observe_errors).unwrap();
+        writeln!(
+            out,
+            "| Failure observe errors | {} |",
+            board.failure_observe_errors
+        )
+        .unwrap();
     }
     if let Some(q) = board.queue_len_at_save {
         writeln!(out, "| Queue len at last save | {} |", q).unwrap();
@@ -170,14 +175,24 @@ pub fn format_scoreboard_delta(before: &ReplayScoreboard, after: &ReplayScoreboa
         }
     }
     let mut out = String::from("## Scoreboard delta\n\n");
-    d("run_loop_ticks", before.run_loop_ticks, after.run_loop_ticks, &mut out);
+    d(
+        "run_loop_ticks",
+        before.run_loop_ticks,
+        after.run_loop_ticks,
+        &mut out,
+    );
     d(
         "batch_outcome_decisions",
         before.batch_outcome_decisions,
         after.batch_outcome_decisions,
         &mut out,
     );
-    d("ci_runs_started", before.ci_runs_started, after.ci_runs_started, &mut out);
+    d(
+        "ci_runs_started",
+        before.ci_runs_started,
+        after.ci_runs_started,
+        &mut out,
+    );
     d(
         "failure_attribution",
         before.failure_attribution,

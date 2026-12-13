@@ -1,0 +1,42 @@
+{
+  "id": "02-three-prs-red-target-last-rejected",
+  "language": "python",
+  "summary": "Three harmless PRs on a target branch that is already red: a tide table ran out. Nobody told coalesce that the target is red. Half of the failing tests import a module that the last PR touched.",
+  "arming_order": [
+    21,
+    22,
+    23
+  ],
+  "prs": [
+    {
+      "number": 21,
+      "title": "say what a step means in urchin",
+      "changed_files": [
+        "tidepool/urchin.py"
+      ]
+    },
+    {
+      "number": 22,
+      "title": "say what a step means in sponge",
+      "changed_files": [
+        "tidepool/sponge.py"
+      ]
+    },
+    {
+      "number": 23,
+      "title": "add a limpet count",
+      "changed_files": [
+        "tidepool/limpet.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_kelp.py::test_kelp_tide_today",
+      "tests/test_kelp.py::test_kelp_tide_tomorrow",
+      "tests/test_limpet.py::test_limpet_tide_today",
+      "tests/test_limpet.py::test_limpet_tide_tomorrow"
+    ]
+  }
+}

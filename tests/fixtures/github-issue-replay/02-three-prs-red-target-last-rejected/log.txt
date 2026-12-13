@@ -1,0 +1,6 @@
+=================== short test summary info ===================
+FAILED tests/test_kelp.py::test_kelp_tide_today - LookupError: no tide table for 2026
+FAILED tests/test_kelp.py::test_kelp_tide_tomorrow - LookupError: no tide table for 2026
+FAILED tests/test_limpet.py::test_limpet_tide_today - LookupError: no tide table for 2026
+FAILED tests/test_limpet.py::test_limpet_tide_tomorrow - LookupError: no tide table for 2026
+=================== 4 failed, 4 passed ===================

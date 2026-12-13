@@ -91,6 +91,9 @@ pub struct Batch {
     /// `LandTestedRevision` already emitted for this passed batch.
     #[serde(default)]
     pub land_dispatched: bool,
+    /// Target tip the batch was built and tested against (land only while this matches).
+    #[serde(default)]
+    pub tested_base_revision: Option<Revision>,
 }
 
 impl Batch {

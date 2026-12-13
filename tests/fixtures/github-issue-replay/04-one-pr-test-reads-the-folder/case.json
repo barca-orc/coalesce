@@ -1,0 +1,23 @@
+{
+  "id": "04-one-pr-test-reads-the-folder",
+  "language": "python",
+  "summary": "One PR adds a species file but not its line in the list. The failing test reads the folder from disk and imports none of it.",
+  "arming_order": [
+    41
+  ],
+  "prs": [
+    {
+      "number": 41,
+      "title": "add the urchin species",
+      "changed_files": [
+        "tidepool/species/urchin.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_species_list.py::test_every_species_is_listed"
+    ]
+  }
+}

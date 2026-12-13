@@ -1,0 +1,3 @@
+=================== short test summary info ===================
+FAILED tests/test_licence_line.py::test_every_file_has_the_licence_line - AssertionError: no licence line: ['tidepool/whelk.py']
+=================== 1 failed, 3 passed ===================

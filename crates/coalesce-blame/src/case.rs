@@ -54,6 +54,9 @@ pub struct ObservedFailures {
     pub batch_env: HashMap<String, String>,
     #[serde(default)]
     pub run: Vec<String>,
+    /// CI log excerpt (replay / production overlay).
+    #[serde(default)]
+    pub log_excerpt: String,
 }
 
 impl ObservedFailures {

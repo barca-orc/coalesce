@@ -1,0 +1,32 @@
+{
+  "id": "11-two-commit-pr",
+  "language": "python",
+  "summary": "One PR with two commits. The first adds a module and its failing test; the second only edits the README. The case names the head commit of the PR.",
+  "arming_order": [
+    97
+  ],
+  "prs": [
+    {
+      "number": 97,
+      "title": "add whelk helpers",
+      "changed_files": [
+        "README.txt",
+        "tests/test_whelk.py",
+        "tidepool/whelk.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_whelk.py::test_whelk_spiral"
+    ]
+  },
+  "materialize": {
+    "git_repo": "cases/11-two-commit-pr/repo",
+    "base_sha": "42cbebe29d651cb83ef0e1b1f449f6e5df5e808e",
+    "pr_commits": {
+      "97": "79a5b8af99d15452de6045152a43bff0f03cfabe"
+    }
+  }
+}

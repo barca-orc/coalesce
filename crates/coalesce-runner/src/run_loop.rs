@@ -12,9 +12,7 @@ use coalesce_connectors::ci_run_id_from_host;
 use coalesce_connectors::observed_from_depot_jobs;
 use coalesce_effects::{CiLogPort, CiRunId, CommandDispatcher, EffectsError};
 use coalesce_engine::reconcile::HostReconcileView;
-use coalesce_engine::{
-    reconcile_to_events, CiFailureKind, Engine, EngineConfig, EngineEvent,
-};
+use coalesce_engine::{reconcile_to_events, CiFailureKind, Engine, EngineConfig, EngineEvent};
 use std::path::Path;
 use thiserror::Error;
 
@@ -359,31 +357,31 @@ pub async fn run_tick(
                     }),
                 })?;
             } else {
-            match crate::failure_observe::record_failure_decision(
-                store,
-                host,
-                observe.map(|o| &o.github),
-                observe.and_then(|o| o.depot.as_ref()),
-                &engine,
-                *batch,
-                reason,
-                opts.failure_fixture,
-                opts.failure_workspace,
-            )
-            .await
-            {
-                Ok(Some(d)) => decisions.push(d),
-                Ok(None) => {}
-                Err(e) => {
-                    store.append_journal(&JournalLine {
-                        kind: "failure_observe_error".into(),
-                        detail: serde_json::json!({
-                            "batch": batch.0,
-                            "error": e.to_string(),
-                        }),
-                    })?;
+                match crate::failure_observe::record_failure_decision(
+                    store,
+                    host,
+                    observe.map(|o| &o.github),
+                    observe.and_then(|o| o.depot.as_ref()),
+                    &engine,
+                    *batch,
+                    reason,
+                    opts.failure_fixture,
+                    opts.failure_workspace,
+                )
+                .await
+                {
+                    Ok(Some(d)) => decisions.push(d),
+                    Ok(None) => {}
+                    Err(e) => {
+                        store.append_journal(&JournalLine {
+                            kind: "failure_observe_error".into(),
+                            detail: serde_json::json!({
+                                "batch": batch.0,
+                                "error": e.to_string(),
+                            }),
+                        })?;
+                    }
                 }
-            }
             }
         }
         let step = engine.step(event)?;

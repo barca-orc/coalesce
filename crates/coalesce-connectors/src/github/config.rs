@@ -11,6 +11,8 @@ pub enum ObserveBatchRefMode {
     PrefixAndSha,
     /// `{prefix}{pr}-{pr}-…` suffix lists PR numbers (batch-queue style).
     PrSuffix,
+    /// `{prefix}*` + SHA; PR list from merge commits on the batch branch (run-id refs).
+    MergeCommitPrs,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

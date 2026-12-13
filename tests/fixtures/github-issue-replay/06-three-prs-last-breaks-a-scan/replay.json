@@ -1,0 +1,4 @@
+{
+  "no_fix": false,
+  "notes": "The failure message names tidepool/whelk.py, which only PR 63 changes. PRs 61 and 62 are fine together."
+}

@@ -1,0 +1,23 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_whelk.py::test_whelk_spiral",
+      "cause": "own_failure",
+      "implicated_by_imports": [
+        97
+      ],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          97
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    97
+  ],
+  "land": [],
+  "retry": false,
+  "notes": "The PR adds the failing test file, in its first commit."
+}

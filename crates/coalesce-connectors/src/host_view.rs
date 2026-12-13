@@ -6,10 +6,10 @@ use crate::depot::{
 };
 use crate::failure_observation::observed_from_depot_jobs;
 use crate::github::{GitHubConfig, GitHubConnector, ObserveBatchRefMode};
-use coalesce_engine::PullRequestId;
 use coalesce_effects::EffectsError;
 use coalesce_effects::{CiLogPort, CiRunId};
 use coalesce_engine::reconcile::{HostBatchRun, HostReconcileView, HostSuiteState};
+use coalesce_engine::PullRequestId;
 use coalesce_engine::{BatchId, BatchStatus, EngineSnapshot, Revision};
 use serde::Deserialize;
 
@@ -32,6 +32,20 @@ pub async fn host_reconcile_view_from_github(
         merged_pull_requests: Vec::new(),
         tip_failed_tests: Vec::new(),
     })
+}
+
+pub fn shadow_scored_depot_run_ids(
+    details: &[serde_json::Value],
+) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for detail in details {
+        for key in ["run_id", "depot_run_id"] {
+            if let Some(run) = detail.get(key).and_then(|v| v.as_str()) {
+                out.insert(run.to_string());
+            }
+        }
+    }
+    out
 }
 
 pub fn ci_run_hints_from_journal_lines(lines: &[serde_json::Value]) -> Vec<CiRunJournalHint> {
@@ -80,7 +94,10 @@ fn batch_branch_ref(batch_ref_prefix: &str, batch_id: u32) -> String {
 }
 
 /// Legacy batch-queue refs like `refs/heads/batch-queue/batch-801-802`.
-pub fn parse_prs_from_batch_ref(ref_full: &str, batch_ref_prefix: &str) -> Option<Vec<PullRequestId>> {
+pub fn parse_prs_from_batch_ref(
+    ref_full: &str,
+    batch_ref_prefix: &str,
+) -> Option<Vec<PullRequestId>> {
     let head = format!("refs/heads/{batch_ref_prefix}");
     let suffix = ref_full.strip_prefix(&head)?;
     if suffix.is_empty() {
@@ -104,7 +121,10 @@ fn pick_depot_run_row<'a>(
     revision: Option<&Revision>,
     mode: ObserveBatchRefMode,
     rows: &'a [ListRunsRow],
+    scored_run_ids: &std::collections::BTreeSet<String>,
 ) -> Option<&'a ListRunsRow> {
+    let sha = revision.map(|r| r.0.as_str()).filter(|s| !s.is_empty());
+    let prefix = format!("refs/heads/{batch_ref_prefix}");
     match mode {
         ObserveBatchRefMode::ExactBatchId => revision
             .and_then(|rev| pick_run_for_batch(batch_id, batch_ref_prefix, rev, rows))
@@ -112,21 +132,18 @@ fn pick_depot_run_row<'a>(
                 let want_ref = batch_branch_ref(batch_ref_prefix, batch_id);
                 rows.iter().find(|row| row.r#ref == want_ref)
             }),
-        ObserveBatchRefMode::PrefixAndSha => {
-            let prefix = format!("refs/heads/{batch_ref_prefix}");
-            let sha = revision.map(|r| r.0.as_str()).filter(|s| !s.is_empty());
+        ObserveBatchRefMode::PrefixAndSha | ObserveBatchRefMode::MergeCommitPrs => {
             rows.iter().find(|row| {
-                row.r#ref.starts_with(&prefix)
+                !scored_run_ids.contains(&row.run_id)
+                    && row.r#ref.starts_with(&prefix)
                     && sha.is_none_or(|want| row.sha == want)
             })
         }
-        ObserveBatchRefMode::PrSuffix => {
-            let sha = revision.map(|r| r.0.as_str()).filter(|s| !s.is_empty());
-            rows.iter().find(|row| {
-                parse_prs_from_batch_ref(&row.r#ref, batch_ref_prefix).is_some()
-                    && sha.is_none_or(|want| row.sha == want)
-            })
-        }
+        ObserveBatchRefMode::PrSuffix => rows.iter().find(|row| {
+            !scored_run_ids.contains(&row.run_id)
+                && parse_prs_from_batch_ref(&row.r#ref, batch_ref_prefix).is_some()
+                && sha.is_none_or(|want| row.sha == want)
+        }),
     }
 }
 
@@ -208,6 +225,7 @@ async fn resolve_depot_run_id(
     ref_mode: ObserveBatchRefMode,
     depot: &DepotConnector,
     journal_hints: &[CiRunJournalHint],
+    scored_run_ids: &std::collections::BTreeSet<String>,
 ) -> Result<Option<String>, EffectsError> {
     if let Some(hint) = journal_hints.iter().find(|h| h.batch == batch_id) {
         if let Some(id) = parse_ci_run_id(&hint.run) {
@@ -219,10 +237,15 @@ async fn resolve_depot_run_id(
     } else {
         depot.list_runs_for_repo(None).await?
     };
-    Ok(
-        pick_depot_run_row(batch_id, batch_ref_prefix, revision, ref_mode, &listed.runs)
-            .map(|r| r.run_id.clone()),
+    Ok(pick_depot_run_row(
+        batch_id,
+        batch_ref_prefix,
+        revision,
+        ref_mode,
+        &listed.runs,
+        scored_run_ids,
     )
+    .map(|r| r.run_id.clone()))
 }
 
 /// Poll Depot for each in-flight engine batch (batch branch + revision SHA).
@@ -232,6 +255,8 @@ pub async fn depot_batch_runs_for_snapshot(
     journal_hints: &[CiRunJournalHint],
     depot: &DepotConnector,
     ref_mode: ObserveBatchRefMode,
+    github: &GitHubConnector,
+    scored_run_ids: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<HostBatchRun>, EffectsError> {
     let mut runs = Vec::new();
     for batch_row in &snapshot.batches {
@@ -254,6 +279,7 @@ pub async fn depot_batch_runs_for_snapshot(
                     None,
                     ref_mode,
                     &listed.runs,
+                    scored_run_ids,
                 ) {
                     if !row.sha.is_empty() {
                         revision = Some(Revision(row.sha.clone()));
@@ -268,33 +294,44 @@ pub async fn depot_batch_runs_for_snapshot(
             ref_mode,
             depot,
             journal_hints,
+            scored_run_ids,
         )
         .await?;
-        if ref_mode == ObserveBatchRefMode::PrSuffix {
-            if let Ok(listed) = depot.list_runs_for_repo(revision.as_ref().map(|r| r.0.as_str())).await
-            {
-                if let Some(row) = pick_depot_run_row(
-                    batch_row.id.0,
-                    batch_ref_prefix,
-                    revision.as_ref(),
+        let mut observe_external_prs = false;
+        if let Ok(listed) = depot
+            .list_runs_for_repo(revision.as_ref().map(|r| r.0.as_str()))
+            .await
+        {
+            if let Some(row) = pick_depot_run_row(
+                batch_row.id.0,
+                batch_ref_prefix,
+                revision.as_ref(),
+                ref_mode,
+                &listed.runs,
+                scored_run_ids,
+            ) {
+                if let Some(observed) = parse_prs_from_batch_ref(&row.r#ref, batch_ref_prefix) {
+                    pull_requests = observed;
+                } else if matches!(
                     ref_mode,
-                    &listed.runs,
+                    ObserveBatchRefMode::MergeCommitPrs | ObserveBatchRefMode::PrefixAndSha
                 ) {
-                    if let Some(observed) = parse_prs_from_batch_ref(&row.r#ref, batch_ref_prefix) {
-                        pull_requests = observed;
+                    let from_branch = github.pull_requests_on_branch_ref(&row.r#ref).await?;
+                    if !from_branch.is_empty() {
+                        pull_requests = from_branch;
+                        observe_external_prs = true;
                     }
                 }
             }
         }
         let suite = if let Some(ref run_id) = depot_run_id {
-            let status =
-                depot
-                    .client_run_status(depot_api_run_id(run_id))
-                    .await
-                    .unwrap_or_else(|_| RunStatusResponse {
-                        status: "running".into(),
-                        workflows: vec![],
-                    });
+            let status = depot
+                .client_run_status(depot_api_run_id(run_id))
+                .await
+                .unwrap_or_else(|_| RunStatusResponse {
+                    status: "running".into(),
+                    workflows: vec![],
+                });
             host_suite_from_depot_run(&status)
         } else {
             HostSuiteState::Pending
@@ -306,6 +343,7 @@ pub async fn depot_batch_runs_for_snapshot(
             revision,
             suite,
             depot_run_id,
+            observe_external_prs,
         });
     }
     Ok(runs)
@@ -316,6 +354,7 @@ pub async fn host_reconcile_view_with_depot(
     github_cfg: &GitHubConfig,
     snapshot: Option<&EngineSnapshot>,
     journal_ci_started_details: &[serde_json::Value],
+    shadow_scored_details: &[serde_json::Value],
     depot: &DepotConnector,
     batch_ref_prefix: &str,
     ref_mode: ObserveBatchRefMode,
@@ -323,12 +362,15 @@ pub async fn host_reconcile_view_with_depot(
     let mut view = host_reconcile_view_from_github(github).await?;
     if let Some(snap) = snapshot {
         let hints = ci_run_hints_from_journal_lines(journal_ci_started_details);
+        let scored = shadow_scored_depot_run_ids(shadow_scored_details);
         view.batch_runs = depot_batch_runs_for_snapshot(
             snap,
             batch_ref_prefix,
             &hints,
             depot,
             ref_mode,
+            github,
+            &scored,
         )
         .await?;
     }
@@ -394,6 +436,7 @@ pub async fn github_actions_batch_runs_for_snapshot(
             revision,
             suite,
             depot_run_id,
+            observe_external_prs: false,
         });
     }
     Ok(runs)

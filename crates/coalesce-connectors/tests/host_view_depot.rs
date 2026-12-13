@@ -1,7 +1,8 @@
 //! Host batch_runs from Depot ListRuns + GetRunStatus (no journal).
 
 use coalesce_connectors::{
-    depot_batch_runs_for_snapshot, DepotConfig, DepotConnector, ObserveBatchRefMode,
+    depot_batch_runs_for_snapshot, DepotConfig, DepotConnector, GitHubConfig, GitHubConnector,
+    ObserveBatchRefMode,
 };
 use coalesce_engine::reconcile::HostSuiteState;
 use coalesce_engine::{BatchId, Engine, EngineConfig, EngineEvent, PullRequestId, Revision};
@@ -36,6 +37,8 @@ async fn batch_run_suite_from_list_runs_by_batch_branch_ref() {
     let mut depot_cfg = DepotConfig::new("proj", "acme", "api").with_token("tok");
     depot_cfg.api_base = server.uri();
     let depot = DepotConnector::new(depot_cfg).expect("depot");
+    let github =
+        GitHubConnector::new(GitHubConfig::new("acme", "api").with_token("tok")).expect("gh");
 
     let mut engine = Engine::new(EngineConfig::default());
     engine
@@ -57,15 +60,18 @@ async fn batch_run_suite_from_list_runs_by_batch_branch_ref() {
         })
         .unwrap();
 
+    let scored = std::collections::BTreeSet::new();
     let runs = depot_batch_runs_for_snapshot(
         engine.snapshot(),
         "coalesce/batch-",
         &[],
         &depot,
         ObserveBatchRefMode::ExactBatchId,
+        &github,
+        &scored,
     )
-        .await
-        .expect("batch runs");
+    .await
+    .expect("batch runs");
     assert_eq!(runs.len(), 1);
     assert_eq!(
         runs[0].depot_run_id.as_deref(),
@@ -94,6 +100,8 @@ async fn list_runs_does_not_cross_match_batch_id_in_ref() {
     let mut depot_cfg = DepotConfig::new("proj", "acme", "api").with_token("tok");
     depot_cfg.api_base = server.uri();
     let depot = DepotConnector::new(depot_cfg).expect("depot");
+    let github =
+        GitHubConnector::new(GitHubConfig::new("acme", "api").with_token("tok")).expect("gh");
 
     let mut engine = Engine::new(EngineConfig::default());
     engine
@@ -115,15 +123,18 @@ async fn list_runs_does_not_cross_match_batch_id_in_ref() {
         })
         .unwrap();
 
+    let scored = std::collections::BTreeSet::new();
     let runs = depot_batch_runs_for_snapshot(
         engine.snapshot(),
         "coalesce/batch-",
         &[],
         &depot,
         ObserveBatchRefMode::ExactBatchId,
+        &github,
+        &scored,
     )
-        .await
-        .expect("batch runs");
+    .await
+    .expect("batch runs");
     assert_eq!(runs.len(), 1);
     assert!(runs[0].depot_run_id.is_none());
 }

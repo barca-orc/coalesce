@@ -45,6 +45,7 @@ async fn attribution_skews_belief_from_fixture_tree() {
         is_bisect_probe: false,
         start_dispatched: false,
         land_dispatched: false,
+        tested_base_revision: None,
     });
 
     let observed = ObservedCiFailure {

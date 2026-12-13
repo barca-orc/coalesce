@@ -134,13 +134,16 @@ fn infer_culprit_sets(
             return vec![vec![pr]];
         }
         let idx = arming_index(&case.arming_order, pr);
+        let mut set = vec![pr];
         if idx > 0 {
-            return vec![vec![case.arming_order[idx - 1], pr]];
+            set.push(case.arming_order[idx - 1]);
         }
         if idx + 1 < case.arming_order.len() {
-            return vec![vec![pr, case.arming_order[idx + 1]]];
+            set.push(case.arming_order[idx + 1]);
         }
-        return vec![vec![pr]];
+        set.sort_by_key(|p| arming_index(&case.arming_order, *p));
+        set.dedup();
+        return vec![set];
     }
     let reference = parse_failure_reference(failed);
     if matches!(reference.kind, FailureKind::Shard) && case.arming_order.len() >= 2 {

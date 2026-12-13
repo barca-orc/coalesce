@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+___________________________________________ test_routes ____________________________________________
+tests/test_routes.py:5: in test_routes
+    assert '/orders' in routes()
+E   AssertionError: assert '/orders' in ['/home', '/sales']
+E    +  where ['/home', '/sales'] = routes()
+===================================== short test summary info ======================================
+FAILED tests/test_routes.py::test_routes - AssertionError: assert '/orders' in ['/home', '/sales']
+1 failed

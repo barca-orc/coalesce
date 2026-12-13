@@ -1,0 +1,30 @@
+{
+  "id": "04-near-harmless-far-breaker",
+  "language": "python",
+  "summary": "One PR adds an unused constant to the module the test imports. Another breaks a lookup five imports away, and the error is raised there.",
+  "arming_order": [402, 403, 401],
+  "prs": [
+    {
+      "number": 401,
+      "title": "use upper-case currency codes",
+      "changed_files": ["billing/currency.py"]
+    },
+    {
+      "number": 402,
+      "title": "note the invoice footer",
+      "changed_files": ["billing/invoice.py"]
+    },
+    {
+      "number": 403,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_invoice.py::test_invoice"],
+    "solo_on_tip_failed": {
+      "401": ["tests/test_invoice.py::test_invoice"]
+    }
+  }
+}

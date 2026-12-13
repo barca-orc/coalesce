@@ -1,0 +1,16 @@
+============================================== ERRORS ==============================================
+______________________________ ERROR collecting tests/test_helper.py _______________________________
+ImportError while importing test module 'tests/test_helper.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+lib/python3.14/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_helper.py:1: in <module>
+    from billing.helper import helper
+billing/helper.py:1: in <module>
+    from utils.legacy import OLD
+E   ModuleNotFoundError: No module named 'utils.legacy'
+===================================== short test summary info ======================================
+ERROR tests/test_helper.py
+1 error

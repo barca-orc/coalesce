@@ -1,0 +1,30 @@
+{
+  "id": "14-migration",
+  "language": "python",
+  "summary": "The breaker adds a migration that renames a column.",
+  "arming_order": [1403, 1401, 1402],
+  "prs": [
+    {
+      "number": 1401,
+      "title": "rename orders.total to amount",
+      "changed_files": ["migrations/002_rename_total.sql"]
+    },
+    {
+      "number": 1402,
+      "title": "note the table name",
+      "changed_files": ["store/orders.py"]
+    },
+    {
+      "number": 1403,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_orders.py::test_add"],
+    "solo_on_tip_failed": {
+      "1401": ["tests/test_orders.py::test_add"]
+    }
+  }
+}

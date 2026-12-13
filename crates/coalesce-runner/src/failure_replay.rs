@@ -4,8 +4,9 @@ use crate::failure_pipeline::{
     run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult,
 };
 use coalesce_blame::{
-    materialize_batch_tree, merge_job_observations, merge_solo_from_job_records,
-    normalize_failure_ids, BatchBlameAnswer, BatchBlameCase, JobObservationFile,
+    base_fixture_files, expected_halving_runs, expected_isolation_runs, materialize_batch_tree,
+    merge_job_observations, merge_solo_from_job_records, normalize_failure_ids, BatchBlameAnswer,
+    BatchBlameCase, JobObservationFile,
 };
 use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,12 @@ pub fn outcome_kind_from_decision(
     FailureOutcomeKind::Reject
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct FailureReplayConfig {
+    /// Optional directory of case folders (same names as corpus) with replacement `answer.json` files.
+    pub answer_key_root: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct FailureReplayMeta {
     /// Production “needed no fix” — replay must not reject anyone.
@@ -44,6 +51,12 @@ pub struct FailureReplayMeta {
     pub no_fix: bool,
     #[serde(default)]
     pub notes: String,
+    /// Audit label only (e.g. proven / inferred); does not change scoring.
+    #[serde(default)]
+    pub confidence: Option<String>,
+    /// Either PR in each inner vec is an acceptable `reject` for two-PR interactions.
+    #[serde(default)]
+    pub accept_either_reject: Vec<Vec<u64>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -63,6 +76,16 @@ pub struct FailureReplayCaseRow {
     pub no_fix_violation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 1-based rank of `answer.reject[0]` in graph suspect order (first failure), if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub breaker_rank: Option<usize>,
+    /// True if the answer key reject PR was graph-eliminated on any failure.
+    #[serde(default)]
+    pub eliminated_true_breaker: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_isolation_runs: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_halving_runs: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -73,6 +96,11 @@ pub struct FailureReplayReport {
     pub failed: usize,
     pub deferred_cases: usize,
     pub no_fix_violations: usize,
+    pub rank_scored_cases: usize,
+    pub rank_top1: usize,
+    pub rank_top3: usize,
+    pub rank_mean: Option<f64>,
+    pub eliminated_true_breaker_cases: usize,
     pub results: Vec<FailureReplayCaseRow>,
 }
 
@@ -120,6 +148,20 @@ pub fn discover_corpus_cases(corpus: &Path) -> Result<Vec<PathBuf>, FailureRepla
     Ok(out)
 }
 
+fn answer_json_path(case_dir: &Path, config: &FailureReplayConfig) -> PathBuf {
+    if let Some(root) = &config.answer_key_root {
+        let id = case_dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let override_path = root.join(&id).join("answer.json");
+        if override_path.is_file() {
+            return override_path;
+        }
+    }
+    case_dir.join("answer.json")
+}
+
 fn load_replay_meta(case_dir: &Path) -> FailureReplayMeta {
     let path = case_dir.join("replay.json");
     if !path.is_file() {
@@ -141,6 +183,40 @@ fn expected_outcome_from_answer(answer: &BatchBlameAnswer) -> FailureOutcomeKind
     }
 }
 
+fn graph_rank_metrics(
+    pipeline: &FailurePipelineResult,
+    answer: &BatchBlameAnswer,
+) -> (Option<usize>, bool, Option<f64>, Option<f64>) {
+    let Some(breaker) = answer.reject.first().copied() else {
+        return (None, false, None, None);
+    };
+    let row = pipeline.blamed.first();
+    let Some(row) = row else {
+        return (None, false, None, None);
+    };
+    let eliminated = !pipeline
+        .blamed
+        .iter()
+        .any(|b| b.implicated_prs.contains(&breaker));
+    let rank = row
+        .implicated_prs
+        .iter()
+        .position(|p| *p == breaker)
+        .map(|i| i + 1);
+    let n = row.implicated_prs.len();
+    let isolation = if n > 1 {
+        Some(expected_isolation_runs(n))
+    } else {
+        Some(0.0)
+    };
+    let halving = if n > 1 {
+        Some(expected_halving_runs(n))
+    } else {
+        Some(0.0)
+    };
+    (rank, eliminated, isolation, halving)
+}
+
 fn row_from_pipeline(
     pipeline: &FailurePipelineResult,
     answer: &BatchBlameAnswer,
@@ -160,6 +236,14 @@ fn row_from_pipeline(
         reject == expected_reject && reject.is_empty() && pipeline.decision.retry == answer.retry
     } else if expected_outcome == FailureOutcomeKind::Defer {
         outcome == FailureOutcomeKind::Defer
+    } else if !meta.accept_either_reject.is_empty() {
+        reject.len() == 1
+            && meta
+                .accept_either_reject
+                .iter()
+                .any(|set| set.contains(&reject[0]))
+            && land == expected_land
+            && pipeline.decision.retry == answer.retry
     } else {
         reject == expected_reject
             && land == expected_land
@@ -167,6 +251,8 @@ fn row_from_pipeline(
             && outcome == expected_outcome
     };
     let no_fix_violation = meta.no_fix && !reject.is_empty();
+    let (breaker_rank, eliminated_true_breaker, expected_isolation_runs, expected_halving_runs) =
+        graph_rank_metrics(pipeline, answer);
     FailureReplayCaseRow {
         id: pipeline.case.id.clone(),
         outcome,
@@ -181,6 +267,10 @@ fn row_from_pipeline(
         no_fix: meta.no_fix,
         no_fix_violation,
         error: None,
+        breaker_rank,
+        eliminated_true_breaker,
+        expected_isolation_runs,
+        expected_halving_runs,
     }
 }
 
@@ -216,9 +306,7 @@ fn overlay_production_observation(
         if !observed.batch_failed.is_empty() {
             case.observed.batch_failed = observed.batch_failed;
         }
-        if log_suggests_infrastructure_flake(&log_text) {
-            case.observed.deterministic = Some(false);
-        } else if let Some(d) = observed.deterministic {
+        if let Some(d) = observed.deterministic {
             case.observed.deterministic = Some(d);
         }
     }
@@ -230,7 +318,49 @@ fn overlay_production_observation(
     }
     overlay_job_file(case_dir, "observed_jobs.json", case)?;
     overlay_job_file(case_dir, "tip_jobs.json", case)?;
+    let log_text = fs::read_to_string(case_dir.join("log.txt")).unwrap_or_default();
+    if infra_log_may_classify_as_flake(case, overlay.retry_passed, &overlay.jobs, &log_text) {
+        case.observed.deterministic = Some(false);
+    }
     Ok(())
+}
+
+/// Infra log text is a flake hint unless both batch attempts failed with the same failures.
+fn infra_log_may_classify_as_flake(
+    case: &BatchBlameCase,
+    retry_passed: bool,
+    depot_jobs: &[JobStatus],
+    log_text: &str,
+) -> bool {
+    if !log_suggests_infrastructure_flake(log_text) {
+        return false;
+    }
+    if retry_passed {
+        return true;
+    }
+    if !case.observed.solo_on_tip_failed.is_empty() {
+        return true;
+    }
+    if depot_overlay_both_attempts_failed(depot_jobs, log_text) {
+        return false;
+    }
+    true
+}
+
+fn depot_overlay_both_attempts_failed(depot_jobs: &[JobStatus], log_text: &str) -> bool {
+    if depot_jobs.is_empty() || !log_suggests_infrastructure_flake(log_text) {
+        return false;
+    }
+    let failed_runs = depot_jobs
+        .iter()
+        .filter(|j| {
+            matches!(
+                j.status.to_lowercase().as_str(),
+                "failed" | "failure" | "error"
+            )
+        })
+        .count();
+    failed_runs >= 2
 }
 
 fn log_suggests_infrastructure_flake(log: &str) -> bool {
@@ -258,9 +388,13 @@ fn overlay_job_file(
     Ok(())
 }
 
-pub fn replay_failure_case(case_dir: &Path) -> Result<FailureReplayCaseRow, FailureReplayError> {
+pub fn replay_failure_case(
+    case_dir: &Path,
+    config: &FailureReplayConfig,
+) -> Result<FailureReplayCaseRow, FailureReplayError> {
     let case_json = fs::read_to_string(case_dir.join("case.json"))?;
     let mut case: BatchBlameCase = serde_json::from_str(&case_json)?;
+    case.base_fixture_files = base_fixture_files(case_dir);
     overlay_production_observation(case_dir, &mut case)?;
     let use_overlay = case_dir.join("observed_depot.json").is_file()
         || case_dir.join("log.txt").is_file()
@@ -280,17 +414,20 @@ pub fn replay_failure_case(case_dir: &Path) -> Result<FailureReplayCaseRow, Fail
         normalize_failure_ids(tmp.path(), &case.language, &mut case.observed.batch_failed);
         run_failure_pipeline_on_case(tmp.path(), case)?
     };
-    let answer_json = fs::read_to_string(case_dir.join("answer.json"))?;
+    let answer_json = fs::read_to_string(answer_json_path(case_dir, config))?;
     let answer: BatchBlameAnswer = serde_json::from_str(&answer_json)?;
     let meta = load_replay_meta(case_dir);
     Ok(row_from_pipeline(&pipeline, &answer, &meta))
 }
 
-pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, FailureReplayError> {
+pub fn replay_failure_corpus(
+    corpus: &Path,
+    config: &FailureReplayConfig,
+) -> Result<FailureReplayReport, FailureReplayError> {
     let case_dirs = discover_corpus_cases(corpus)?;
     let mut results = Vec::with_capacity(case_dirs.len());
     for case_dir in &case_dirs {
-        match replay_failure_case(case_dir) {
+        match replay_failure_case(case_dir, config) {
             Ok(row) => results.push(row),
             Err(e) => {
                 let id = case_dir
@@ -311,6 +448,10 @@ pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, Failu
                     no_fix: false,
                     no_fix_violation: false,
                     error: Some(e.to_string()),
+                    breaker_rank: None,
+                    eliminated_true_breaker: false,
+                    expected_isolation_runs: None,
+                    expected_halving_runs: None,
                 });
             }
         }
@@ -322,6 +463,27 @@ pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, Failu
         .count();
     let no_fix_violations = results.iter().filter(|r| r.no_fix_violation).count();
     let failed = results.len() - passed;
+    let ranked_rows: Vec<_> = results
+        .iter()
+        .filter(|r| r.breaker_rank.is_some())
+        .collect();
+    let rank_scored_cases = ranked_rows.len();
+    let rank_top1 = ranked_rows
+        .iter()
+        .filter(|r| r.breaker_rank == Some(1))
+        .count();
+    let rank_top3 = ranked_rows
+        .iter()
+        .filter(|r| r.breaker_rank.is_some_and(|n| n <= 3))
+        .count();
+    let rank_mean = if rank_scored_cases > 0 {
+        let sum: usize = ranked_rows.iter().filter_map(|r| r.breaker_rank).sum();
+        Some(sum as f64 / rank_scored_cases as f64)
+    } else {
+        None
+    };
+    let eliminated_true_breaker_cases =
+        results.iter().filter(|r| r.eliminated_true_breaker).count();
     Ok(FailureReplayReport {
         corpus: corpus.display().to_string(),
         cases_run: results.len(),
@@ -329,6 +491,11 @@ pub fn replay_failure_corpus(corpus: &Path) -> Result<FailureReplayReport, Failu
         failed,
         deferred_cases,
         no_fix_violations,
+        rank_scored_cases,
+        rank_top1,
+        rank_top3,
+        rank_mean,
+        eliminated_true_breaker_cases,
         results,
     })
 }

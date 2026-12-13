@@ -1,0 +1,30 @@
+{
+  "id": "18-flag-default",
+  "language": "python",
+  "summary": "The breaker turns a feature flag on by default.",
+  "arming_order": [1801, 1802, 1803],
+  "prs": [
+    {
+      "number": 1801,
+      "title": "turn the new fees on",
+      "changed_files": ["deploy/defaults.env"]
+    },
+    {
+      "number": 1802,
+      "title": "note the largest order we accept",
+      "changed_files": ["billing/total.py"]
+    },
+    {
+      "number": 1803,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "1801": ["tests/test_total.py::test_total"]
+    }
+  }
+}

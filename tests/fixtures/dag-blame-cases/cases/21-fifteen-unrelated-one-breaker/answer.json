@@ -1,0 +1,52 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2105]
+      ]
+    }
+  ],
+  "reject": [2105],
+  "land": [
+    2101,
+    2102,
+    2103,
+    2104,
+    2106,
+    2107,
+    2108,
+    2109,
+    2110,
+    2111,
+    2112,
+    2113,
+    2114,
+    2115,
+    2116
+  ],
+  "retry": false,
+  "dag": {
+    "breaker": [2105],
+    "eliminate": [
+      2101,
+      2102,
+      2103,
+      2104,
+      2106,
+      2107,
+      2108,
+      2109,
+      2110,
+      2111,
+      2112,
+      2113,
+      2114,
+      2115,
+      2116
+    ],
+    "top_k": 1
+  },
+  "notes": "Elimination leaves one PR, so one run is enough to confirm it."
+}

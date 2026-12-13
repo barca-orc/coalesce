@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_rate _____________________________________________
+tests/test_rates.py:5: in test_rate
+    assert rate('north') == 5
+E   AssertionError: assert 6 == 5
+E    +  where 6 = rate('north')
+===================================== short test summary info ======================================
+FAILED tests/test_rates.py::test_rate - AssertionError: assert 6 == 5
+1 failed

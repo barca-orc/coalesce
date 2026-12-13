@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_chain ____________________________________________
+tests/test_chain.py:5: in test_chain
+    assert value() == 4
+E   assert 5 == 4
+E    +  where 5 = value()
+===================================== short test summary info ======================================
+FAILED tests/test_chain.py::test_chain - assert 5 == 4
+1 failed

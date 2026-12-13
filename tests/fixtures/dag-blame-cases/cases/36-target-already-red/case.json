@@ -1,0 +1,27 @@
+{
+  "id": "36-target-already-red",
+  "language": "python",
+  "summary": "The test fails on the target too, and no PR can reach it.",
+  "arming_order": [3601, 3602, 3603],
+  "prs": [
+    {
+      "number": 3601,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    },
+    {
+      "number": 3602,
+      "title": "rename the weekly report",
+      "changed_files": ["reports/names.py"]
+    },
+    {
+      "number": 3603,
+      "title": "describe billing",
+      "changed_files": ["docs/billing.md"]
+    }
+  ],
+  "observed": {
+    "develop_failed": ["tests/test_total.py::test_total"],
+    "batch_failed": ["tests/test_total.py::test_total"]
+  }
+}

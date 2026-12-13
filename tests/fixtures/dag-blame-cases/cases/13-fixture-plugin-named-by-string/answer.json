@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1301]
+      ]
+    }
+  ],
+  "reject": [1301],
+  "land": [1302, 1303],
+  "retry": false,
+  "dag": {
+    "breaker": [1301],
+    "eliminate": [1303],
+    "top_k": 2
+  },
+  "notes": "The only link is a string in conftest.py."
+}

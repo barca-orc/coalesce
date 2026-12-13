@@ -1,0 +1,30 @@
+{
+  "id": "12-test-runner-config",
+  "language": "python",
+  "summary": "The breaker turns warnings into errors in pytest.ini.",
+  "arming_order": [1201, 1202, 1203],
+  "prs": [
+    {
+      "number": 1201,
+      "title": "fail on warnings",
+      "changed_files": ["pytest.ini"]
+    },
+    {
+      "number": 1202,
+      "title": "note the largest order we accept",
+      "changed_files": ["billing/total.py"]
+    },
+    {
+      "number": 1203,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "1201": ["tests/test_total.py::test_total"]
+    }
+  }
+}

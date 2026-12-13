@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_receipt.py::test_receipt",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [3901]
+      ]
+    }
+  ],
+  "reject": [3901],
+  "land": [3902, 3903],
+  "retry": false,
+  "dag": {
+    "breaker": [3901],
+    "eliminate": [3903],
+    "top_k": 2
+  },
+  "notes": "The innermost frame is in the file of 3902. The definition that changed is in the file of 3901."
+}

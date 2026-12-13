@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_area.py::test_count",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2501]
+      ]
+    }
+  ],
+  "reject": [2501],
+  "land": [2502, 2503],
+  "retry": false,
+  "dag": {
+    "breaker": [2501],
+    "eliminate": [2503],
+    "top_k": 1
+  },
+  "notes": "The error is raised in the new file, at the end of the old path."
+}

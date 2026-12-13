@@ -1,8 +1,9 @@
 use coalesce_attribution::AttributionConfig;
 use coalesce_blame::{
-    analyses_from_blame, analyze_batch_from_blame, belief_from_import_implication,
-    blame_by_imports, decide_with_replay_rules, first_probe_prs, materialize_batch_tree,
-    BatchBlameAnswer, BatchBlameCase, FailureCauseTag, FailureClass, LogEvidenceConfig,
+    analyses_from_blame, analyze_batch_from_blame, base_fixture_files,
+    belief_from_import_implication, blame_by_imports, decide_with_replay_rules, first_probe_prs,
+    materialize_batch_tree, BatchBlameAnswer, BatchBlameCase, FailureCauseTag, FailureClass,
+    LogEvidenceConfig,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -10,6 +11,13 @@ use tempfile::tempdir;
 
 fn fixtures_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/batch-blame-cases/cases")
+}
+
+fn load_case(case_dir: &PathBuf) -> BatchBlameCase {
+    let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
+    let mut case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
+    case.base_fixture_files = base_fixture_files(case_dir);
+    case
 }
 
 fn discover_cases() -> Vec<PathBuf> {
@@ -35,8 +43,7 @@ fn failure_class_from_answer_cause(cause: &str) -> FailureClass {
 #[test]
 fn failure_classifier_matches_twelve_case_keys() {
     for case_dir in discover_cases() {
-        let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
-        let case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
+        let case = load_case(&case_dir);
         let answer_json = fs::read_to_string(case_dir.join("answer.json")).expect("answer.json");
         let answer: BatchBlameAnswer = serde_json::from_str(&answer_json).expect("parse answer");
 
@@ -73,8 +80,7 @@ fn import_blame_skews_first_probe_toward_rejected_pr() {
     let config = LogEvidenceConfig::default();
     let attr = AttributionConfig::default();
     for case_dir in discover_cases() {
-        let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
-        let case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
+        let case = load_case(&case_dir);
         let answer_json = fs::read_to_string(case_dir.join("answer.json")).expect("answer.json");
         let answer: BatchBlameAnswer = serde_json::from_str(&answer_json).expect("parse answer");
         if answer.reject.is_empty() {
@@ -85,11 +91,9 @@ fn import_blame_skews_first_probe_toward_rejected_pr() {
         materialize_batch_tree(&case_dir, &case, tmp.path()).expect("materialize");
         let blamed = blame_by_imports(tmp.path(), &case).expect("blame");
         let implicated: Vec<u64> = blamed
-            .iter()
-            .flat_map(|b| b.implicated_prs.iter().copied())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
+            .first()
+            .map(|b| b.implicated_prs.clone())
+            .unwrap_or_default();
 
         let belief = belief_from_import_implication(&case.arming_order, &implicated, &config);
         let reject_implicated: Vec<u64> = answer
@@ -115,8 +119,7 @@ fn import_blame_skews_first_probe_toward_rejected_pr() {
 #[test]
 fn twelve_case_decision_from_blame_and_observed_evidence() {
     for case_dir in discover_cases() {
-        let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
-        let case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
+        let case = load_case(&case_dir);
         let answer_json = fs::read_to_string(case_dir.join("answer.json")).expect("answer.json");
         let answer: BatchBlameAnswer = serde_json::from_str(&answer_json).expect("parse answer");
 
@@ -174,8 +177,7 @@ fn twelve_case_decision_from_blame_and_observed_evidence() {
 #[test]
 fn import_blame_matches_answer_key() {
     for case_dir in discover_cases() {
-        let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
-        let case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
+        let case = load_case(&case_dir);
         let answer_json = fs::read_to_string(case_dir.join("answer.json")).expect("answer.json");
         let answer: BatchBlameAnswer = serde_json::from_str(&answer_json).expect("parse answer");
 
@@ -193,13 +195,28 @@ fn import_blame_matches_answer_key() {
                 .unwrap_or_else(|| panic!("case {} missing failure {}", case.id, expect.failed));
             let mut got_prs = got.implicated_prs.clone();
             got_prs.sort();
-            let mut expected = expect.implicated_by_imports.clone();
+            let mut expected: std::collections::BTreeSet<u64> =
+                expect.implicated_by_imports.iter().copied().collect();
+            for inv in &expect.invisible_to_imports {
+                if !inv.why.contains("no file dependency") {
+                    expected.insert(inv.pr);
+                }
+            }
+            let mut expected: Vec<u64> = expected.into_iter().collect();
             expected.sort();
             assert_eq!(
                 got_prs, expected,
-                "case {} failure {}",
+                "case {} failure {} (import + invisible suspects)",
                 case.id, got.failure
             );
+            if let Some(breaker) = answer.reject.first() {
+                assert!(
+                    blamed.iter().any(|r| r.implicated_prs.contains(breaker)),
+                    "case {} true breaker {} must stay a suspect on some failure",
+                    case.id,
+                    breaker
+                );
+            }
         }
     }
 }

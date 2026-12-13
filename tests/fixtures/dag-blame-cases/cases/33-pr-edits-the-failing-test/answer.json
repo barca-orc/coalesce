@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [3301]
+      ]
+    }
+  ],
+  "reject": [3301],
+  "land": [3302, 3303],
+  "retry": false,
+  "dag": {
+    "breaker": [3301],
+    "eliminate": [3303],
+    "top_k": 1
+  },
+  "notes": "The PR that changed the failed test goes first."
+}

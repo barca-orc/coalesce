@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_registry.py::test_rounding",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1901]
+      ]
+    }
+  ],
+  "reject": [1901],
+  "land": [1902, 1903],
+  "retry": false,
+  "dag": {
+    "breaker": [1901],
+    "eliminate": [1903],
+    "top_k": 2
+  },
+  "notes": "The new file does not exist on the target, so the target's graph cannot hold it."
+}

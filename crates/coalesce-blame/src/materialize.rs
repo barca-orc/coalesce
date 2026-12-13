@@ -1,5 +1,7 @@
 use crate::case::BatchBlameCase;
+use crate::failure_paths::file_index_for_case;
 use coalesce_parser::ParseError;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -225,6 +227,14 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), ParseError> {
         }
     }
     Ok(())
+}
+
+pub fn base_fixture_files(case_dir: &Path) -> BTreeSet<PathBuf> {
+    let base = case_dir.join("base");
+    if !base.is_dir() {
+        return BTreeSet::new();
+    }
+    file_index_for_case(&base).into_keys().collect()
 }
 
 pub fn file_to_pr_map(case: &BatchBlameCase) -> std::collections::BTreeMap<PathBuf, u64> {

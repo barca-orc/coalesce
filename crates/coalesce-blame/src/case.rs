@@ -1,6 +1,6 @@
 use crate::failure_classifier::{CiJobObservation, ClassifyFailureInput, FailureClass};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -26,6 +26,9 @@ pub struct BatchBlameCase {
     pub observed: ObservedFailures,
     #[serde(default)]
     pub materialize: MaterializeSpec,
+    /// Paths under fixture `base/` (replay only); used for graph elimination.
+    #[serde(skip, default)]
+    pub base_fixture_files: BTreeSet<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -91,12 +94,23 @@ pub struct BatchBlameAnswer {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct InvisibleImport {
+    pub pr: u64,
+    #[serde(default)]
+    pub file: PathBuf,
+    #[serde(default)]
+    pub why: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct AnswerFailure {
     pub failed: String,
     #[serde(default)]
     pub cause: String,
     #[serde(default)]
     pub implicated_by_imports: Vec<u64>,
+    #[serde(default)]
+    pub invisible_to_imports: Vec<InvisibleImport>,
     #[serde(default)]
     pub culprit_sets: Vec<Vec<u64>>,
 }

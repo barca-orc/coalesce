@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+__________________________________________ test_attempts ___________________________________________
+apps/worker/tests/test_queue.py:5: in test_attempts
+    assert attempts() == 4
+E   assert 6 == 4
+E    +  where 6 = attempts()
+===================================== short test summary info ======================================
+FAILED apps/worker/tests/test_queue.py::test_attempts - assert 6 == 4
+1 failed

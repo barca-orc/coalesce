@@ -1,0 +1,30 @@
+{
+  "id": "03-breaker-20-hops",
+  "language": "python",
+  "summary": "The first PR changes the last link of a 20-module import chain.",
+  "arming_order": [301, 302, 303],
+  "prs": [
+    {
+      "number": 301,
+      "title": "start counting at one",
+      "changed_files": ["chain/step_20.py"]
+    },
+    {
+      "number": 302,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    },
+    {
+      "number": 303,
+      "title": "rename the weekly report",
+      "changed_files": ["reports/names.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_chain.py::test_chain"],
+    "solo_on_tip_failed": {
+      "301": ["tests/test_chain.py::test_chain"]
+    }
+  }
+}

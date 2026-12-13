@@ -1,0 +1,30 @@
+{
+  "id": "38-traceback-through-a-harmless-hub",
+  "language": "python",
+  "summary": "The error is raised in a shared check that a harmless PR touched. The bad value comes from elsewhere.",
+  "arming_order": [3803, 3801, 3802],
+  "prs": [
+    {
+      "number": 3801,
+      "title": "turn the fee into a credit",
+      "changed_files": ["billing/rates.py"]
+    },
+    {
+      "number": 3802,
+      "title": "add a check for zero",
+      "changed_files": ["utils/checks.py"]
+    },
+    {
+      "number": 3803,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "3801": ["tests/test_total.py::test_total"]
+    }
+  }
+}

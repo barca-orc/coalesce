@@ -1,0 +1,30 @@
+{
+  "id": "20-state-left-by-another-test",
+  "language": "python",
+  "summary": "The breaker changes a different test file, which now leaves a global changed for the tests that run after it.",
+  "arming_order": [2003, 2001, 2002],
+  "prs": [
+    {
+      "number": 2001,
+      "title": "simplify the currency test",
+      "changed_files": ["tests/test_a_currency.py"]
+    },
+    {
+      "number": 2002,
+      "title": "note the label width",
+      "changed_files": ["billing/label.py"]
+    },
+    {
+      "number": 2003,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_label.py::test_label"],
+    "solo_on_tip_failed": {
+      "2001": ["tests/test_label.py::test_label"]
+    }
+  }
+}

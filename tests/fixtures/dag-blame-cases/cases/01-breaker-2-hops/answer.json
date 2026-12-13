@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [101]
+      ]
+    }
+  ],
+  "reject": [101],
+  "land": [102, 103],
+  "retry": false,
+  "dag": {
+    "breaker": [101],
+    "eliminate": [102, 103],
+    "top_k": 1
+  },
+  "notes": "test -> total -> rates."
+}

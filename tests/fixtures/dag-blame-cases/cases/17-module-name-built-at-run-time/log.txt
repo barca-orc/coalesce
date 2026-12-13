@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+___________________________________________ test_refund ____________________________________________
+tests/test_dispatch.py:5: in test_refund
+    assert handle('refund', 5) == -5
+E   AssertionError: assert 5 == -5
+E    +  where 5 = handle('refund', 5)
+===================================== short test summary info ======================================
+FAILED tests/test_dispatch.py::test_refund - AssertionError: assert 5 == -5
+1 failed

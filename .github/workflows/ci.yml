@@ -27,6 +27,7 @@ jobs:
         run: |
           cargo test -p coalesce-runner --test failure_replay_corpus
           cargo test -p coalesce-blame --test batch_blame_fixtures
+          cargo test -p coalesce-runner --test dag_blame_corpus -- --nocapture
       - name: engine fuzz gates
         run: |
           cargo test -p coalesce-engine --test fuzz_simulator fuzz_hardening_gate_3000

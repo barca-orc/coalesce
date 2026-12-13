@@ -1,0 +1,12 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_line _____________________________________________
+tests/test_menu.py:5: in test_line
+    assert line() == '5'
+E   AssertionError: assert '6' == '5'
+E
+E     - 5
+E     + 6
+===================================== short test summary info ======================================
+FAILED tests/test_menu.py::test_line - AssertionError: assert '6' == '5'
+1 failed

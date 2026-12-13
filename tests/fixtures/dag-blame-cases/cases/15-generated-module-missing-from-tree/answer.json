@@ -1,0 +1,21 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_model.py::test_header",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1501]
+      ]
+    }
+  ],
+  "reject": [1501],
+  "land": [1502, 1503],
+  "retry": false,
+  "dag": {
+    "breaker": [1501],
+    "eliminate": [],
+    "either": [1503],
+    "top_k": 2
+  },
+  "notes": "gen/fields.py is not in the tree, so the edge to it cannot be resolved. Its inputs stay suspects. A careful analysis may keep 1503 as well."
+}

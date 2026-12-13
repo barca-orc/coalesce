@@ -1,0 +1,30 @@
+{
+  "id": "31-same-module-name-in-two-projects",
+  "language": "python",
+  "summary": "Two projects each have an app/settings.py. The test belongs to the second.",
+  "arming_order": [3102, 3103, 3101],
+  "prs": [
+    {
+      "number": 3101,
+      "title": "retry the worker more",
+      "changed_files": ["apps/worker/app/settings.py"]
+    },
+    {
+      "number": 3102,
+      "title": "retry the api more",
+      "changed_files": ["apps/api/app/settings.py"]
+    },
+    {
+      "number": 3103,
+      "title": "note the queue size",
+      "changed_files": ["apps/worker/app/queue.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["apps/worker/tests/test_queue.py::test_attempts"],
+    "solo_on_tip_failed": {
+      "3101": ["apps/worker/tests/test_queue.py::test_attempts"]
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/total.test.ts",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2601]
+      ]
+    }
+  ],
+  "reject": [2601],
+  "land": [2602, 2603],
+  "retry": false,
+  "dag": {
+    "breaker": [2601],
+    "eliminate": [2603],
+    "top_k": 2
+  },
+  "notes": "'export ... from' is an import edge."
+}

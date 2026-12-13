@@ -1,0 +1,30 @@
+{
+  "id": "39-symbol-touched-by-two-prs",
+  "language": "python",
+  "summary": "The error names round_total. One PR renames its parameter, the other edits the file that calls it.",
+  "arming_order": [3901, 3902, 3903],
+  "prs": [
+    {
+      "number": 3901,
+      "title": "rename places to digits",
+      "changed_files": ["billing/rounding.py"]
+    },
+    {
+      "number": 3902,
+      "title": "note the receipt title",
+      "changed_files": ["billing/receipt.py"]
+    },
+    {
+      "number": 3903,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_receipt.py::test_receipt"],
+    "solo_on_tip_failed": {
+      "3901": ["tests/test_receipt.py::test_receipt"]
+    }
+  }
+}

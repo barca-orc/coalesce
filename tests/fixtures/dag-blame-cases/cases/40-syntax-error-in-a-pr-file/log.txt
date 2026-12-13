@@ -1,0 +1,5 @@
+src/rates.ts:1
+export const TAX = ;
+                   ^
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Expression expected
+FAILED tests/total.test.ts

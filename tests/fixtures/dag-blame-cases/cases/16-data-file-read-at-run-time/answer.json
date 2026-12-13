@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_rates.py::test_rate",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1601]
+      ]
+    }
+  ],
+  "reject": [1601],
+  "land": [1602, 1603],
+  "retry": false,
+  "dag": {
+    "breaker": [1601],
+    "eliminate": [1603],
+    "top_k": 2
+  },
+  "notes": "No import reaches a data file. The path is a string."
+}

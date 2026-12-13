@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_receipt.py::test_receipt",
+      "cause": "pr_pair",
+      "culprit_sets": [
+        [3201, 3202]
+      ]
+    }
+  ],
+  "reject": [],
+  "land": [],
+  "retry": false,
+  "dag": {
+    "breaker": [3201, 3202],
+    "eliminate": [3203],
+    "top_k": 2
+  },
+  "notes": "An interaction, not one PR. Nothing records a run of the pair alone, so the decision is to defer and test the pair."
+}

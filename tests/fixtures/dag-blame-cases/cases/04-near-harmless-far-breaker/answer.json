@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_invoice.py::test_invoice",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [401]
+      ]
+    }
+  ],
+  "reject": [401],
+  "land": [402, 403],
+  "retry": false,
+  "dag": {
+    "breaker": [401],
+    "eliminate": [403],
+    "top_k": 1
+  },
+  "notes": "Distance alone prefers 402. The innermost frame and the missing key are in the file 401 changed."
+}

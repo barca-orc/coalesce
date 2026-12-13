@@ -1,0 +1,30 @@
+{
+  "id": "37-quoted-word-matches-a-file-name",
+  "language": "python",
+  "summary": "The log quotes the word 'inventory'. An unrelated PR changes inventory.py.",
+  "arming_order": [3702, 3703, 3701],
+  "prs": [
+    {
+      "number": 3701,
+      "title": "rename the stock section",
+      "changed_files": ["billing/sections.py"]
+    },
+    {
+      "number": 3702,
+      "title": "add inventory rows",
+      "changed_files": ["warehouse/inventory.py"]
+    },
+    {
+      "number": 3703,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_menu.py::test_first"],
+    "solo_on_tip_failed": {
+      "3701": ["tests/test_menu.py::test_first"]
+    }
+  }
+}

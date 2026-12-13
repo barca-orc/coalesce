@@ -1,4 +1,4 @@
-use coalesce_runner::failure_replay::replay_failure_corpus;
+use coalesce_runner::failure_replay::{replay_failure_corpus, FailureReplayConfig};
 use std::path::PathBuf;
 
 fn blame_fixtures_cases() -> PathBuf {
@@ -39,7 +39,8 @@ fn ensure_github_issue_git_fixtures(corpus: &std::path::Path) {
 
 #[test]
 fn twelve_blame_fixtures_match_answer_keys() {
-    let report = replay_failure_corpus(&blame_fixtures_cases()).expect("replay");
+    let report = replay_failure_corpus(&blame_fixtures_cases(), &FailureReplayConfig::default())
+        .expect("replay");
     assert_eq!(report.cases_run, 12, "expected 12 batch-blame cases");
     assert_eq!(
         report.failed,
@@ -65,7 +66,7 @@ fn twelve_blame_fixtures_match_answer_keys() {
 fn github_issues_replay_corpus_matches_answers() {
     let corpus = github_issue_replay_corpus();
     ensure_github_issue_git_fixtures(&corpus);
-    let report = replay_failure_corpus(&corpus).expect("replay");
+    let report = replay_failure_corpus(&corpus, &FailureReplayConfig::default()).expect("replay");
     assert_eq!(
         report.cases_run, 11,
         "expected 11 GitHub issue replay cases"
@@ -90,7 +91,8 @@ fn prod_failure_replay_corpus_layout_passes() {
     if !cases.is_dir() {
         return;
     }
-    let report = replay_failure_corpus(&cases).expect("prod corpus replay");
+    let report =
+        replay_failure_corpus(&cases, &FailureReplayConfig::default()).expect("prod corpus replay");
     assert_eq!(report.failed, 0, "prod corpus mismatches: {:?}", report);
     assert_eq!(report.no_fix_violations, 0);
 }

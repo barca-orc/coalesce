@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_zero.py::test_zero",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [3501]
+      ]
+    }
+  ],
+  "reject": [3501],
+  "land": [3502, 3503],
+  "retry": false,
+  "dag": {
+    "breaker": [3501],
+    "eliminate": [3503],
+    "top_k": 1
+  },
+  "notes": "The failed test does not exist on the target."
+}

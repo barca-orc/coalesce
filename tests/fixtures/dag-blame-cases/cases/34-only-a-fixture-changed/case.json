@@ -1,0 +1,30 @@
+{
+  "id": "34-only-a-fixture-changed",
+  "language": "python",
+  "summary": "The breaker changes a fixture in a conftest.py one folder above the test.",
+  "arming_order": [3402, 3403, 3401],
+  "prs": [
+    {
+      "number": 3401,
+      "title": "use a larger sample",
+      "changed_files": ["tests/conftest.py"]
+    },
+    {
+      "number": 3402,
+      "title": "note the largest order we accept",
+      "changed_files": ["billing/total.py"]
+    },
+    {
+      "number": 3403,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/billing/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "3401": ["tests/billing/test_total.py::test_total"]
+    }
+  }
+}

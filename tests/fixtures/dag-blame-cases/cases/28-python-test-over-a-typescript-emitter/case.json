@@ -1,0 +1,30 @@
+{
+  "id": "28-python-test-over-a-typescript-emitter",
+  "language": "python",
+  "summary": "A Python test runs a TypeScript script and reads its output.",
+  "arming_order": [2802, 2803, 2801],
+  "prs": [
+    {
+      "number": 2801,
+      "title": "rename the orders page",
+      "changed_files": ["web/src/routes.ts"]
+    },
+    {
+      "number": 2802,
+      "title": "note the first route",
+      "changed_files": ["checks/routes.py"]
+    },
+    {
+      "number": 2803,
+      "title": "use green",
+      "changed_files": ["web/src/theme.ts"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_routes.py::test_routes"],
+    "solo_on_tip_failed": {
+      "2801": ["tests/test_routes.py::test_routes"]
+    }
+  }
+}

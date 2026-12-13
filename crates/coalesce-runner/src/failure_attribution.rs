@@ -68,6 +68,7 @@ pub async fn build_blame_case_for_batch<P: PullRequestPort + ?Sized>(
             ..ObservedFailures::default()
         },
         materialize: Default::default(),
+        base_fixture_files: Default::default(),
     })
 }
 

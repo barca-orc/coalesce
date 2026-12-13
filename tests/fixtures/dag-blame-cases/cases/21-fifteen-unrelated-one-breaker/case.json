@@ -1,0 +1,112 @@
+{
+  "id": "21-fifteen-unrelated-one-breaker",
+  "language": "python",
+  "summary": "Sixteen PRs, of which only the fifth can reach the test.",
+  "arming_order": [
+    2106,
+    2107,
+    2108,
+    2109,
+    2110,
+    2111,
+    2112,
+    2113,
+    2114,
+    2115,
+    2116,
+    2101,
+    2102,
+    2103,
+    2104,
+    2105
+  ],
+  "prs": [
+    {
+      "number": 2101,
+      "title": "move tool 1 on by one",
+      "changed_files": ["tools/tool_01.py"]
+    },
+    {
+      "number": 2102,
+      "title": "move tool 2 on by one",
+      "changed_files": ["tools/tool_02.py"]
+    },
+    {
+      "number": 2103,
+      "title": "move tool 3 on by one",
+      "changed_files": ["tools/tool_03.py"]
+    },
+    {
+      "number": 2104,
+      "title": "move tool 4 on by one",
+      "changed_files": ["tools/tool_04.py"]
+    },
+    {
+      "number": 2105,
+      "title": "raise the tax rate",
+      "changed_files": ["billing/rates.py"]
+    },
+    {
+      "number": 2106,
+      "title": "move tool 6 on by one",
+      "changed_files": ["tools/tool_06.py"]
+    },
+    {
+      "number": 2107,
+      "title": "move tool 7 on by one",
+      "changed_files": ["tools/tool_07.py"]
+    },
+    {
+      "number": 2108,
+      "title": "move tool 8 on by one",
+      "changed_files": ["tools/tool_08.py"]
+    },
+    {
+      "number": 2109,
+      "title": "move tool 9 on by one",
+      "changed_files": ["tools/tool_09.py"]
+    },
+    {
+      "number": 2110,
+      "title": "move tool 10 on by one",
+      "changed_files": ["tools/tool_10.py"]
+    },
+    {
+      "number": 2111,
+      "title": "move tool 11 on by one",
+      "changed_files": ["tools/tool_11.py"]
+    },
+    {
+      "number": 2112,
+      "title": "move tool 12 on by one",
+      "changed_files": ["tools/tool_12.py"]
+    },
+    {
+      "number": 2113,
+      "title": "move tool 13 on by one",
+      "changed_files": ["tools/tool_13.py"]
+    },
+    {
+      "number": 2114,
+      "title": "move tool 14 on by one",
+      "changed_files": ["tools/tool_14.py"]
+    },
+    {
+      "number": 2115,
+      "title": "move tool 15 on by one",
+      "changed_files": ["tools/tool_15.py"]
+    },
+    {
+      "number": 2116,
+      "title": "move tool 16 on by one",
+      "changed_files": ["tools/tool_16.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "2105": ["tests/test_total.py::test_total"]
+    }
+  }
+}

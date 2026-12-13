@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "apps/worker/tests/test_queue.py::test_attempts",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [3101]
+      ]
+    }
+  ],
+  "reject": [3101],
+  "land": [3102, 3103],
+  "retry": false,
+  "dag": {
+    "breaker": [3101],
+    "eliminate": [3102],
+    "top_k": 2
+  },
+  "notes": "'app.settings' means a different file in each project. Resolving it to the first match blames the wrong PR and clears the right one."
+}

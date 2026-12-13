@@ -157,7 +157,9 @@ fn row_from_pipeline(
     land.sort();
     let outcome = outcome_kind_from_decision(&pipeline.decision);
     let matches_answer = if meta.no_fix {
-        reject == expected_reject && reject.is_empty()
+        reject == expected_reject
+            && reject.is_empty()
+            && pipeline.decision.retry == answer.retry
     } else if expected_outcome == FailureOutcomeKind::Defer {
         outcome == FailureOutcomeKind::Defer
     } else {
@@ -209,6 +211,9 @@ fn overlay_production_observation(
     let log_path = case_dir.join("log.txt");
     if log_path.is_file() || !overlay.jobs.is_empty() {
         let log_text = fs::read_to_string(&log_path).unwrap_or_default();
+        if log_suggests_infrastructure_flake(&log_text) {
+            case.observed.deterministic = Some(false);
+        }
         let observed = observed_from_depot_jobs(&overlay.jobs, &log_text);
         if !observed.batch_failed.is_empty() {
             case.observed.batch_failed = observed.batch_failed;
@@ -226,6 +231,13 @@ fn overlay_production_observation(
     overlay_job_file(case_dir, "observed_jobs.json", case)?;
     overlay_job_file(case_dir, "tip_jobs.json", case)?;
     Ok(())
+}
+
+fn log_suggests_infrastructure_flake(log: &str) -> bool {
+    log.contains("ConnectionRefusedError")
+        || log.contains("Connection refused")
+        || log.contains("ECONNREFUSED")
+        || log.contains("Temporary failure in name resolution")
 }
 
 fn overlay_job_file(

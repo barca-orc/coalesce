@@ -99,11 +99,40 @@ fn materialize_from_git(
             for sha in seq {
                 extract_commit_into(repo, sha, dest)?;
             }
-        } else if let Some(sha) = pr_commits.get(&key) {
-            extract_commit_into(repo, sha, dest)?;
+        } else if let Some(head) = pr_commits.get(&key) {
+            let commits = commit_range(repo, base_sha, head)?;
+            for sha in &commits {
+                extract_commit_into(repo, sha, dest)?;
+            }
         }
     }
     Ok(())
+}
+
+fn commit_range(repo: &Path, base_sha: &str, head_sha: &str) -> Result<Vec<String>, ParseError> {
+    let out = Command::new("git")
+        .args([
+            "-C",
+            repo.to_str().unwrap_or("."),
+            "rev-list",
+            "--reverse",
+            &format!("{base_sha}..{head_sha}"),
+        ])
+        .output()
+        .map_err(|e| ParseError::IoMessage(e.to_string()))?;
+    if !out.status.success() {
+        return Ok(vec![head_sha.to_string()]);
+    }
+    let shas: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    if shas.is_empty() {
+        Ok(vec![head_sha.to_string()])
+    } else {
+        Ok(shas)
+    }
 }
 
 fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseError> {
@@ -124,9 +153,13 @@ fn extract_commit_into(repo: &Path, sha: &str, dest: &Path) -> Result<(), ParseE
     }
     let names = String::from_utf8_lossy(&out.stdout);
     for line in names.lines().filter(|l| !l.is_empty()) {
-        let mut parts = line.splitn(2, '\t');
-        let status = parts.next().unwrap_or("");
-        let rel = parts.next().unwrap_or("").trim();
+        let cols: Vec<&str> = line.split('\t').collect();
+        let status = cols.first().copied().unwrap_or("");
+        let rel = if status.starts_with('R') && cols.len() >= 3 {
+            cols[2].trim()
+        } else {
+            cols.get(1).copied().unwrap_or("").trim()
+        };
         if rel.is_empty() {
             continue;
         }

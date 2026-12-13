@@ -1,0 +1,30 @@
+{
+  "id": "09-renamed-test-file",
+  "language": "python",
+  "summary": "One PR moves a test file into a subfolder. The test reads a data file beside itself, so it fails after the move.",
+  "arming_order": [
+    91
+  ],
+  "prs": [
+    {
+      "number": 91,
+      "title": "move the reef test into tests/unit",
+      "changed_files": [
+        "tests/unit/test_reef.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/unit/test_reef.py::test_names_are_read"
+    ]
+  },
+  "materialize": {
+    "git_repo": "cases/09-renamed-test-file/repo",
+    "base_sha": "ab44a416e53e96d92e62e31e1ad25e871bf6d30e",
+    "pr_commits": {
+      "91": "7e6a41f8cea7305e40fe5ff9a3e22ccdc50dac80"
+    }
+  }
+}

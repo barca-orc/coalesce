@@ -1,0 +1,14 @@
+{
+  "fresh": {
+    "low": 0,
+    "high": 2
+  },
+  "brackish": {
+    "low": 30,
+    "high": 18
+  },
+  "salt": {
+    "low": 20,
+    "high": 40
+  }
+}

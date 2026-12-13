@@ -1,0 +1,5 @@
+rootdir: /work/apps/lagoon
+configfile: setup.cfg
+=================== short test summary info ===================
+FAILED tests/test_sponge.py::test_sponge_pores - assert 6 == 9
+=================== 1 failed, 2 passed ===================

@@ -11,12 +11,13 @@ pub fn materialize_batch_tree(
     case: &BatchBlameCase,
     dest: &Path,
 ) -> Result<(), ParseError> {
-    if let (Some(repo), Some(base)) = (
+    if let (Some(repo_rel), Some(base)) = (
         case.materialize.git_repo.as_deref(),
         case.materialize.base_sha.as_deref(),
     ) {
+        let repo = resolve_git_repo(case_dir, repo_rel);
         if materialize_from_git(
-            repo,
+            &repo,
             base,
             &case.arming_order,
             &case.materialize.pr_commits,
@@ -45,6 +46,22 @@ pub fn materialize_batch_tree(
         }
     }
     Ok(())
+}
+
+fn resolve_git_repo(case_dir: &Path, spec: &Path) -> PathBuf {
+    if spec.is_absolute() {
+        return spec.to_path_buf();
+    }
+    let as_str = spec.to_string_lossy();
+    if let Some(rest) = as_str.strip_prefix("cases/") {
+        if let Some((_case_id, tail)) = rest.split_once('/') {
+            let candidate = case_dir.join(tail);
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
+    }
+    case_dir.join(spec)
 }
 
 fn materialize_from_git(

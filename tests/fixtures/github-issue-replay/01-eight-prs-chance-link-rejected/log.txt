@@ -1,0 +1,5 @@
+=================== short test summary info ===================
+FAILED tests/test_anemone.py::test_anemone_reads_salt - ConnectionRefusedError: [Errno 111] Connection refused
+FAILED tests/test_anemone.py::test_anemone_reads_light - ConnectionRefusedError: [Errno 111] Connection refused
+FAILED tests/test_anemone.py::test_anemone_reads_warmth - ConnectionRefusedError: [Errno 111] Connection refused
+=================== 3 failed, 8 passed ===================

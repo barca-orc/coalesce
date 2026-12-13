@@ -1,0 +1,27 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_species_list.py::test_every_species_is_listed",
+      "cause": "own_failure",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [
+        {
+          "pr": 41,
+          "file": "tidepool/species/urchin.py",
+          "why": "the test finds the file with a folder listing, not an import"
+        }
+      ],
+      "culprit_sets": [
+        [
+          41
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    41
+  ],
+  "land": [],
+  "retry": false,
+  "notes": "The failure message names urchin, and PR 41 is the only PR and the only one that adds that file."
+}

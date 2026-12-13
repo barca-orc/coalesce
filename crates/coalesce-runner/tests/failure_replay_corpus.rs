@@ -10,6 +10,11 @@ fn prod_replay_corpus_cases() -> PathBuf {
         .join("../../tests/fixtures/failure-replay-corpus/cases")
 }
 
+fn github_issue_replay_corpus() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/github-issue-replay")
+}
+
 #[test]
 fn twelve_blame_fixtures_match_answer_keys() {
     let report = replay_failure_corpus(&blame_fixtures_cases()).expect("replay");
@@ -32,6 +37,24 @@ fn twelve_blame_fixtures_match_answer_keys() {
         "no_fix cases must not reject: {:?}",
         no_fix_rows
     );
+}
+
+#[test]
+fn github_issues_replay_corpus_matches_answers() {
+    let report = replay_failure_corpus(&github_issue_replay_corpus()).expect("replay");
+    assert_eq!(report.cases_run, 11, "expected 11 GitHub issue replay cases");
+    assert_eq!(
+        report.failed,
+        0,
+        "mismatches: {:?}",
+        report
+            .results
+            .iter()
+            .filter(|r| !r.matches_answer)
+            .map(|r| (&r.id, &r.reject, &r.expected_reject))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(report.no_fix_violations, 0);
 }
 
 #[test]

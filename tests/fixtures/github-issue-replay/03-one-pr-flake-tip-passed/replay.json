@@ -1,0 +1,4 @@
+{
+  "no_fix": true,
+  "notes": "The PR touches nothing the failing tests import, and the errors are connection errors. One failed run against one passed run does not show that the PR is at fault. Run the batch again before rejecting."
+}

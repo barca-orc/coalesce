@@ -34,6 +34,10 @@ fn is_passed(status: &str) -> bool {
     matches!(status.to_lowercase().as_str(), "passed" | "success")
 }
 
+fn tip_unknown(status: &str) -> bool {
+  !status.is_empty() && !is_failed(status) && !is_passed(status)
+}
+
 /// Merge `observed_jobs.json` / `tip_jobs.json` into fixture observations.
 pub fn merge_job_observations(observed: &mut ObservedFailures, file: &JobObservationFile) {
     let mut develop = observed.develop_failed.clone();
@@ -97,7 +101,12 @@ pub fn solo_from_job_records(
         )
         .collect();
     for job in &file.jobs {
-        if is_failed(&job.batch) && is_passed(&job.tip) && !job.name.is_empty() {
+        if !is_failed(&job.batch) || job.name.is_empty() {
+            continue;
+        }
+        if is_passed(&job.tip) {
+            failures.push(canonical_batch_failure_id(&job.name, batch_failed));
+        } else if tip_unknown(&job.tip) {
             failures.push(canonical_batch_failure_id(&job.name, batch_failed));
         }
     }

@@ -1,0 +1,30 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_licence_line.py::test_every_file_has_the_licence_line",
+      "cause": "own_failure",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [
+        {
+          "pr": 63,
+          "file": "tidepool/whelk.py",
+          "why": "the test finds the file with a folder listing, not an import"
+        }
+      ],
+      "culprit_sets": [
+        [
+          63
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    63
+  ],
+  "land": [
+    61,
+    62
+  ],
+  "retry": false,
+  "notes": "The failure message names tidepool/whelk.py, which only PR 63 changes. PRs 61 and 62 are fine together."
+}

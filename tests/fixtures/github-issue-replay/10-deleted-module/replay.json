@@ -1,0 +1,4 @@
+{
+  "no_fix": false,
+  "notes": "The failing test imports tidepool.coral, and PR 96 deletes it."
+}

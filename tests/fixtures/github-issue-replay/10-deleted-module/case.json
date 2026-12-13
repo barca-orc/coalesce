@@ -1,0 +1,30 @@
+{
+  "id": "10-deleted-module",
+  "language": "python",
+  "summary": "One PR deletes a module that a test still imports.",
+  "arming_order": [
+    96
+  ],
+  "prs": [
+    {
+      "number": 96,
+      "title": "remove the unused coral helpers",
+      "changed_files": [
+        "tidepool/coral.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_reef.py"
+    ]
+  },
+  "materialize": {
+    "git_repo": "cases/10-deleted-module/repo",
+    "base_sha": "833745ba541c25c6294a6da175280c9b78d0e78a",
+    "pr_commits": {
+      "96": "aa35ab38e70e7b3830e6b2cae48da2924aaca73e"
+    }
+  }
+}

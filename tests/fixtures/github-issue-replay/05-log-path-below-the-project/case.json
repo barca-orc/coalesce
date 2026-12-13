@@ -1,0 +1,24 @@
+{
+  "id": "05-log-path-below-the-project",
+  "language": "python",
+  "summary": "One PR adds a function and a failing test for it, in a project folder of a larger repo. The job runs inside that folder, so the log names the test without the folder.",
+  "arming_order": [
+    51
+  ],
+  "prs": [
+    {
+      "number": 51,
+      "title": "count the pores of a sponge",
+      "changed_files": [
+        "apps/lagoon/lagoon/sponge.py",
+        "apps/lagoon/tests/test_sponge.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "apps/lagoon/tests/test_sponge.py::test_sponge_pores"
+    ]
+  }
+}

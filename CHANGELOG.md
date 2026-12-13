@@ -7,7 +7,8 @@
 - **Shadow:** reconcile host batch runs only when observed PR set exactly matches engine batch members; `merge_commit_prs` mode reads PR lists from batch-branch merge commits (run-id refs); journal `shadow_depot_run_scored` avoids reusing Depot runs.
 - **Depot:** retry transient HTTP failures on RPC (502/503/504/429).
 - **Replay trees:** drop `diff-tree -M` so rename lines parse correctly; apply full `base..head` commit range; import targets for deleted modules; pytest `[param]` node id matching for solo-on-tip jobs.
-- **Blame replay:** defer multi-PR rejects when some failures have no import link (target-red guard); infrastructure flakes from CI logs.
+- **Blame replay:** defer multi-PR rejects when some failures have no import link (target-red guard); infrastructure flakes from CI logs; log path/stem attribution; solo-on-tip without import only retries on flake; pytest `[param]` jobs; tip `skipped` treated as pending target confirmation for single-PR replay.
+- **Corpus:** `tests/fixtures/github-issue-replay` (11 cases from GitHub issues #1–#9), gated in CI via `github_issues_replay_corpus_matches_answers`.
 - Docs: `docs/audit-feedback-v0.0.10-full.md` (post-0.0.10 re-audit).
 
 ## 0.0.10 (2026-12-13)

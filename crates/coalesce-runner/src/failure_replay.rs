@@ -209,14 +209,16 @@ fn overlay_production_observation(
     let log_path = case_dir.join("log.txt");
     if log_path.is_file() || !overlay.jobs.is_empty() {
         let log_text = fs::read_to_string(&log_path).unwrap_or_default();
-        if log_suggests_infrastructure_flake(&log_text) {
-            case.observed.deterministic = Some(false);
+        if !log_text.is_empty() {
+            case.observed.log_excerpt = log_text.clone();
         }
         let observed = observed_from_depot_jobs(&overlay.jobs, &log_text);
         if !observed.batch_failed.is_empty() {
             case.observed.batch_failed = observed.batch_failed;
         }
-        if let Some(d) = observed.deterministic {
+        if log_suggests_infrastructure_flake(&log_text) {
+            case.observed.deterministic = Some(false);
+        } else if let Some(d) = observed.deterministic {
             case.observed.deterministic = Some(d);
         }
     }

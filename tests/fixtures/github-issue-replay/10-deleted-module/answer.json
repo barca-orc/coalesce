@@ -1,0 +1,23 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_reef.py",
+      "cause": "own_failure",
+      "implicated_by_imports": [
+        96
+      ],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          96
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    96
+  ],
+  "land": [],
+  "retry": false,
+  "notes": "The failing test imports tidepool.coral, and PR 96 deletes it."
+}

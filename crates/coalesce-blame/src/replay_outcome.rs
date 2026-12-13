@@ -51,6 +51,15 @@ fn reject_confirmed_for_failure(
         return true;
     }
     if analysis.is_some_and(|a| a.culprit_sets.iter().any(|set| set.contains(&reject_pr))) {
+        if cause == FailureCauseTag::PrPair && case.arming_order.len() > 1 {
+            let implicated = implicated_for_failure(blamed, failed);
+            if implicated.len() < 2
+                && !solo_lists_failure(case, reject_pr, failed)
+                && analysis.is_some_and(|a| a.class == FailureClass::Flake)
+            {
+                return false;
+            }
+        }
         return true;
     }
     if cause == FailureCauseTag::Unknown {
@@ -185,6 +194,20 @@ fn single_pr_batch_outcome(
 
     let pr_fails_alone = failures.iter().any(|f| solo_fails.contains(*f));
     if pr_fails_alone {
+        let import_linked = failures.iter().any(|f| {
+            implicated_for_failure(blamed, f).contains(&pr)
+        });
+        if !import_linked
+            && analyses.iter().any(|a| {
+                a.class == FailureClass::Flake || a.cause == FailureCauseTag::Flake
+            })
+        {
+            return Some(BatchOutcomeDecision {
+                reject: vec![],
+                land: vec![],
+                retry: true,
+            });
+        }
         return Some(BatchOutcomeDecision {
             reject: vec![pr],
             land: vec![],

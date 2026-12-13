@@ -1,0 +1,3 @@
+=================== short test summary info ===================
+FAILED tests/test_species_list.py::test_every_species_is_listed - AssertionError: species files not in LIST.txt: ['urchin']
+=================== 1 failed ===================

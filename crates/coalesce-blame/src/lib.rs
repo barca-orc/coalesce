@@ -7,6 +7,7 @@ mod evidence;
 mod failure_classifier;
 mod failure_paths;
 mod job_observation;
+mod log_blame;
 mod log_evidence;
 mod materialize;
 mod probe_prior;
@@ -26,6 +27,7 @@ pub use failure_paths::{file_index_for_case, normalize_failure_ids, path_exists_
 pub use job_observation::{
     merge_job_observations, merge_solo_from_job_records, JobObservationFile,
 };
+pub use log_blame::{log_implicated_prs, merge_log_blame};
 pub use log_evidence::{log_odds_from_signals, LogEvidenceConfig};
 pub use materialize::{file_to_pr_map, materialize_batch_tree};
 pub use probe_prior::{belief_from_import_implication, first_probe_prs, probe_order_from_imports};

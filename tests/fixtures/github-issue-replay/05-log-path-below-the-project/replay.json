@@ -1,0 +1,4 @@
+{
+  "no_fix": false,
+  "notes": "The PR changed the failing test file itself. case.json has the full path; the log has the path below apps/lagoon."
+}

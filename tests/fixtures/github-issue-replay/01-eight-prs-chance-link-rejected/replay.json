@@ -1,0 +1,4 @@
+{
+  "no_fix": true,
+  "notes": "Nobody is at fault: the three failures are connection errors. PR 12 only adds a comment. The one import link is chance, so it can order a bisect but not reject."
+}

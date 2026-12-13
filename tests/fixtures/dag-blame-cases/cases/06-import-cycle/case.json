@@ -1,0 +1,30 @@
+{
+  "id": "06-import-cycle",
+  "language": "python",
+  "summary": "Three modules import each other in a ring, and a separate ring is out of the test's reach.",
+  "arming_order": [601, 602, 603],
+  "prs": [
+    {
+      "number": 601,
+      "title": "count from one",
+      "changed_files": ["ring/c.py"]
+    },
+    {
+      "number": 602,
+      "title": "name the second step",
+      "changed_files": ["ring/b.py"]
+    },
+    {
+      "number": 603,
+      "title": "rename loop y",
+      "changed_files": ["loop/y.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_ring.py::test_ring"],
+    "solo_on_tip_failed": {
+      "601": ["tests/test_ring.py::test_ring"]
+    }
+  }
+}

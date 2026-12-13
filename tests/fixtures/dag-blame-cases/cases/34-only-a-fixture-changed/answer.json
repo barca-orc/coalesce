@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/billing/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [3401]
+      ]
+    }
+  ],
+  "reject": [3401],
+  "land": [3402, 3403],
+  "retry": false,
+  "dag": {
+    "breaker": [3401],
+    "eliminate": [3403],
+    "top_k": 1
+  },
+  "notes": "The test uses the fixture. It uses nothing 3402 added."
+}

@@ -1,0 +1,30 @@
+{
+  "id": "11-lock-file",
+  "language": "python",
+  "summary": "The breaker only bumps a version in the lock file.",
+  "arming_order": [1103, 1101, 1102],
+  "prs": [
+    {
+      "number": 1101,
+      "title": "update the locked packages",
+      "changed_files": ["requirements.lock"]
+    },
+    {
+      "number": 1102,
+      "title": "note the largest order we accept",
+      "changed_files": ["billing/total.py"]
+    },
+    {
+      "number": 1103,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "1101": ["tests/test_total.py::test_total"]
+    }
+  }
+}

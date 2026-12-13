@@ -1,0 +1,13 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+___________________________________________ test_header ____________________________________________
+tests/test_model.py:5: in test_header
+    assert header() == 'id,total'
+E   AssertionError: assert 'id,note,total' == 'id,total'
+E
+E     - id,total
+E     + id,note,total
+E     ?   +++++
+===================================== short test summary info ======================================
+FAILED tests/test_model.py::test_header - AssertionError: assert 'id,note,total' == 'id,total'
+1 failed

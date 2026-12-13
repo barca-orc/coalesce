@@ -1,0 +1,30 @@
+{
+  "id": "15-generated-module-missing-from-tree",
+  "language": "python",
+  "summary": "The test imports a module that a build step writes. The breaker changes the generator's input.",
+  "arming_order": [1501, 1502, 1503],
+  "prs": [
+    {
+      "number": 1501,
+      "title": "add a note field",
+      "changed_files": ["schema/fields.txt"]
+    },
+    {
+      "number": 1502,
+      "title": "name the model",
+      "changed_files": ["billing/model.py"]
+    },
+    {
+      "number": 1503,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_model.py::test_header"],
+    "solo_on_tip_failed": {
+      "1501": ["tests/test_model.py::test_header"]
+    }
+  }
+}

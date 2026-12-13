@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1101]
+      ]
+    }
+  ],
+  "reject": [1101],
+  "land": [1102, 1103],
+  "retry": false,
+  "dag": {
+    "breaker": [1101],
+    "eliminate": [1103],
+    "top_k": 2
+  },
+  "notes": "A lock file can change any test. It is never eliminated."
+}

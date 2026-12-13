@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "packages/app/tests/total.test.ts",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [3001]
+      ]
+    }
+  ],
+  "reject": [3001],
+  "land": [3002, 3003],
+  "retry": false,
+  "dag": {
+    "breaker": [3001],
+    "eliminate": [3003],
+    "top_k": 2
+  },
+  "notes": "@shop/rates resolves through the package.json files of the workspace."
+}

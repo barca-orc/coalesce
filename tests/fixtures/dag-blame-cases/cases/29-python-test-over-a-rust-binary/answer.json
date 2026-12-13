@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_tier.py::test_tier",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2901]
+      ]
+    }
+  ],
+  "reject": [2901],
+  "land": [2902, 2903],
+  "retry": false,
+  "dag": {
+    "breaker": [2901],
+    "eliminate": [2903],
+    "top_k": 2
+  },
+  "notes": "'mod limits;' is the last edge, in a second language."
+}

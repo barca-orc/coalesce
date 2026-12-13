@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_routes.py::test_routes",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2801]
+      ]
+    }
+  ],
+  "reject": [2801],
+  "land": [2802, 2803],
+  "retry": false,
+  "dag": {
+    "breaker": [2801],
+    "eliminate": [2803],
+    "top_k": 2
+  },
+  "notes": "The edge goes through a command line: test -> routes.py -> emit.ts -> routes.ts."
+}

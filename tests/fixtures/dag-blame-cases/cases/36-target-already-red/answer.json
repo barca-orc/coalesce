@@ -1,0 +1,17 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "develop_red",
+      "culprit_sets": []
+    }
+  ],
+  "reject": [],
+  "land": [1, 2, 3],
+  "retry": false,
+  "dag": {
+    "breaker": [],
+    "eliminate": [3601, 3602, 3603]
+  },
+  "notes": "Broken target: everyone is cleared and may land."
+}

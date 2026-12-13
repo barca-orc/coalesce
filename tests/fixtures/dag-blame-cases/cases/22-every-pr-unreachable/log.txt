@@ -1,0 +1,7 @@
+def test_spin():
+>       assert spin() < 0.5
+E       assert 0.7312 < 0.5
+E        +  where 0.7312 = spin()
+tests/test_timer.py:5: AssertionError
+FAILED tests/test_timer.py::test_spin - assert 0.7312 < 0.5
+1 failed

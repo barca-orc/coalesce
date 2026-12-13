@@ -1,0 +1,30 @@
+{
+  "id": "07-hub-harmless-narrow-breaker",
+  "language": "python",
+  "summary": "One PR touches a helper every module imports. The breaker touches one module, and only that module's test fails.",
+  "arming_order": [702, 703, 701],
+  "prs": [
+    {
+      "number": 701,
+      "title": "raise the fee",
+      "changed_files": ["billing/fees.py"]
+    },
+    {
+      "number": 702,
+      "title": "add a floor helper",
+      "changed_files": ["utils/common.py"]
+    },
+    {
+      "number": 703,
+      "title": "raise the shipping cost offset",
+      "changed_files": ["shipping/rates.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_fees.py::test_fees"],
+    "solo_on_tip_failed": {
+      "701": ["tests/test_fees.py::test_fees"]
+    }
+  }
+}

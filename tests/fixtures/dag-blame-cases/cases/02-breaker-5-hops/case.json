@@ -1,0 +1,30 @@
+{
+  "id": "02-breaker-5-hops",
+  "language": "python",
+  "summary": "The first PR changes the last link of a 5-module import chain.",
+  "arming_order": [203, 201, 202],
+  "prs": [
+    {
+      "number": 201,
+      "title": "start counting at one",
+      "changed_files": ["chain/step_05.py"]
+    },
+    {
+      "number": 202,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    },
+    {
+      "number": 203,
+      "title": "rename the weekly report",
+      "changed_files": ["reports/names.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_chain.py::test_chain"],
+    "solo_on_tip_failed": {
+      "201": ["tests/test_chain.py::test_chain"]
+    }
+  }
+}

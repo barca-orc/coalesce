@@ -1,0 +1,130 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+_____________________________________________ test_net _____________________________________________
+tests/test_net.py:5: in test_net
+    assert value() == 39
+           ^^^^^^^
+net/m_1_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_2_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_3_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_4_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_5_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_6_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_7_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_8_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_9_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_10_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_11_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_12_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_13_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_14_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_15_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_16_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_17_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_18_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_19_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_20_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_21_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_22_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_23_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_24_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_25_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_26_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_27_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_28_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_29_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_30_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_31_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_32_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_33_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_34_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_35_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_36_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_37_0.py:9: in value
+    return max(left(), right()) + 1
+               ^^^^^^
+net/m_38_0.py:9: in value
+    return max(left(), right()) + 1
+                       ^^^^^^^
+net/m_39_1.py:9: in value
+    return max(left(), right()) + 1
+                       ^^^^^^^
+net/m_40_2.py:5: in value
+    return START['low']
+           ^^^^^^^^^^^^
+E   KeyError: 'low'
+===================================== short test summary info ======================================
+FAILED tests/test_net.py::test_net - KeyError: 'low'
+1 failed

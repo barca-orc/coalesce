@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1001]
+      ]
+    }
+  ],
+  "reject": [1001],
+  "land": [1002, 1003],
+  "retry": false,
+  "dag": {
+    "breaker": [1001],
+    "eliminate": [1003],
+    "top_k": 1
+  },
+  "notes": "Count changed lines on reachable paths only: six against one."
+}

@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2701]
+      ]
+    }
+  ],
+  "reject": [2701],
+  "land": [2702, 2703],
+  "retry": false,
+  "dag": {
+    "breaker": [2701],
+    "eliminate": [2702, 2703],
+    "top_k": 1
+  },
+  "notes": "The whole range counts, not the head commit alone."
+}

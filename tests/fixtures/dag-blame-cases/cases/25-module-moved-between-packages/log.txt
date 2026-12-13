@@ -1,0 +1,22 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_count ____________________________________________
+tests/test_area.py:5: in test_count
+    assert count() == 2
+           ^^^^^^^
+pkg_a/area.py:5: in count
+    return len(sizes())
+               ^^^^^^^
+pkg_b/shapes.py:5: in sizes
+    return Path(__file__).with_name('sizes.txt').read_text().split()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+lib/python3.14/pathlib/__init__.py:787: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+lib/python3.14/pathlib/__init__.py:771: in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: 'pkg_b/sizes.txt'
+===================================== short test summary info ======================================
+FAILED tests/test_area.py::test_count - FileNotFoundError: [Errno 2] No such file or directory: '...
+1 failed

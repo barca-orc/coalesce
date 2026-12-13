@@ -1,0 +1,30 @@
+{
+  "id": "35-new-test-that-fails",
+  "language": "python",
+  "summary": "The breaker only adds a test, and the test is wrong.",
+  "arming_order": [3503, 3501, 3502],
+  "prs": [
+    {
+      "number": 3501,
+      "title": "test the zero total",
+      "changed_files": ["tests/test_zero.py"]
+    },
+    {
+      "number": 3502,
+      "title": "note the largest order we accept",
+      "changed_files": ["billing/total.py"]
+    },
+    {
+      "number": 3503,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_zero.py::test_zero"],
+    "solo_on_tip_failed": {
+      "3501": ["tests/test_zero.py::test_zero"]
+    }
+  }
+}

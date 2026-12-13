@@ -1,0 +1,30 @@
+{
+  "id": "25-module-moved-between-packages",
+  "language": "python",
+  "summary": "The breaker moves a module to another package and leaves a re-export behind, but not the data file beside it.",
+  "arming_order": [2502, 2503, 2501],
+  "prs": [
+    {
+      "number": 2501,
+      "title": "move shapes to pkg_b",
+      "changed_files": ["pkg_a/shapes.py", "pkg_b/shapes.py"]
+    },
+    {
+      "number": 2502,
+      "title": "name the area unit",
+      "changed_files": ["pkg_a/area.py"]
+    },
+    {
+      "number": 2503,
+      "title": "widen lines",
+      "changed_files": ["pkg_b/lines.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_area.py::test_count"],
+    "solo_on_tip_failed": {
+      "2501": ["tests/test_area.py::test_count"]
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_orders.py::test_add",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1401]
+      ]
+    }
+  ],
+  "reject": [1401],
+  "land": [1402, 1403],
+  "retry": false,
+  "dag": {
+    "breaker": [1401],
+    "eliminate": [1403],
+    "top_k": 2
+  },
+  "notes": "The code globs *.sql, and the new file is named nowhere."
+}

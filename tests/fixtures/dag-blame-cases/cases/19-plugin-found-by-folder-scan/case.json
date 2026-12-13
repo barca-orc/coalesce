@@ -1,0 +1,30 @@
+{
+  "id": "19-plugin-found-by-folder-scan",
+  "language": "python",
+  "summary": "The breaker only adds a new file, which a folder scan picks up and lets replace a built-in.",
+  "arming_order": [1902, 1903, 1901],
+  "prs": [
+    {
+      "number": 1901,
+      "title": "add a truncating rounder",
+      "changed_files": ["plugins/truncate.py"]
+    },
+    {
+      "number": 1902,
+      "title": "name the registry",
+      "changed_files": ["billing/registry.py"]
+    },
+    {
+      "number": 1903,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_registry.py::test_rounding"],
+    "solo_on_tip_failed": {
+      "1901": ["tests/test_registry.py::test_rounding"]
+    }
+  }
+}

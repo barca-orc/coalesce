@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_chain.py::test_chain",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [301]
+      ]
+    }
+  ],
+  "reject": [301],
+  "land": [302, 303],
+  "retry": false,
+  "dag": {
+    "breaker": [301],
+    "eliminate": [302, 303],
+    "top_k": 1
+  },
+  "notes": "Only a full closure finds it: the changed file is 20 imports away."
+}

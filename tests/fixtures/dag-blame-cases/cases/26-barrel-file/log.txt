@@ -1,0 +1,6 @@
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+150 !== 125
+
+    at TestContext.<anonymous> (tests/total.test.ts:6:10)
+FAILED tests/total.test.ts

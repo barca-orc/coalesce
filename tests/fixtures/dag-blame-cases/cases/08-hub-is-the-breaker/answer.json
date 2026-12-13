@@ -1,0 +1,34 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_cost.py::test_cost",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [801]
+      ]
+    },
+    {
+      "failed": "tests/test_count.py::test_count",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [801]
+      ]
+    },
+    {
+      "failed": "tests/test_fees.py::test_fees",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [801]
+      ]
+    }
+  ],
+  "reject": [801],
+  "land": [802, 803, 804],
+  "retry": false,
+  "dag": {
+    "breaker": [801],
+    "eliminate": [],
+    "top_k": 1
+  },
+  "notes": "801 is the only PR that reaches all three failures."
+}

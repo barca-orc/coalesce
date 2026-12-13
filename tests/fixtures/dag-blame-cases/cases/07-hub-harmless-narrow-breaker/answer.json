@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_fees.py::test_fees",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [701]
+      ]
+    }
+  ],
+  "reject": [701],
+  "land": [702, 703],
+  "retry": false,
+  "dag": {
+    "breaker": [701],
+    "eliminate": [703],
+    "top_k": 2
+  },
+  "notes": "The two other tests that reach the hub pass, which speaks against 702."
+}

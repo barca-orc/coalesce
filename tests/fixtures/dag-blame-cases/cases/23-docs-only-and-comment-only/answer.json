@@ -1,0 +1,21 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2301]
+      ]
+    }
+  ],
+  "reject": [2301],
+  "land": [2302, 2303],
+  "retry": false,
+  "dag": {
+    "breaker": [2301],
+    "eliminate": [2303],
+    "either": [2302],
+    "top_k": 1
+  },
+  "notes": "A comment-only diff may be eliminated or ranked last, but never above 2301."
+}

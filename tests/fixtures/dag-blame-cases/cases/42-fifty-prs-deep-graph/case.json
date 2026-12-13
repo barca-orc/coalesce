@@ -1,0 +1,372 @@
+{
+  "id": "42-fifty-prs-deep-graph",
+  "language": "python",
+  "summary": "Fifty PRs over 160 modules in 40 layers, where each module imports two of the next layer.",
+  "arming_order": [
+    4243,
+    4244,
+    4245,
+    4246,
+    4247,
+    4248,
+    4249,
+    4250,
+    4201,
+    4202,
+    4203,
+    4204,
+    4205,
+    4206,
+    4207,
+    4208,
+    4209,
+    4210,
+    4211,
+    4212,
+    4213,
+    4214,
+    4215,
+    4216,
+    4217,
+    4218,
+    4219,
+    4220,
+    4221,
+    4222,
+    4223,
+    4224,
+    4225,
+    4226,
+    4227,
+    4228,
+    4229,
+    4230,
+    4231,
+    4232,
+    4233,
+    4234,
+    4235,
+    4236,
+    4237,
+    4238,
+    4239,
+    4240,
+    4241,
+    4242
+  ],
+  "prs": [
+    {
+      "number": 4201,
+      "title": "note 1 in the net",
+      "changed_files": ["net/m_10_0.py"]
+    },
+    {
+      "number": 4202,
+      "title": "renumber user 1",
+      "changed_files": ["users/u_1.py"]
+    },
+    {
+      "number": 4203,
+      "title": "note 3 in the net",
+      "changed_files": ["net/m_11_1.py"]
+    },
+    {
+      "number": 4204,
+      "title": "renumber user 2",
+      "changed_files": ["users/u_2.py"]
+    },
+    {
+      "number": 4205,
+      "title": "note 5 in the net",
+      "changed_files": ["net/m_12_2.py"]
+    },
+    {
+      "number": 4206,
+      "title": "renumber user 3",
+      "changed_files": ["users/u_3.py"]
+    },
+    {
+      "number": 4207,
+      "title": "note 7 in the net",
+      "changed_files": ["net/m_13_3.py"]
+    },
+    {
+      "number": 4208,
+      "title": "renumber user 4",
+      "changed_files": ["users/u_4.py"]
+    },
+    {
+      "number": 4209,
+      "title": "note 9 in the net",
+      "changed_files": ["net/m_14_0.py"]
+    },
+    {
+      "number": 4210,
+      "title": "renumber user 5",
+      "changed_files": ["users/u_5.py"]
+    },
+    {
+      "number": 4211,
+      "title": "note 11 in the net",
+      "changed_files": ["net/m_15_1.py"]
+    },
+    {
+      "number": 4212,
+      "title": "renumber user 6",
+      "changed_files": ["users/u_6.py"]
+    },
+    {
+      "number": 4213,
+      "title": "note 13 in the net",
+      "changed_files": ["net/m_16_2.py"]
+    },
+    {
+      "number": 4214,
+      "title": "renumber user 7",
+      "changed_files": ["users/u_7.py"]
+    },
+    {
+      "number": 4215,
+      "title": "note 15 in the net",
+      "changed_files": ["net/m_17_3.py"]
+    },
+    {
+      "number": 4216,
+      "title": "renumber user 8",
+      "changed_files": ["users/u_8.py"]
+    },
+    {
+      "number": 4217,
+      "title": "rename the low key",
+      "changed_files": ["net/m_40_2.py"]
+    },
+    {
+      "number": 4218,
+      "title": "renumber user 9",
+      "changed_files": ["users/u_9.py"]
+    },
+    {
+      "number": 4219,
+      "title": "note 19 in the net",
+      "changed_files": ["net/m_19_1.py"]
+    },
+    {
+      "number": 4220,
+      "title": "renumber user 10",
+      "changed_files": ["users/u_10.py"]
+    },
+    {
+      "number": 4221,
+      "title": "note 21 in the net",
+      "changed_files": ["net/m_20_2.py"]
+    },
+    {
+      "number": 4222,
+      "title": "renumber user 11",
+      "changed_files": ["users/u_11.py"]
+    },
+    {
+      "number": 4223,
+      "title": "note 23 in the net",
+      "changed_files": ["net/m_21_3.py"]
+    },
+    {
+      "number": 4224,
+      "title": "renumber user 12",
+      "changed_files": ["users/u_12.py"]
+    },
+    {
+      "number": 4225,
+      "title": "note 25 in the net",
+      "changed_files": ["net/m_22_0.py"]
+    },
+    {
+      "number": 4226,
+      "title": "renumber user 13",
+      "changed_files": ["users/u_13.py"]
+    },
+    {
+      "number": 4227,
+      "title": "note 27 in the net",
+      "changed_files": ["net/m_23_1.py"]
+    },
+    {
+      "number": 4228,
+      "title": "renumber user 14",
+      "changed_files": ["users/u_14.py"]
+    },
+    {
+      "number": 4229,
+      "title": "note 29 in the net",
+      "changed_files": ["net/m_24_2.py"]
+    },
+    {
+      "number": 4230,
+      "title": "renumber user 15",
+      "changed_files": ["users/u_15.py"]
+    },
+    {
+      "number": 4231,
+      "title": "note 31 in the net",
+      "changed_files": ["net/m_25_3.py"]
+    },
+    {
+      "number": 4232,
+      "title": "renumber user 16",
+      "changed_files": ["users/u_16.py"]
+    },
+    {
+      "number": 4233,
+      "title": "note 33 in the net",
+      "changed_files": ["net/m_26_0.py"]
+    },
+    {
+      "number": 4234,
+      "title": "renumber user 17",
+      "changed_files": ["users/u_17.py"]
+    },
+    {
+      "number": 4235,
+      "title": "note 35 in the net",
+      "changed_files": ["net/m_27_1.py"]
+    },
+    {
+      "number": 4236,
+      "title": "renumber user 18",
+      "changed_files": ["users/u_18.py"]
+    },
+    {
+      "number": 4237,
+      "title": "note 37 in the net",
+      "changed_files": ["net/m_28_2.py"]
+    },
+    {
+      "number": 4238,
+      "title": "renumber user 19",
+      "changed_files": ["users/u_19.py"]
+    },
+    {
+      "number": 4239,
+      "title": "note 39 in the net",
+      "changed_files": ["net/m_29_3.py"]
+    },
+    {
+      "number": 4240,
+      "title": "renumber user 20",
+      "changed_files": ["users/u_20.py"]
+    },
+    {
+      "number": 4241,
+      "title": "note 41 in the net",
+      "changed_files": ["net/m_30_0.py"]
+    },
+    {
+      "number": 4242,
+      "title": "renumber user 21",
+      "changed_files": ["users/u_21.py"]
+    },
+    {
+      "number": 4243,
+      "title": "note 43 in the net",
+      "changed_files": ["net/m_31_1.py"]
+    },
+    {
+      "number": 4244,
+      "title": "renumber user 22",
+      "changed_files": ["users/u_22.py"]
+    },
+    {
+      "number": 4245,
+      "title": "note 45 in the net",
+      "changed_files": ["net/m_32_2.py"]
+    },
+    {
+      "number": 4246,
+      "title": "renumber user 23",
+      "changed_files": ["users/u_23.py"]
+    },
+    {
+      "number": 4247,
+      "title": "note 47 in the net",
+      "changed_files": ["net/m_33_3.py"]
+    },
+    {
+      "number": 4248,
+      "title": "renumber user 24",
+      "changed_files": ["users/u_24.py"]
+    },
+    {
+      "number": 4249,
+      "title": "note 49 in the net",
+      "changed_files": ["net/m_34_0.py"]
+    },
+    {
+      "number": 4250,
+      "title": "renumber user 25",
+      "changed_files": ["users/u_25.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_net.py::test_net"],
+    "solo_on_tip_failed": {
+      "4217": ["tests/test_net.py::test_net"]
+    }
+  },
+  "materialize": {
+    "git_repo": "repo",
+    "base_sha": "c1a1de973babf9b2da9a2bbbf0c958aa19a84307",
+    "pr_commits": {
+      "4201": "c3ba4662e00ea8ec8e43a01596ed001a38b2c097",
+      "4202": "124a09e9782fac804dc797b001d804a0c01b517e",
+      "4203": "6db60ba16eee74e930268a87baec76b55d07a5d2",
+      "4204": "75075fab8bc0032323f45ad84e6185203eb23a25",
+      "4205": "8eef8e357340c8c60a964685d8875ada48c33b0c",
+      "4206": "40bc5dab0116bc001dd0190a0136464370a540dd",
+      "4207": "d863e7ced4cf5c2b55aeb8263502a81e970b131e",
+      "4208": "be6a02cc2b8bc28de3990453719e2dcf8ecefe66",
+      "4209": "a523fbdb483659a3c84772471dea16bf1b610697",
+      "4210": "343a71a9a51595c6a5376b47e772250c7a25997f",
+      "4211": "6e6df310f5b77bc55bd6d6cf40b5a662f0025f87",
+      "4212": "8c0f7ace7fd3f1b62ca7ec7c808ba2c8ad4f94b3",
+      "4213": "e332e7f9cd796e5105d550830d4e492eb7818d94",
+      "4214": "ce677f06a8c5927e92abf301425ee9a1083bfd17",
+      "4215": "c47285e3ff6f116b6ae8988150ed38a455f615cb",
+      "4216": "34c0d41074fc32e2712152f7b5de1adf8d4e7a94",
+      "4217": "95c7913fad9047b98496a845de80eda6d51acd00",
+      "4218": "c24d0f5981f155d890bc1ea6d152d8dbbdae75ad",
+      "4219": "7aac7578dd287e6b7535256fee9510ee0161b1b8",
+      "4220": "893a11e4ca63cb7207c87334df6bd26307d2f64c",
+      "4221": "1ad397cb48bb73d488493e4cc9aae22ad772314d",
+      "4222": "0bda380a3f118147569cd1c1369fa19d31fea566",
+      "4223": "9f4a0097243eca421e2775801b8ce802b3a74f3e",
+      "4224": "bf56b4bd9cafacb1b16643ccc200b736fbebabd3",
+      "4225": "204ee5be91579c1c9443dc639a58b02a247340ab",
+      "4226": "842cb9c951e7ce1059d50593adf37fb5d8eb8e5a",
+      "4227": "10bbf024fb7d56d1676cbbd281eb82f4193345c1",
+      "4228": "3190e21a766c7abb7343c990c0b8d7cda6b36723",
+      "4229": "d24fedebe956041c1455f016ebdcb897ad68d64d",
+      "4230": "a4540312f5cf645975bcd184fb7849e327551e7e",
+      "4231": "2633afb09702a2d16a88d165d8da4a3b56188544",
+      "4232": "d273bf8654e84fa13095148261bd9bd93f578f82",
+      "4233": "374159b8cd8d6114b2cfe3c3b42d687e87c1fd05",
+      "4234": "0cb3410d04e258dae09d863f5ad30cc5d88a6779",
+      "4235": "0af2ceab93a6afc0eb4243603fe7f9de69e1a112",
+      "4236": "13092eb6ba861b69cfe0909209456e25e60eada0",
+      "4237": "1d1fa7e6ffe64984b4ceb9deb0ed95b573d985cc",
+      "4238": "b667b68605ff86a1046582e8a94bbd71980c7a5a",
+      "4239": "44a22aea91773c3cb49e8f5db87b86ffc12c9a7a",
+      "4240": "315abf58d82b4939e633550f2ec9018a67220065",
+      "4241": "a073499ac8372d1a9a5ca528ebd58d613dadecf0",
+      "4242": "0f2abfcac81946925e039fb2726a99de0cacbe3e",
+      "4243": "54a1b819b749e88e6445b447810d7552e9bcf016",
+      "4244": "c981ed2291eb838fcf66cae0188d9b428cd2a118",
+      "4245": "14a1427a063d57b7741fe6d47b0ebb87390199b7",
+      "4246": "65be81e1c6d0ca6886e3b24badd52722f1358207",
+      "4247": "2d958dae88a5b913294986fe5ea6f026633a18d5",
+      "4248": "193d5f3bbb4d96b962bceb0137f83b066f508381",
+      "4249": "fe43d96f8b874f4aab5a67d0eeec63aff696ee4b",
+      "4250": "799896d09366e32d602b23e37127f663f9a04ec2"
+    }
+  }
+}

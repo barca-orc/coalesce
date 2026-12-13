@@ -1,0 +1,30 @@
+{
+  "id": "16-data-file-read-at-run-time",
+  "language": "python",
+  "summary": "The breaker changes a CSV file that the code opens by path.",
+  "arming_order": [1602, 1603, 1601],
+  "prs": [
+    {
+      "number": 1601,
+      "title": "update the rates",
+      "changed_files": ["data/rates.csv"]
+    },
+    {
+      "number": 1602,
+      "title": "name the rate unit",
+      "changed_files": ["billing/rates.py"]
+    },
+    {
+      "number": 1603,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_rates.py::test_rate"],
+    "solo_on_tip_failed": {
+      "1601": ["tests/test_rates.py::test_rate"]
+    }
+  }
+}

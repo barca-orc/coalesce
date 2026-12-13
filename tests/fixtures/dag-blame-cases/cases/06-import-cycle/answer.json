@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_ring.py::test_ring",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [601]
+      ]
+    }
+  ],
+  "reject": [601],
+  "land": [602, 603],
+  "retry": false,
+  "dag": {
+    "breaker": [601],
+    "eliminate": [603],
+    "top_k": 2
+  },
+  "notes": "The walk must stop, and count each PR once."
+}

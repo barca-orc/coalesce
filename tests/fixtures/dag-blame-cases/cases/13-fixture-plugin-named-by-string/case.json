@@ -1,0 +1,30 @@
+{
+  "id": "13-fixture-plugin-named-by-string",
+  "language": "python",
+  "summary": "conftest.py loads a fixture module by name in pytest_plugins, not by import.",
+  "arming_order": [1302, 1303, 1301],
+  "prs": [
+    {
+      "number": 1301,
+      "title": "use a larger sample order",
+      "changed_files": ["support/orders.py"]
+    },
+    {
+      "number": 1302,
+      "title": "note the largest order we accept",
+      "changed_files": ["billing/total.py"]
+    },
+    {
+      "number": 1303,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "1301": ["tests/test_total.py::test_total"]
+    }
+  }
+}

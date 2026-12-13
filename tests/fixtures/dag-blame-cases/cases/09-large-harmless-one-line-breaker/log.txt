@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_cost _____________________________________________
+tests/test_cost.py:5: in test_cost
+    assert cost('none') == 5
+E   AssertionError: assert 6 == 5
+E    +  where 6 = cost('none')
+===================================== short test summary info ======================================
+FAILED tests/test_cost.py::test_cost - AssertionError: assert 6 == 5
+1 failed

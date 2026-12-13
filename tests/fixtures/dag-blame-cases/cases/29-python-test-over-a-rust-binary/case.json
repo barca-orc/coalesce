@@ -1,0 +1,30 @@
+{
+  "id": "29-python-test-over-a-rust-binary",
+  "language": "python",
+  "summary": "A Python test calls a small Rust program. The breaker changes one of its modules.",
+  "arming_order": [2903, 2901, 2902],
+  "prs": [
+    {
+      "number": 2901,
+      "title": "raise the gold limit",
+      "changed_files": ["crates/tier/src/limits.rs"]
+    },
+    {
+      "number": 2902,
+      "title": "note the default tier",
+      "changed_files": ["billing/native.py"]
+    },
+    {
+      "number": 2903,
+      "title": "keep audits longer",
+      "changed_files": ["crates/audit/src/lib.rs"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_tier.py::test_tier"],
+    "solo_on_tip_failed": {
+      "2901": ["tests/test_tier.py::test_tier"]
+    }
+  }
+}

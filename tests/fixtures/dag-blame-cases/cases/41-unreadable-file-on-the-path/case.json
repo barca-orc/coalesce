@@ -1,0 +1,30 @@
+{
+  "id": "41-unreadable-file-on-the-path",
+  "language": "python",
+  "summary": "A module between the test and the breaker is valid Python in Latin-1, not UTF-8.",
+  "arming_order": [4103, 4101, 4102],
+  "prs": [
+    {
+      "number": 4101,
+      "title": "raise the tax rate",
+      "changed_files": ["billing/rates.py"]
+    },
+    {
+      "number": 4102,
+      "title": "name the menu",
+      "changed_files": ["billing/menu.py"]
+    },
+    {
+      "number": 4103,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_menu.py::test_line"],
+    "solo_on_tip_failed": {
+      "4101": ["tests/test_menu.py::test_line"]
+    }
+  }
+}

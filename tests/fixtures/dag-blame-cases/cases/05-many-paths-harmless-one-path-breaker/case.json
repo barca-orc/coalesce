@@ -1,0 +1,30 @@
+{
+  "id": "05-many-paths-harmless-one-path-breaker",
+  "language": "python",
+  "summary": "The harmless PR is reachable by five paths, the breaker by one.",
+  "arming_order": [503, 501, 502],
+  "prs": [
+    {
+      "number": 501,
+      "title": "set the discount to five",
+      "changed_files": ["billing/discount.py"]
+    },
+    {
+      "number": 502,
+      "title": "add a three-decimal format",
+      "changed_files": ["utils/fmt.py"]
+    },
+    {
+      "number": 503,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_row.py::test_row"],
+    "solo_on_tip_failed": {
+      "501": ["tests/test_row.py::test_row"]
+    }
+  }
+}

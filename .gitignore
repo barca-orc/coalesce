@@ -14,3 +14,4 @@ node_modules/
 dist/
 config/coalesce.depot.json
 tests/fixtures/github-issue-replay/*/repo/
+tests/fixtures/dag-blame-cases/cases/*/repo/

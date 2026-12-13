@@ -1,0 +1,39 @@
+{
+  "id": "10-large-pr-one-reachable-line",
+  "language": "python",
+  "summary": "One PR adds 2,000 lines, of which one is in a file the test reaches. The breaker changes six reachable lines.",
+  "arming_order": [1002, 1003, 1001],
+  "prs": [
+    {
+      "number": 1001,
+      "title": "split the tax by band",
+      "changed_files": ["billing/rates.py"]
+    },
+    {
+      "number": 1002,
+      "title": "add the report archive",
+      "changed_files": ["billing/total.py", "reports/archive.py"]
+    },
+    {
+      "number": 1003,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "1001": ["tests/test_total.py::test_total"]
+    }
+  },
+  "materialize": {
+    "git_repo": "repo",
+    "base_sha": "b3c3f8ecba89fa2937380c672d736ce894ff195a",
+    "pr_commits": {
+      "1001": "1e24a79402432842ed80f3d5cf736a0946b6248e",
+      "1002": "39ac8537d4c5bad8190a999a3c3f5c465316814d",
+      "1003": "dd39a0807f5282e8c9394386b8744cfae18cccbb"
+    }
+  }
+}

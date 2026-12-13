@@ -1,0 +1,30 @@
+{
+  "id": "26-barrel-file",
+  "language": "typescript",
+  "summary": "The test imports an index file that only re-exports.",
+  "arming_order": [2603, 2601, 2602],
+  "prs": [
+    {
+      "number": 2601,
+      "title": "raise the tax rate",
+      "changed_files": ["src/rates.ts"]
+    },
+    {
+      "number": 2602,
+      "title": "note the largest order we accept",
+      "changed_files": ["src/total.ts"]
+    },
+    {
+      "number": 2603,
+      "title": "widen the report",
+      "changed_files": ["src/report.ts"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/total.test.ts"],
+    "solo_on_tip_failed": {
+      "2601": ["tests/total.test.ts"]
+    }
+  }
+}

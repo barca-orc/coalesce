@@ -1,0 +1,12 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_tier _____________________________________________
+tests/test_tier.py:5: in test_tier
+    assert tier(100) == 'gold'
+E   AssertionError: assert 'basic' == 'gold'
+E
+E     - gold
+E     + basic
+===================================== short test summary info ======================================
+FAILED tests/test_tier.py::test_tier - AssertionError: assert 'basic' == 'gold'
+1 failed

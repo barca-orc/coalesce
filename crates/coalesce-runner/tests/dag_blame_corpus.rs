@@ -63,11 +63,7 @@ fn analyse(tree: &Path, case_dir: &Path, case: &BatchBlameCase) -> Result<Analys
     if survivors.is_empty() {
         survivors = case.arming_order.iter().copied().collect();
     }
-    let mut scores: BTreeMap<u64, f64> = case
-        .arming_order
-        .iter()
-        .map(|pr| (*pr, 0.0))
-        .collect();
+    let mut scores: BTreeMap<u64, f64> = case.arming_order.iter().map(|pr| (*pr, 0.0)).collect();
     for d in &row.rank_details {
         scores.insert(d.pr, d.score);
     }

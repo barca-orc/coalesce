@@ -6,14 +6,14 @@ use coalesce_blame::{
     LogEvidenceConfig,
 };
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 fn fixtures_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/batch-blame-cases/cases")
 }
 
-fn load_case(case_dir: &PathBuf) -> BatchBlameCase {
+fn load_case(case_dir: &Path) -> BatchBlameCase {
     let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
     let mut case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
     case.base_fixture_files = base_fixture_files(case_dir);

@@ -537,6 +537,7 @@ mod tests {
         assert!(d.reject.is_empty() && d.land.is_empty());
     }
 
+    #[test]
     fn unknown_reject_requires_import_blame_not_inverse() {
         let case = BatchBlameCase {
             id: "two-pr".into(),

@@ -53,7 +53,8 @@ pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecis
         }
     }
 
-    let mut pending = Vec::new();
+    let mut latest: std::collections::HashMap<u32, PendingDecision> =
+        std::collections::HashMap::new();
     for (i, line) in lines.iter().enumerate() {
         if line.kind != "batch_outcome_decision" {
             continue;
@@ -74,13 +75,16 @@ pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecis
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
         };
-        pending.push(PendingDecision {
-            journal_index: i,
-            batch,
-            decision,
-        });
+        latest.insert(
+            batch.0,
+            PendingDecision {
+                journal_index: i,
+                batch,
+                decision,
+            },
+        );
     }
-    pending
+    latest.into_values().collect()
 }
 
 fn json_u64_vec(value: Option<&serde_json::Value>) -> Vec<u64> {
@@ -147,6 +151,23 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn pending_uses_latest_decision_per_batch() {
+        let lines = vec![
+            JournalLine {
+                kind: "batch_outcome_decision".into(),
+                detail: serde_json::json!({ "batch": 1, "reject": [9], "land": [], "retry": false }),
+            },
+            JournalLine {
+                kind: "batch_outcome_decision".into(),
+                detail: serde_json::json!({ "batch": 1, "reject": [4], "land": [], "retry": false }),
+            },
+        ];
+        let pending = pending_decisions_from_journal(&lines);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].decision.reject, vec![4]);
     }
 
     #[test]

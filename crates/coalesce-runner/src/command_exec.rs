@@ -765,7 +765,16 @@ pub async fn drain_command_queue(
             if let EngineEvent::BatchRevisionReady { batch, .. } = &event {
                 journal_batch_pr_heads(store, github, engine, *batch).await?;
             }
-            if let EngineEvent::BatchCiFailed { batch, reason, .. } = &event {
+            if let EngineEvent::BatchCiFailed {
+                batch,
+                reason,
+                kind,
+                ..
+            } = &event
+            {
+                if *kind == coalesce_engine::CiFailureKind::BrokenBase {
+                    continue;
+                }
                 if opts.failure_workspace.is_none() {
                     if let Some(fixture) = opts.failure_fixture {
                         let pipeline = run_failure_pipeline(fixture)?;

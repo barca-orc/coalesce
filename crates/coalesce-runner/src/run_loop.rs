@@ -12,7 +12,9 @@ use coalesce_connectors::ci_run_id_from_host;
 use coalesce_connectors::observed_from_depot_jobs;
 use coalesce_effects::{CiLogPort, CiRunId, CommandDispatcher, EffectsError};
 use coalesce_engine::reconcile::HostReconcileView;
-use coalesce_engine::{reconcile_to_events, Engine, EngineConfig, EngineEvent};
+use coalesce_engine::{
+    reconcile_to_events, CiFailureKind, Engine, EngineConfig, EngineEvent,
+};
 use std::path::Path;
 use thiserror::Error;
 
@@ -341,7 +343,22 @@ pub async fn run_tick(
         } else {
             event.clone()
         };
-        if let EngineEvent::BatchCiFailed { batch, reason, .. } = &event {
+        if let EngineEvent::BatchCiFailed {
+            batch,
+            reason,
+            kind,
+            ..
+        } = &event
+        {
+            if *kind == CiFailureKind::BrokenBase {
+                store.append_journal(&JournalLine {
+                    kind: "failure_observe_skipped".into(),
+                    detail: serde_json::json!({
+                        "batch": batch.0,
+                        "reason": "target branch red; no blame decision",
+                    }),
+                })?;
+            } else {
             match crate::failure_observe::record_failure_decision(
                 store,
                 host,
@@ -366,6 +383,7 @@ pub async fn run_tick(
                         }),
                     })?;
                 }
+            }
             }
         }
         let step = engine.step(event)?;

@@ -66,7 +66,7 @@ fn reject_confirmed_for_failure(
                 return false;
             }
         }
-        return true;
+        return solo_lists_failure(case, reject_pr, failed);
     }
     false
 }

@@ -11,7 +11,7 @@ if [[ ! -x "$BIN" ]]; then
 fi
 
 case "$MODE" in
-  live) ARGS=() ;;
+  live) ARGS=(--no-dry-run) ;;
   shadow) ARGS=(--shadow) ;;
   shadow_simulate) ARGS=(--shadow-simulate) ;;
   *) ARGS=(--dry-run) ;;

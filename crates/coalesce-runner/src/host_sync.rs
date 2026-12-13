@@ -54,9 +54,17 @@ pub async fn sync_host(
         None
     };
 
-    let snapshot = store
+    let mut snapshot = store
         .load_snapshot()
         .map_err(|e| HostSyncError::Connector(e.to_string()))?;
+    if let Some(max) = cfg.max_batch_size.filter(|&n| n > 0) {
+        if let Some(snap) = snapshot.as_mut() {
+            snap.config.max_batch_size = max;
+            store
+                .save_snapshot(snap)
+                .map_err(|e| HostSyncError::Connector(e.to_string()))?;
+        }
+    }
     let journal = store
         .read_journal()
         .map_err(|e| HostSyncError::Connector(e.to_string()))?;

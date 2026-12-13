@@ -29,6 +29,10 @@ fn is_failed(status: &str) -> bool {
     )
 }
 
+fn is_passed(status: &str) -> bool {
+    matches!(status.to_lowercase().as_str(), "passed" | "success")
+}
+
 /// Merge `observed_jobs.json` / `tip_jobs.json` into fixture observations.
 pub fn merge_job_observations(observed: &mut ObservedFailures, file: &JobObservationFile) {
     let mut develop = observed.develop_failed.clone();
@@ -70,12 +74,24 @@ pub fn solo_from_job_records(
     }
     let pr = arming_order[0];
     let mut failures = Vec::new();
+    let tip_red: std::collections::BTreeSet<String> = file
+        .tip_failed_tests
+        .iter()
+        .cloned()
+        .chain(
+            file.jobs
+                .iter()
+                .filter(|j| is_failed(&j.tip))
+                .map(|j| j.name.clone())
+                .filter(|n| !n.is_empty()),
+        )
+        .collect();
     for job in &file.jobs {
-        if is_failed(&job.batch) && !is_failed(&job.tip) && !job.name.is_empty() {
+        if is_failed(&job.batch) && is_passed(&job.tip) && !job.name.is_empty() {
             failures.push(job.name.clone());
         }
     }
-    failures.extend(file.tip_failed_tests.clone());
+    failures.retain(|f| !tip_red.contains(f));
     failures.sort();
     failures.dedup();
     if !failures.is_empty() {
@@ -87,6 +103,20 @@ pub fn solo_from_job_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_tip_does_not_count_as_passed_on_tip() {
+        let file = JobObservationFile {
+            jobs: vec![JobSignalRecord {
+                name: "tests/test_a.py::test_a".into(),
+                batch: "failed".into(),
+                tip: String::new(),
+            }],
+            tip_failed_tests: vec![],
+        };
+        let solo = solo_from_job_records(&file, &[101]);
+        assert!(solo.is_empty());
+    }
 
     #[test]
     fn both_failed_becomes_develop_red() {

@@ -246,18 +246,20 @@ impl GitHubClient {
     }
 
     pub async fn create_branch_ref(&self, ref_suffix: &str, sha: &str) -> Result<(), EffectsError> {
-        let _ = self.delete_branch_ref(ref_suffix).await;
         #[derive(Deserialize)]
         struct Created {}
-        let _created: Created = self
-            .post_json(
-                "/git/refs",
-                json!({
-                    "ref": format!("refs/heads/{ref_suffix}"),
-                    "sha": sha,
-                }),
-            )
-            .await?;
+        let body = json!({
+            "ref": format!("refs/heads/{ref_suffix}"),
+            "sha": sha,
+        });
+        for attempt in 0..2 {
+            let _ = self.delete_branch_ref(ref_suffix).await;
+            match self.post_json::<Created>("/git/refs", body.clone()).await {
+                Ok(_created) => return Ok(()),
+                Err(e) if attempt == 0 && e.to_string().contains("422") => continue,
+                Err(e) => return Err(e),
+            }
+        }
         Ok(())
     }
 

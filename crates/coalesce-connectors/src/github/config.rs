@@ -15,6 +15,9 @@ pub struct GitHubConfig {
     /// Prefix for speculative batch refs (e.g. `coalesce/batch-3`).
     #[serde(default = "default_batch_prefix")]
     pub batch_ref_prefix: String,
+    /// Override engine `max_batch_size` when set (sync-host persists into snapshot).
+    #[serde(default)]
+    pub max_batch_size: Option<usize>,
     /// When shadow-observing the legacy queue, match Depot runs on this ref prefix instead.
     #[serde(default)]
     pub observe_batch_ref_prefix: Option<String>,
@@ -63,6 +66,7 @@ impl GitHubConfig {
             armed_label: None,
             armed_auto_merge: false,
             batch_ref_prefix: default_batch_prefix(),
+            max_batch_size: None,
             observe_batch_ref_prefix: None,
             tested_status_context: default_tested_status_context(),
             disarm_auto_merge_on_evict: true,

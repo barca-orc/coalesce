@@ -103,14 +103,21 @@ impl CiLogPort for DepotConnector {
     async fn fetch_run_log(&self, run: &CiRunId) -> Result<RawCiLog, EffectsError> {
         let id = parse_ci_run_id(&run.0).ok_or_else(|| EffectsError::Ci("bad run id".into()))?;
         let status = self.client.run_status(id).await?;
-        let job = status
+        let failed_jobs: Vec<_> = status
             .workflows
             .iter()
             .flat_map(|w| w.jobs.iter())
-            .find(|j| j.status == "failed" || j.status == "finished")
-            .or_else(|| status.workflows.iter().flat_map(|w| w.jobs.iter()).next())
-            .ok_or_else(|| EffectsError::Ci("no jobs on Depot run".into()))?;
-        let text = self.client.job_attempt_logs(&job.job_id).await?;
+            .filter(|j| j.status == "failed")
+            .collect();
+        let text = if failed_jobs.is_empty() {
+            String::new()
+        } else {
+            let mut parts = Vec::new();
+            for job in failed_jobs {
+                parts.push(self.client.job_attempt_logs(&job.job_id).await?);
+            }
+            parts.join("\n")
+        };
         Ok(RawCiLog::from_text(text))
     }
 

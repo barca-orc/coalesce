@@ -149,6 +149,14 @@ pub fn reconcile_to_events(
         let Some(batch) = snap.batches.iter().find(|b| b.id == run.batch) else {
             continue;
         };
+        if !run.pull_requests.is_empty()
+            && !run
+                .pull_requests
+                .iter()
+                .all(|p| batch.pull_requests.contains(p))
+        {
+            continue;
+        }
         if let Some(rev) = &run.revision {
             let needs_revision = match &batch.status {
                 BatchStatus::Forming => true,

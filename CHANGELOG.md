@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.9 (2026-12-13)
+
+- **Blame replay:** tip job status must be explicitly `passed`/`success` for solo-on-tip; strip tip-red failures from solo lists; `Unknown` + import-only rejects require solo confirmation (pr-pair / invisible culprits unchanged).
+- **Runner:** apply only the latest `batch_outcome_decision` per batch; skip failure observe / fixture journal on `BrokenBase`; reconcile host suite only when observed PRs ⊆ engine batch (shadow cross-queue guard).
+- **Depot:** `fetch_run_log` concatenates all failed job logs (not first finished job).
+- **GitHub:** optional `max_batch_size` in config (sync-host writes snapshot); branch create retries after 422; `run-queue-local.sh live` passes `--no-dry-run`.
+
 ## 0.0.8 (2026-12-13)
 
 - **Tick survival:** parse `COALESCE_TREE_CONFLICT` inside `vcs:` errors; delete batch ref before recreate; defer 502/503/504/429/timeouts via `command_dispatch_deferred` / `ci_poll_deferred` instead of aborting the run loop.

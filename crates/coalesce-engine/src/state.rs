@@ -25,7 +25,23 @@ fn pytest_node_ids_equal(a: &str, b: &str) -> bool {
             node_id
         }
     }
-    a == b || pytest_base_id(a) == pytest_base_id(b)
+    if a == b {
+        return true;
+    }
+    let a_param = pytest_base_id(a).len() < a.len();
+    let b_param = pytest_base_id(b).len() < b.len();
+    if a_param && b_param {
+        return false;
+    }
+    if a_param != b_param {
+        return pytest_base_id(a) == pytest_base_id(b);
+    }
+    false
+}
+
+fn dedupe_pull_requests(prs: Vec<PullRequestId>) -> Vec<PullRequestId> {
+    let mut seen = HashSet::new();
+    prs.into_iter().filter(|p| seen.insert(*p)).collect()
 }
 
 /// Commands for the effect layer to execute after an engine step.
@@ -146,6 +162,9 @@ pub struct EngineSnapshot {
     /// PRs from a dispatched `LandTestedRevision` not yet `MergeSucceeded` (adapter A14).
     #[serde(default)]
     pub land_merge_pending: Vec<PullRequestId>,
+    /// Tree-conflict user messages already sent (one comment per PR per episode).
+    #[serde(default)]
+    pub tree_conflict_notified: HashSet<PullRequestId>,
     next_batch_id: u32,
 }
 
@@ -169,6 +188,7 @@ impl Default for EngineSnapshot {
             last_tested_target_revision: None,
             last_batch_test_revision: std::collections::BTreeMap::new(),
             land_merge_pending: Vec::new(),
+            tree_conflict_notified: HashSet::new(),
             next_batch_id: 0,
         }
     }
@@ -414,6 +434,7 @@ impl Engine {
                 "depends_on would create a cycle".into(),
             ));
         }
+        self.inner.tree_conflict_notified.remove(&pr);
         let status = if !prerequisites_met {
             QueueItemStatus::WaitingForPrerequisites
         } else {
@@ -2567,10 +2588,13 @@ impl Engine {
         if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == drop_pr) {
             item.status = QueueItemStatus::Pending;
         }
-        commands.push(EngineCommand::NotifyUser {
-            pr: drop_pr,
-            reason: "merge queue: removed from batch due to a tree conflict with another PR in the batch; re-queued".into(),
-        });
+        if !self.inner.tree_conflict_notified.contains(&drop_pr) {
+            self.inner.tree_conflict_notified.insert(drop_pr);
+            commands.push(EngineCommand::NotifyUser {
+                pr: drop_pr,
+                reason: "merge queue: removed from batch due to a tree conflict with another PR in the batch; re-queued".into(),
+            });
+        }
 
         if remaining.is_empty() {
             self.inner.batches.retain(|b| b.id != batch);
@@ -2710,6 +2734,7 @@ impl Engine {
         if !allowed || !self.inner.land_merge_pending.is_empty() {
             return;
         }
+        let pull_requests = dedupe_pull_requests(pull_requests);
         let base_revision = self.inner.target_head_revision.clone();
         {
             let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) else {

@@ -34,10 +34,6 @@ fn is_passed(status: &str) -> bool {
     matches!(status.to_lowercase().as_str(), "passed" | "success")
 }
 
-fn tip_unknown(status: &str) -> bool {
-    !status.is_empty() && !is_failed(status) && !is_passed(status)
-}
-
 /// Merge `observed_jobs.json` / `tip_jobs.json` into fixture observations.
 pub fn merge_job_observations(observed: &mut ObservedFailures, file: &JobObservationFile) {
     let mut develop = observed.develop_failed.clone();
@@ -101,11 +97,18 @@ pub fn solo_from_job_records(
         )
         .collect();
     for job in &file.jobs {
-        if !is_failed(&job.batch) || job.name.is_empty() {
+        if job.name.is_empty() {
             continue;
         }
-        if is_passed(&job.tip) || tip_unknown(&job.tip) {
-            failures.push(canonical_batch_failure_id(&job.name, batch_failed));
+        let canon = canonical_batch_failure_id(&job.name, batch_failed);
+        if !batch_failed
+            .iter()
+            .any(|f| pytest_node_ids_match(f, &canon))
+        {
+            continue;
+        }
+        if is_passed(&job.tip) {
+            failures.push(canon);
         }
     }
     failures.retain(|f| !tip_red.iter().any(|t| pytest_node_ids_match(t, f)));
@@ -122,6 +125,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tip_passed_lists_batch_only_failure() {
+        let file = JobObservationFile {
+            jobs: vec![JobSignalRecord {
+                name: "tests/test_probe.py::test_probe_salt".into(),
+                batch: "failed".into(),
+                tip: "passed".into(),
+            }],
+            tip_failed_tests: vec![],
+        };
+        let batch = vec!["tests/test_probe.py::test_probe_salt".into()];
+        let solo = solo_from_job_records(&file, &[31], &batch);
+        assert_eq!(
+            solo.get(&31).map(|v| v.as_slice()),
+            Some([("tests/test_probe.py::test_probe_salt".to_string())].as_slice())
+        );
+    }
+
+    #[test]
+    fn tip_failed_same_test_is_develop_red_not_solo() {
+        let file = JobObservationFile {
+            jobs: vec![JobSignalRecord {
+                name: "tests/test_a.py::test_a".into(),
+                batch: "failed".into(),
+                tip: "failed".into(),
+            }],
+            tip_failed_tests: vec![],
+        };
+        let solo = solo_from_job_records(&file, &[101], &[]);
+        assert!(solo.is_empty());
+    }
+
+    #[test]
     fn unknown_tip_does_not_count_as_passed_on_tip() {
         let file = JobObservationFile {
             jobs: vec![JobSignalRecord {
@@ -136,19 +171,12 @@ mod tests {
     }
 
     #[test]
-    fn solo_uses_batch_failed_param_ids() {
-        let file = JobObservationFile {
-            jobs: vec![JobSignalRecord {
-                name: "tests/test_limits.py::test_low_is_below_high".into(),
-                batch: "failed".into(),
-                tip: "passed".into(),
-            }],
-            tip_failed_tests: vec![],
-        };
+    fn canonical_batch_failure_id_matches_param_batch_failed() {
         let batch = vec!["tests/test_limits.py::test_low_is_below_high[brackish]".into()];
-        let solo = solo_from_job_records(&file, &[71], &batch);
-        let fs = solo.get(&71).expect("solo");
-        assert_eq!(fs, &batch);
+        assert_eq!(
+            canonical_batch_failure_id("tests/test_limits.py::test_low_is_below_high", &batch),
+            batch[0]
+        );
     }
 
     #[test]

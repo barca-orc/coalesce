@@ -1,6 +1,6 @@
 # Audit feedback vs `main` (0.0.11)
 
-Crosswalk for the sciemo unified audit (43 items at `13d3e75` / 0.0.10). **Do not** commit paths or content from `/Users/mukulram/.coalesce-private/failure-replay-corpus`. Public replay gate: `tests/fixtures/github-issue-replay` (11 anonymized cases, issues #1–#9, #10 tracking).
+Crosswalk for the sciemo unified audit (43 items at `13d3e75` / 0.0.10). Private failure-replay corpora stay out of this public repo; the replay gate is `tests/fixtures/github-issue-replay` (11 anonymized cases, issues #1–#9, #10 tracking).
 
 Release: **v0.0.12** (post-audit writer/infra). Prior: **v0.0.11** (`905d623`). See [CHANGELOG.md](../CHANGELOG.md).
 

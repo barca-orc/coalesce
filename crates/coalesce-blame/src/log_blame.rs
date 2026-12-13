@@ -23,20 +23,6 @@ fn quoted_path_tokens(log_text: &str) -> Vec<PathBuf> {
     out
 }
 
-fn stem_tokens_from_log(log_text: &str) -> BTreeSet<String> {
-    let mut stems = BTreeSet::new();
-    for path in quoted_path_tokens(log_text) {
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            stems.insert(stem.to_string());
-        }
-        let s = path.to_string_lossy();
-        if !s.contains('/') {
-            stems.insert(s.to_string());
-        }
-    }
-    stems
-}
-
 pub fn log_implicated_prs(log_text: &str, case: &BatchBlameCase) -> Vec<u64> {
     if log_text.is_empty() {
         return Vec::new();
@@ -50,26 +36,46 @@ pub fn log_implicated_prs(log_text: &str, case: &BatchBlameCase) -> Vec<u64> {
         }
     }
     for path in quoted_path_tokens(log_text) {
+        let lossy = path.to_string_lossy();
+        if !lossy.contains('/') {
+            continue;
+        }
         if let Some(pr) = owners.get(&path) {
             prs.insert(*pr);
         }
     }
-    let stems = stem_tokens_from_log(log_text);
-    for pr_meta in &case.prs {
-        for file in &pr_meta.changed_files {
-            if let Some(stem) = file.file_stem().and_then(|s| s.to_str()) {
-                if stems.contains(stem) {
-                    prs.insert(pr_meta.number);
+    if case.arming_order.len() == 1 {
+        let stems = stem_tokens_from_log(log_text);
+        for pr_meta in &case.prs {
+            for file in &pr_meta.changed_files {
+                if let Some(stem) = file.file_stem().and_then(|s| s.to_str()) {
+                    if stems.contains(stem) {
+                        prs.insert(pr_meta.number);
+                    }
                 }
-            }
-            if let Some(name) = file.file_name().and_then(|s| s.to_str()) {
-                if stems.contains(name) {
-                    prs.insert(pr_meta.number);
+                if let Some(name) = file.file_name().and_then(|s| s.to_str()) {
+                    if stems.contains(name) {
+                        prs.insert(pr_meta.number);
+                    }
                 }
             }
         }
     }
     prs.into_iter().collect()
+}
+
+fn stem_tokens_from_log(log_text: &str) -> BTreeSet<String> {
+    let mut stems = BTreeSet::new();
+    for path in quoted_path_tokens(log_text) {
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+            stems.insert(stem.to_string());
+        }
+        let s = path.to_string_lossy();
+        if !s.contains('/') {
+            stems.insert(s.to_string());
+        }
+    }
+    stems
 }
 
 pub fn merge_log_blame(

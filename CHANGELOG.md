@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.13 (2026-12-13)
+
+- **Blame:** solo-on-tip = batch failed and tip job passed (skipped/unknown no longer count as passed); pytest param ids match only when exactly one side has `[param]`; log stem blame limited to single-PR batches and slash paths in quotes; multi-PR reject requires culprit-set membership unless solo-on-tip confirms.
+- **Shadow:** `merge_commit_prs` / `prefix_and_sha` use merge-commit PR lists only (no run-id parsed as PR suffix); missing batch branch on GitHub returns empty PR list instead of crashing the tick.
+- **Writer:** one tree-conflict comment per PR (`tree_conflict_notified`); dedupe PRs at batch start; clear notify flag on re-enqueue.
+- **Fixture:** `08-one-pr-tip-unknown/tip_jobs.json` models post-tip-validation scoring.
+- **Docs:** remove private corpus home path from public audit crosswalk.
+
 ## 0.0.12 (2026-12-13)
 
 - **Writer:** skip landed/terminal PRs in merge stack and flake retries; tree-conflict re-queue posts `NotifyUser` (no disarm); land only armed PRs; dequeue when journaled PR head drifts before CI poll.

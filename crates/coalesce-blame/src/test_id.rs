@@ -13,4 +13,12 @@ mod tests {
             "tests/test_limits.py::test_low_is_below_high[brackish]"
         ));
     }
+
+    #[test]
+    fn distinct_params_do_not_match() {
+        assert!(!pytest_node_ids_match(
+            "tests/x.py::test_x[a]",
+            "tests/x.py::test_x[b]"
+        ));
+    }
 }

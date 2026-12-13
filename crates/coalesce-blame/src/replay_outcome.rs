@@ -3,15 +3,20 @@
 use crate::blame::BlameResult;
 use crate::case::BatchBlameCase;
 use crate::decision::{
-    decide_batch_outcome, BatchOutcomeDecision, FailureAnalysis, FailureCauseTag,
+    decide_batch_outcome, reject_from_culprit_set, BatchOutcomeDecision, FailureAnalysis,
+    FailureCauseTag,
 };
-use crate::evidence::{analyze_failure_from_evidence, implicated_for_failure};
+use crate::evidence::{analyze_failure_from_evidence, implicated_for_failure, leg_not_run_on_pr};
 use crate::failure_classifier::FailureClass;
 use crate::test_id::pytest_node_ids_match;
 use std::collections::BTreeSet;
 
 fn is_defer(d: &BatchOutcomeDecision) -> bool {
     d.reject.is_empty() && d.land.is_empty() && !d.retry
+}
+
+fn leg_not_run_implicates_pr(case: &BatchBlameCase, reject_pr: u64, failed: &str) -> bool {
+    leg_not_run_on_pr(case, failed) == Some(reject_pr)
 }
 
 fn solo_lists_failure(case: &BatchBlameCase, pr: u64, failed: &str) -> bool {
@@ -40,9 +45,20 @@ fn reject_confirmed_for_failure(
     if matches!(cause, FailureCauseTag::DevelopRed | FailureCauseTag::Flake) {
         return false;
     }
+    if case.arming_order.len() > 1 && !solo_lists_failure(case, reject_pr, failed) {
+        if analysis.is_some_and(|a| {
+            a.culprit_sets
+                .iter()
+                .any(|set| reject_from_culprit_set(set, &case.arming_order) == Some(reject_pr))
+        }) {
+            return true;
+        }
+        return cause == FailureCauseTag::LegNotRunOnPr
+            && leg_not_run_implicates_pr(case, reject_pr, failed);
+    }
     if cause == FailureCauseTag::LegNotRunOnPr {
         return solo_lists_failure(case, reject_pr, failed)
-            || analysis.is_some_and(|a| a.culprit_sets.iter().any(|set| set.contains(&reject_pr)));
+            || leg_not_run_implicates_pr(case, reject_pr, failed);
     }
     if solo_lists_failure(case, reject_pr, failed) {
         return true;
@@ -194,13 +210,9 @@ fn single_pr_batch_outcome(
 
     let pr_fails_alone = failures.iter().any(|f| solo_fails.contains(*f));
     if pr_fails_alone {
-        let import_linked = failures
+        if analyses
             .iter()
-            .any(|f| implicated_for_failure(blamed, f).contains(&pr));
-        if !import_linked
-            && analyses
-                .iter()
-                .any(|a| a.class == FailureClass::Flake || a.cause == FailureCauseTag::Flake)
+            .any(|a| a.class == FailureClass::Flake || a.cause == FailureCauseTag::Flake)
         {
             return Some(BatchOutcomeDecision {
                 reject: vec![],
@@ -241,7 +253,7 @@ fn single_pr_batch_outcome(
     if analyses.iter().any(|a| a.class == FailureClass::Flake) {
         return Some(BatchOutcomeDecision {
             reject: vec![],
-            land: case.arming_order.clone(),
+            land: vec![],
             retry: true,
         });
     }

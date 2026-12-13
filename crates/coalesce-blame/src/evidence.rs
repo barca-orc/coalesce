@@ -30,7 +30,7 @@ fn solo_on_tip_lists_failure(case: &BatchBlameCase, pr: u64, failed: &str) -> bo
         .is_some_and(|f| f.iter().any(|x| pytest_node_ids_match(x, failed)))
 }
 
-fn leg_not_run_on_pr(case: &BatchBlameCase, failed: &str) -> Option<u64> {
+pub(crate) fn leg_not_run_on_pr(case: &BatchBlameCase, failed: &str) -> Option<u64> {
     let pr = solo_tip_pr_for_signal(case, failed)?;
     let pr_legs = case.observed.legs_run_on_pr.get(&pr)?;
     let failed_leg = case.observed.legs.iter().find_map(|(name, glob)| {

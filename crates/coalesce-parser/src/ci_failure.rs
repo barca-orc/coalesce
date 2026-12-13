@@ -20,9 +20,20 @@ pub enum FailureKind {
 }
 
 /// Canonical `batch_failed` key used in fixtures and live observation.
-/// Pytest node ids match when equal or when only one side has a `[param]` suffix.
+/// Pytest node ids match when equal, or when exactly one side has a `[param]` suffix.
 pub fn pytest_node_ids_match(a: &str, b: &str) -> bool {
-    a == b || pytest_base_id(a) == pytest_base_id(b)
+    if a == b {
+        return true;
+    }
+    let a_param = pytest_base_id(a).len() < a.len();
+    let b_param = pytest_base_id(b).len() < b.len();
+    if a_param && b_param {
+        return false;
+    }
+    if a_param != b_param {
+        return pytest_base_id(a) == pytest_base_id(b);
+    }
+    false
 }
 
 pub fn pytest_base_id(node_id: &str) -> &str {

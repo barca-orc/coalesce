@@ -310,17 +310,25 @@ pub async fn depot_batch_runs_for_snapshot(
                 &listed.runs,
                 scored_run_ids,
             ) {
-                if let Some(observed) = parse_prs_from_batch_ref(&row.r#ref, batch_ref_prefix) {
-                    pull_requests = observed;
-                } else if matches!(
-                    ref_mode,
-                    ObserveBatchRefMode::MergeCommitPrs | ObserveBatchRefMode::PrefixAndSha
-                ) {
-                    let from_branch = github.pull_requests_on_branch_ref(&row.r#ref).await?;
-                    if !from_branch.is_empty() {
-                        pull_requests = from_branch;
-                        observe_external_prs = true;
+                match ref_mode {
+                    ObserveBatchRefMode::PrSuffix => {
+                        if let Some(observed) =
+                            parse_prs_from_batch_ref(&row.r#ref, batch_ref_prefix)
+                        {
+                            pull_requests = observed;
+                        }
                     }
+                    ObserveBatchRefMode::MergeCommitPrs | ObserveBatchRefMode::PrefixAndSha => {
+                        if let Ok(from_branch) =
+                            github.pull_requests_on_branch_ref(&row.r#ref).await
+                        {
+                            if !from_branch.is_empty() {
+                                pull_requests = from_branch;
+                                observe_external_prs = true;
+                            }
+                        }
+                    }
+                    ObserveBatchRefMode::ExactBatchId => {}
                 }
             }
         }

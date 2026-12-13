@@ -44,7 +44,7 @@ pub struct BatchOutcomeDecision {
 }
 
 /// Among a culprit set, reject the PR armed **last** (pair rule in fixture keys).
-fn reject_from_culprit_set(culprits: &[u64], arming_order: &[u64]) -> Option<u64> {
+pub(crate) fn reject_from_culprit_set(culprits: &[u64], arming_order: &[u64]) -> Option<u64> {
     culprits
         .iter()
         .max_by_key(|p| arming_order.iter().position(|x| x == *p).unwrap_or(0))

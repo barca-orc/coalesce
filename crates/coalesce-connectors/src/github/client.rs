@@ -531,7 +531,11 @@ impl GitHubClient {
             message: String,
         }
         let path = format!("/commits?sha={sha}&per_page=50");
-        let rows: Vec<CommitRow> = self.get_json(&path).await?;
+        let rows: Vec<CommitRow> = match self.get_json(&path).await {
+            Ok(rows) => rows,
+            Err(EffectsError::Vcs(msg)) if msg.contains("404") => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
         let mut prs = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for row in rows.iter().rev() {

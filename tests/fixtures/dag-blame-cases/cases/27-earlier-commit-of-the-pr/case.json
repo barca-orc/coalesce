@@ -1,0 +1,39 @@
+{
+  "id": "27-earlier-commit-of-the-pr",
+  "language": "python",
+  "summary": "The breaker has two commits. The first changes the tax rate and the last only edits the README.",
+  "arming_order": [2701, 2702, 2703],
+  "prs": [
+    {
+      "number": 2701,
+      "title": "raise the tax rate",
+      "changed_files": ["README.txt", "billing/rates.py"]
+    },
+    {
+      "number": 2702,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    },
+    {
+      "number": 2703,
+      "title": "rename the weekly report",
+      "changed_files": ["reports/names.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "2701": ["tests/test_total.py::test_total"]
+    }
+  },
+  "materialize": {
+    "git_repo": "repo",
+    "base_sha": "6c5a4a62376791523c37749ca075c6a949913c34",
+    "pr_commits": {
+      "2701": "bed9b8ab8b72bf5465c23ae45d17a45ea11e8b48",
+      "2702": "26f0de952638ba35558dd6655d7f942e378762de",
+      "2703": "6cbd6376f56bf73385f9a17aac966bbdad6b403d"
+    }
+  }
+}

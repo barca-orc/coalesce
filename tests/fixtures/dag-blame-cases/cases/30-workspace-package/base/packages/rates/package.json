@@ -1,0 +1,1 @@
+{ "name": "@shop/rates", "type": "module", "exports": "./src/index.ts" }

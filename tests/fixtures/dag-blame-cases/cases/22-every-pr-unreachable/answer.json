@@ -1,0 +1,17 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_timer.py::test_spin",
+      "cause": "flake",
+      "culprit_sets": []
+    }
+  ],
+  "reject": [],
+  "land": [1, 2, 3],
+  "retry": true,
+  "dag": {
+    "breaker": [],
+    "eliminate": [2201, 2202, 2203]
+  },
+  "notes": "The answer is a flake or a broken target. Retry, and reject nobody. The failure is given and does not reproduce."
+}

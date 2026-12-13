@@ -78,6 +78,7 @@ fn stem_tokens_from_log(log_text: &str) -> BTreeSet<String> {
     stems
 }
 
+/// Prefer [`crate::blame::apply_log_to_blame_ranks`] when a workspace is available (re-ranks).
 pub fn merge_log_blame(
     blamed: &mut [crate::blame::BlameResult],
     case: &BatchBlameCase,
@@ -88,9 +89,11 @@ pub fn merge_log_blame(
         return;
     }
     for row in blamed.iter_mut() {
-        let mut set: BTreeSet<u64> = row.implicated_prs.iter().copied().collect();
-        set.extend(log_prs.iter().copied());
-        row.implicated_prs = set.into_iter().collect();
+        if !row.implicated_prs.contains(&log_prs[0]) {
+            row.implicated_prs.extend(log_prs.iter().copied());
+            row.implicated_prs.sort();
+            row.implicated_prs.dedup();
+        }
     }
 }
 
@@ -114,6 +117,7 @@ mod tests {
             }],
             observed: ObservedFailures::default(),
             materialize: Default::default(),
+            base_fixture_files: Default::default(),
         };
         let prs = log_implicated_prs(log, &case);
         assert_eq!(prs, vec![63]);

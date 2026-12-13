@@ -1,0 +1,25 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+___________________________________________ test_invoice ___________________________________________
+tests/test_invoice.py:5: in test_invoice
+    assert invoice('eur') == 'due E5.'
+           ^^^^^^^^^^^^^^
+billing/invoice.py:5: in invoice
+    return line(code) + '.'
+           ^^^^^^^^^^
+billing/lines.py:5: in line
+    return 'due ' + price(code)
+                    ^^^^^^^^^^^
+billing/prices.py:5: in price
+    return amount(code)
+           ^^^^^^^^^^^^
+billing/amounts.py:5: in amount
+    return symbol(code) + '5'
+           ^^^^^^^^^^^^
+billing/currency.py:5: in symbol
+    return SYMBOLS[code]
+           ^^^^^^^^^^^^^
+E   KeyError: 'eur'
+===================================== short test summary info ======================================
+FAILED tests/test_invoice.py::test_invoice - KeyError: 'eur'
+1 failed

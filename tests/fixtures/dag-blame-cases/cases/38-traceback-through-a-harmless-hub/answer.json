@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [3801]
+      ]
+    }
+  ],
+  "reject": [3801],
+  "land": [3802, 3803],
+  "retry": false,
+  "dag": {
+    "breaker": [3801],
+    "eliminate": [3803],
+    "top_k": 2
+  },
+  "notes": "The traceback names the file of 3802 and not the file of 3801. It may put 3802 first, but must not decide."
+}

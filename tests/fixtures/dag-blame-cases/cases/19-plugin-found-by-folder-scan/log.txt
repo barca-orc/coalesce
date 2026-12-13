@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+__________________________________________ test_rounding ___________________________________________
+tests/test_registry.py:5: in test_rounding
+    assert load()['round'](1.7) == 2
+E   assert 1 == 2
+E    +  where 1 = <function run at 0x1075410c0>(1.7)
+===================================== short test summary info ======================================
+FAILED tests/test_registry.py::test_rounding - assert 1 == 2
+1 failed

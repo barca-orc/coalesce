@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_row.py::test_row",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [501]
+      ]
+    }
+  ],
+  "reject": [501],
+  "land": [502, 503],
+  "retry": false,
+  "dag": {
+    "breaker": [501],
+    "eliminate": [503],
+    "top_k": 2
+  },
+  "notes": "Many paths may put 502 first. 501 must stay right behind it."
+}

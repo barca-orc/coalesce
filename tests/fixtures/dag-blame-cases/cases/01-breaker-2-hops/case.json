@@ -1,0 +1,30 @@
+{
+  "id": "01-breaker-2-hops",
+  "language": "python",
+  "summary": "The failing test imports a module that imports the one the first PR changed.",
+  "arming_order": [102, 103, 101],
+  "prs": [
+    {
+      "number": 101,
+      "title": "raise the tax rate",
+      "changed_files": ["billing/rates.py"]
+    },
+    {
+      "number": 102,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    },
+    {
+      "number": 103,
+      "title": "rename the weekly report",
+      "changed_files": ["reports/names.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "101": ["tests/test_total.py::test_total"]
+    }
+  }
+}

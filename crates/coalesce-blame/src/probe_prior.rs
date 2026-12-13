@@ -7,16 +7,17 @@ use coalesce_attribution::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Queue suspects with import-implicated PRs first (stable), so the first bisect
-/// concentrates on the failure neighborhood before unrelated batchmates.
+/// Queue suspects with graph-reachable PRs first (stable), so bisect probes the
+/// dependency neighborhood before unrelated batchmates. Reachability does not justify reject.
 pub fn probe_order_from_imports(arming_order: &[u64], import_implicated: &[u64]) -> Vec<u64> {
     let implicated: BTreeSet<_> = import_implicated.iter().copied().collect();
     let mut ordered = Vec::with_capacity(arming_order.len());
+    // `import_implicated` is graph rank order (highest score first).
     ordered.extend(
-        arming_order
+        import_implicated
             .iter()
             .copied()
-            .filter(|p| implicated.contains(p)),
+            .filter(|p| arming_order.contains(p)),
     );
     ordered.extend(
         arming_order

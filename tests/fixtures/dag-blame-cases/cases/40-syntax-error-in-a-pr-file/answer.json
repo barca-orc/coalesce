@@ -1,0 +1,21 @@
+{
+  "failures": [
+    {
+      "failed": "tests/total.test.ts",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [4001]
+      ]
+    }
+  ],
+  "reject": [4001],
+  "land": [4002, 4003],
+  "retry": false,
+  "dag": {
+    "breaker": [4001],
+    "eliminate": [],
+    "either": [4003],
+    "top_k": 1
+  },
+  "notes": "A file that does not parse puts its PR first. It must not stop the analysis of the others. Nobody knows what the broken file imports, so 4003 may stay."
+}

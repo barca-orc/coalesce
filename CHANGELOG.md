@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.14 (2026-12-13)
+
+- **Blame / graph:** transitive import closure drives PR elimination (unreachable static suspects dropped); hand-weighted suspect ranking with per-PR score reasons for bisect probe order; unmodeled paths (locks, CI config, migrations) and off-graph doc/manifest/shard edits stay suspects; replay reports breaker rank (top-1/top-3/mean), expected isolation vs halving runs, and eliminated-true-breaker count.
+- **Replay:** lone graph survivor and pr-pair culprit sets may reject without solo when consistent with evidence; multi-PR batch defers when some failures lack PR linkage (target-red guard).
+- **Pipeline:** journal `graph_suspect_rank` lines; `FailurePipelineResult` carries blame rows for metrics.
+- **Replay:** `--answer-key` for external answer directories; `replay.json` `confidence` and `accept_either_reject`; infra log strings no longer flake when both attempts failed; order-dependent target-red + tests-only PRs defer reject; `sanitize_batch_outcome` keeps reject/land/retry disjoint.
+- **DAG blame corpus:** 42-case `tests/fixtures/dag-blame-cases` harness (`dag_blame_corpus`); `analyse()` uses graph elimination/rank; `known-failures.json` gates CI while scores improve (top-1 breaker rank on graph-path cases).
+
 ## 0.0.13 (2026-12-13)
 
 - **Blame:** solo-on-tip = batch failed and tip job passed (skipped/unknown no longer count as passed); pytest param ids match only when exactly one side has `[param]`; log stem blame limited to single-PR batches and slash paths in quotes; multi-PR reject requires culprit-set membership unless solo-on-tip confirms.

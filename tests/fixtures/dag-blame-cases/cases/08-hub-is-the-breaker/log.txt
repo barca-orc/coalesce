@@ -1,0 +1,22 @@
+FFF                                                                                          [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_cost _____________________________________________
+tests/test_cost.py:5: in test_cost
+    assert cost(5) == 8
+E   assert 13 == 8
+E    +  where 13 = cost(5)
+____________________________________________ test_count ____________________________________________
+tests/test_count.py:5: in test_count
+    assert count(5) == 7
+E   assert 12 == 7
+E    +  where 12 = count(5)
+____________________________________________ test_fees _____________________________________________
+tests/test_fees.py:5: in test_fees
+    assert fees(5) == 6
+E   assert 11 == 6
+E    +  where 11 = fees(5)
+===================================== short test summary info ======================================
+FAILED tests/test_cost.py::test_cost - assert 13 == 8
+FAILED tests/test_count.py::test_count - assert 12 == 7
+FAILED tests/test_fees.py::test_fees - assert 11 == 6
+3 failed

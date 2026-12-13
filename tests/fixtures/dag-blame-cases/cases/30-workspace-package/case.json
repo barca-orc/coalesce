@@ -1,0 +1,30 @@
+{
+  "id": "30-workspace-package",
+  "language": "typescript",
+  "summary": "The app imports a sibling package by its package name, not by path.",
+  "arming_order": [3001, 3002, 3003],
+  "prs": [
+    {
+      "number": 3001,
+      "title": "raise the tax rate",
+      "changed_files": ["packages/rates/src/index.ts"]
+    },
+    {
+      "number": 3002,
+      "title": "note the largest order we accept",
+      "changed_files": ["packages/app/src/total.ts"]
+    },
+    {
+      "number": 3003,
+      "title": "use green",
+      "changed_files": ["packages/theme/src/index.ts"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["packages/app/tests/total.test.ts"],
+    "solo_on_tip_failed": {
+      "3001": ["packages/app/tests/total.test.ts"]
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_helper.py",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2401]
+      ]
+    }
+  ],
+  "reject": [2401],
+  "land": [2402, 2403],
+  "retry": false,
+  "dag": {
+    "breaker": [2401],
+    "eliminate": [2403],
+    "top_k": 1
+  },
+  "notes": "The batch tree no longer holds the deleted file. The edge to it exists only on the target."
+}

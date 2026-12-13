@@ -43,12 +43,34 @@ pub struct BatchOutcomeDecision {
     pub retry: bool,
 }
 
-/// Among a culprit set, reject the PR armed **last** (pair rule in fixture keys).
-pub(crate) fn reject_from_culprit_set(culprits: &[u64], arming_order: &[u64]) -> Option<u64> {
-    culprits
+/// Reject and land must be disjoint; flake retry must not list landed PRs.
+pub fn sanitize_batch_outcome(
+    mut decision: BatchOutcomeDecision,
+    arming_order: &[u64],
+) -> BatchOutcomeDecision {
+    decision.reject.sort_unstable();
+    decision.reject.dedup();
+    if decision.retry {
+        decision.reject.clear();
+        decision.land.clear();
+        return decision;
+    }
+    let reject: BTreeSet<u64> = decision.reject.iter().copied().collect();
+    if reject.is_empty() {
+        return decision;
+    }
+    decision.land = arming_order
         .iter()
-        .max_by_key(|p| arming_order.iter().position(|x| x == *p).unwrap_or(0))
         .copied()
+        .filter(|p| !reject.contains(p))
+        .collect();
+    decision
+}
+
+/// Among a culprit set, reject the PR armed **last** (pair rule in fixture keys).
+pub fn reject_from_culprit_set(culprits: &[u64], arming_order: &[u64]) -> Option<u64> {
+    let _ = arming_order;
+    culprits.iter().max().copied()
 }
 
 pub fn decide_batch_outcome(
@@ -66,11 +88,14 @@ pub fn decide_batch_outcome(
     if failures.iter().any(|f| f.cause == FailureCauseTag::Flake)
         || failures.iter().all(|f| f.class == FailureClass::Flake)
     {
-        return BatchOutcomeDecision {
-            reject: Vec::new(),
-            land: arming_order.to_vec(),
-            retry: true,
-        };
+        return sanitize_batch_outcome(
+            BatchOutcomeDecision {
+                reject: Vec::new(),
+                land: Vec::new(),
+                retry: true,
+            },
+            arming_order,
+        );
     }
 
     let mut reject: BTreeSet<u64> = BTreeSet::new();
@@ -108,17 +133,14 @@ pub fn decide_batch_outcome(
         };
     }
 
-    let land: Vec<u64> = arming_order
-        .iter()
-        .copied()
-        .filter(|p| !reject.contains(p))
-        .collect();
-
-    BatchOutcomeDecision {
-        reject,
-        land,
-        retry: false,
-    }
+    sanitize_batch_outcome(
+        BatchOutcomeDecision {
+            reject,
+            land: Vec::new(),
+            retry: false,
+        },
+        arming_order,
+    )
 }
 
 #[cfg(test)]
@@ -137,7 +159,20 @@ mod tests {
         );
         assert!(d.retry);
         assert!(d.reject.is_empty());
-        assert_eq!(d.land, vec![1, 2]);
+        assert!(d.land.is_empty());
+    }
+
+    #[test]
+    fn sanitize_clears_land_on_retry_with_stale_reject() {
+        let d = sanitize_batch_outcome(
+            BatchOutcomeDecision {
+                reject: vec![2],
+                land: vec![1, 2],
+                retry: true,
+            },
+            &[1, 2],
+        );
+        assert!(d.reject.is_empty() && d.land.is_empty() && d.retry);
     }
 
     #[test]

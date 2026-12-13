@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_total ____________________________________________
+tests/test_total.py:5: in test_total
+    assert total(order) == 2
+E   AssertionError: assert 11 == 2
+E    +  where 11 = total({'net': 10})
+===================================== short test summary info ======================================
+FAILED tests/test_total.py::test_total - AssertionError: assert 11 == 2
+1 failed

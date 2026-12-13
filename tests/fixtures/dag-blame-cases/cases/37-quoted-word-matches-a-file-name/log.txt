@@ -1,0 +1,12 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_first ____________________________________________
+tests/test_menu.py:5: in test_first
+    assert first() == 'stock'
+E   AssertionError: assert 'inventory' == 'stock'
+E
+E     - stock
+E     + inventory
+===================================== short test summary info ======================================
+FAILED tests/test_menu.py::test_first - AssertionError: assert 'inventory' == 'stock'
+1 failed

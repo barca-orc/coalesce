@@ -77,6 +77,9 @@ enum Commands {
         /// Run historical failure fixtures: pipeline vs `answer.json` (checklist C13).
         #[arg(long)]
         failure_corpus: Option<PathBuf>,
+        /// Directory of per-case `answer.json` overrides (case folder names match corpus).
+        #[arg(long, value_name = "DIR")]
+        answer_key: Option<PathBuf>,
         /// `json` (default) or `markdown` for journal scoreboard output.
         #[arg(long, default_value = "json")]
         format: String,
@@ -326,6 +329,7 @@ fn main() {
         Commands::Replay {
             state_dir,
             failure_corpus,
+            answer_key,
             format,
             compare_before,
             compare_after,
@@ -342,8 +346,12 @@ fn main() {
                 return;
             }
             if let Some(corpus) = failure_corpus {
-                let report = coalesce_runner::failure_replay::replay_failure_corpus(&corpus)
-                    .expect("failure replay");
+                let config = coalesce_runner::failure_replay::FailureReplayConfig {
+                    answer_key_root: answer_key,
+                };
+                let report =
+                    coalesce_runner::failure_replay::replay_failure_corpus(&corpus, &config)
+                        .expect("failure replay");
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
                 if report.failed > 0 || report.no_fix_violations > 0 {
                     std::process::exit(1);

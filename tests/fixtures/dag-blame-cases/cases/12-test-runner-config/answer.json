@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1201]
+      ]
+    }
+  ],
+  "reject": [1201],
+  "land": [1202, 1203],
+  "retry": false,
+  "dag": {
+    "breaker": [1201],
+    "eliminate": [1203],
+    "top_k": 2
+  },
+  "notes": "CI, build and test-runner config apply to every test."
+}

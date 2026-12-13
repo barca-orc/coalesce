@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_cost.py::test_cost",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [901]
+      ]
+    }
+  ],
+  "reject": [901],
+  "land": [902, 903],
+  "retry": false,
+  "dag": {
+    "breaker": [901],
+    "eliminate": [903],
+    "top_k": 1
+  },
+  "notes": "Changed lines alone put 902 first. The failed assertion names cost(), which only 901 changed."
+}

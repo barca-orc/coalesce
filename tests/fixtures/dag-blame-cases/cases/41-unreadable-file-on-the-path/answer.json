@@ -1,0 +1,21 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_menu.py::test_line",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [4101]
+      ]
+    }
+  ],
+  "reject": [4101],
+  "land": [4102, 4103],
+  "retry": false,
+  "dag": {
+    "breaker": [4101],
+    "eliminate": [],
+    "either": [4103],
+    "top_k": 2
+  },
+  "notes": "Nobody changed the unreadable file. What lies behind it is unknown, and that is not the same as unreachable. 4103 may stay."
+}

@@ -1,0 +1,1 @@
+{ "name": "@shop/app", "type": "module", "dependencies": { "@shop/rates": "workspace:*" } }

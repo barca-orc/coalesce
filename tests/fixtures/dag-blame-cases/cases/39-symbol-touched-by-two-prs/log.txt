@@ -1,0 +1,13 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+___________________________________________ test_receipt ___________________________________________
+tests/test_receipt.py:5: in test_receipt
+    assert receipt(1.25) == 1.2
+           ^^^^^^^^^^^^^
+billing/receipt.py:5: in receipt
+    return round_total(value, places=1)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: round_total() got an unexpected keyword argument 'places'
+===================================== short test summary info ======================================
+FAILED tests/test_receipt.py::test_receipt - TypeError: round_total() got an unexpected keyword a...
+1 failed

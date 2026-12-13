@@ -1,0 +1,39 @@
+{
+  "id": "24-deleted-module-behind-a-helper",
+  "language": "python",
+  "summary": "The breaker deletes a module it believes unused. A helper still imports it.",
+  "arming_order": [2401, 2402, 2403],
+  "prs": [
+    {
+      "number": 2401,
+      "title": "remove the old labels",
+      "changed_files": ["utils/legacy.py"]
+    },
+    {
+      "number": 2402,
+      "title": "note the helper's owner",
+      "changed_files": ["billing/helper.py"]
+    },
+    {
+      "number": 2403,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_helper.py"],
+    "solo_on_tip_failed": {
+      "2401": ["tests/test_helper.py"]
+    }
+  },
+  "materialize": {
+    "git_repo": "repo",
+    "base_sha": "12fff23a2ade3c0a341be8ae8559fd3d15ef5026",
+    "pr_commits": {
+      "2401": "5690ae059329584ff091a4b4a82e0189beac175a",
+      "2402": "61466d3f45a5a4ea9752b973b7e2643fb28a48b5",
+      "2403": "5a58cd0ee9528fdf4ef8899bedd2afab2befe275"
+    }
+  }
+}

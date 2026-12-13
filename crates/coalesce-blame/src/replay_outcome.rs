@@ -3,8 +3,8 @@
 use crate::blame::BlameResult;
 use crate::case::BatchBlameCase;
 use crate::decision::{
-    decide_batch_outcome, reject_from_culprit_set, BatchOutcomeDecision, FailureAnalysis,
-    FailureCauseTag,
+    decide_batch_outcome, reject_from_culprit_set, sanitize_batch_outcome, BatchOutcomeDecision,
+    FailureAnalysis, FailureCauseTag,
 };
 use crate::evidence::{analyze_failure_from_evidence, implicated_for_failure, leg_not_run_on_pr};
 use crate::failure_classifier::FailureClass;
@@ -46,12 +46,26 @@ fn reject_confirmed_for_failure(
         return false;
     }
     if case.arming_order.len() > 1 && !solo_lists_failure(case, reject_pr, failed) {
-        if analysis.is_some_and(|a| {
-            a.culprit_sets
-                .iter()
-                .any(|set| reject_from_culprit_set(set, &case.arming_order) == Some(reject_pr))
-        }) {
+        let implicated = implicated_for_failure(blamed, failed);
+        if implicated.len() == 1 && implicated[0] == reject_pr {
+            if let Some(a) = analysis {
+                if !a.culprit_sets.is_empty()
+                    && !a.culprit_sets.iter().any(|s| s.contains(&reject_pr))
+                {
+                    return false;
+                }
+            }
             return true;
+        }
+        if cause == FailureCauseTag::PrPair {
+            if let Some(a) = analysis {
+                if a.culprit_sets.iter().any(|set| {
+                    set.contains(&reject_pr)
+                        && reject_from_culprit_set(set, &case.arming_order) == Some(reject_pr)
+                }) {
+                    return true;
+                }
+            }
         }
         return cause == FailureCauseTag::LegNotRunOnPr
             && leg_not_run_implicates_pr(case, reject_pr, failed);
@@ -63,20 +77,11 @@ fn reject_confirmed_for_failure(
     if solo_lists_failure(case, reject_pr, failed) {
         return true;
     }
-    if cause == FailureCauseTag::OwnFailure || cause == FailureCauseTag::StaleBase {
-        return true;
-    }
-    if analysis.is_some_and(|a| a.culprit_sets.iter().any(|set| set.contains(&reject_pr))) {
-        if cause == FailureCauseTag::PrPair && case.arming_order.len() > 1 {
-            let implicated = implicated_for_failure(blamed, failed);
-            if implicated.len() < 2
-                && !solo_lists_failure(case, reject_pr, failed)
-                && analysis.is_some_and(|a| a.class == FailureClass::Flake)
-            {
-                return false;
-            }
-        }
-        return true;
+    if matches!(
+        cause,
+        FailureCauseTag::OwnFailure | FailureCauseTag::StaleBase
+    ) {
+        return case.arming_order.len() == 1 || solo_lists_failure(case, reject_pr, failed);
     }
     if cause == FailureCauseTag::Unknown {
         if solo_lists_failure(case, reject_pr, failed) {
@@ -134,7 +139,8 @@ pub fn decide_with_replay_rules(
 ) -> BatchOutcomeDecision {
     if case.arming_order.len() == 1 {
         if let Some(d) = single_pr_batch_outcome(case, analyses, blamed) {
-            return d;
+            let d = strip_order_dependent_target_rejects(case, &d);
+            return sanitize_batch_outcome(d, &case.arming_order);
         }
     }
 
@@ -166,7 +172,54 @@ pub fn decide_with_replay_rules(
         }
     }
 
-    filter_import_only_rejects(case, blamed, analyses, base)
+    let mut decision = filter_import_only_rejects(case, blamed, analyses, base);
+    decision = strip_order_dependent_target_rejects(case, &decision);
+    sanitize_batch_outcome(decision, &case.arming_order)
+}
+
+/// Target already failed this signal; a batchmate that only touched `tests/` did not introduce the bug.
+fn strip_order_dependent_target_rejects(
+    case: &BatchBlameCase,
+    decision: &BatchOutcomeDecision,
+) -> BatchOutcomeDecision {
+    if decision.reject.is_empty() || decision.retry {
+        return decision.clone();
+    }
+    let mut reject: Vec<u64> = decision
+        .reject
+        .iter()
+        .copied()
+        .filter(|pr| !reject_is_order_dependent_false_positive(case, *pr))
+        .collect();
+    reject.sort_unstable();
+    if reject.is_empty() {
+        return BatchOutcomeDecision {
+            reject: vec![],
+            land: vec![],
+            retry: false,
+        };
+    }
+    BatchOutcomeDecision {
+        reject,
+        land: decision.land.clone(),
+        retry: decision.retry,
+    }
+}
+
+fn reject_is_order_dependent_false_positive(case: &BatchBlameCase, pr: u64) -> bool {
+    let Some(meta) = case.prs.iter().find(|p| p.number == pr) else {
+        return false;
+    };
+    if meta.changed_files.is_empty() || !meta.changed_files.iter().all(|f| f.starts_with("tests/"))
+    {
+        return false;
+    }
+    case.observed.batch_failed.iter().all(|failed| {
+        case.observed
+            .develop_failed
+            .iter()
+            .any(|d| pytest_node_ids_match(d, failed))
+    })
 }
 
 fn single_pr_batch_outcome(
@@ -382,6 +435,7 @@ mod tests {
             }],
             observed,
             materialize: Default::default(),
+            base_fixture_files: Default::default(),
         }
     }
 
@@ -398,6 +452,8 @@ mod tests {
         let blamed = vec![BlameResult {
             failure: "tests/a.py::test_x".into(),
             implicated_prs: vec![101],
+            eliminated_prs: vec![],
+            rank_details: vec![],
         }];
         let analyses = analyses_from_blame(&case, &blamed);
         let d = decide_with_replay_rules(&case, &analyses, &blamed);
@@ -417,10 +473,13 @@ mod tests {
                 ..Default::default()
             },
             materialize: Default::default(),
+            base_fixture_files: Default::default(),
         };
         let blamed = vec![BlameResult {
             failure: "tests/a.py::test_x".into(),
             implicated_prs: vec![2],
+            eliminated_prs: vec![],
+            rank_details: vec![],
         }];
         let analyses = vec![FailureAnalysis {
             class: FailureClass::Real,
@@ -441,6 +500,44 @@ mod tests {
     }
 
     #[test]
+    fn order_dependent_target_strips_tests_only_reject() {
+        let case = BatchBlameCase {
+            id: "order".into(),
+            language: "python".into(),
+            summary: String::new(),
+            arming_order: vec![1, 2],
+            prs: vec![
+                PullRequestMeta {
+                    number: 1,
+                    title: String::new(),
+                    changed_files: vec![PathBuf::from("tests/test_new.py")],
+                },
+                PullRequestMeta {
+                    number: 2,
+                    title: String::new(),
+                    changed_files: vec![PathBuf::from("shop/x.py")],
+                },
+            ],
+            observed: ObservedFailures {
+                batch_failed: vec!["tests/test_old.py::test_x".into()],
+                develop_failed: vec!["tests/test_old.py::test_x".into()],
+                ..Default::default()
+            },
+            materialize: Default::default(),
+            base_fixture_files: Default::default(),
+        };
+        let d = strip_order_dependent_target_rejects(
+            &case,
+            &BatchOutcomeDecision {
+                reject: vec![1],
+                land: vec![2],
+                retry: false,
+            },
+        );
+        assert!(d.reject.is_empty() && d.land.is_empty());
+    }
+
+    #[test]
     fn unknown_reject_requires_import_blame_not_inverse() {
         let case = BatchBlameCase {
             id: "two-pr".into(),
@@ -453,10 +550,13 @@ mod tests {
                 ..Default::default()
             },
             materialize: Default::default(),
+            base_fixture_files: Default::default(),
         };
         let blamed = vec![BlameResult {
             failure: "tests/a.py::test_x".into(),
             implicated_prs: vec![10],
+            eliminated_prs: vec![],
+            rank_details: vec![],
         }];
         let analyses = vec![FailureAnalysis {
             class: FailureClass::Real,

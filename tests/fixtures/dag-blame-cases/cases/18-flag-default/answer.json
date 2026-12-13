@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_total.py::test_total",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1801]
+      ]
+    }
+  ],
+  "reject": [1801],
+  "land": [1802, 1803],
+  "retry": false,
+  "dag": {
+    "breaker": [1801],
+    "eliminate": [1803],
+    "top_k": 2
+  },
+  "notes": "A default changes code paths in files nobody touched."
+}

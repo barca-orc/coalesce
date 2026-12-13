@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_dispatch.py::test_refund",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [1701]
+      ]
+    }
+  ],
+  "reject": [1701],
+  "land": [1702, 1703],
+  "retry": false,
+  "dag": {
+    "breaker": [1701],
+    "eliminate": [1703],
+    "top_k": 2
+  },
+  "notes": "f'handlers.{kind}' can be any module in handlers/."
+}

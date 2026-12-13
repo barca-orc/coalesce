@@ -1,0 +1,30 @@
+{
+  "id": "40-syntax-error-in-a-pr-file",
+  "language": "typescript",
+  "summary": "The breaker's file does not parse.",
+  "arming_order": [4002, 4003, 4001],
+  "prs": [
+    {
+      "number": 4001,
+      "title": "raise the tax rate",
+      "changed_files": ["src/rates.ts"]
+    },
+    {
+      "number": 4002,
+      "title": "note the largest order we accept",
+      "changed_files": ["src/total.ts"]
+    },
+    {
+      "number": 4003,
+      "title": "widen the report",
+      "changed_files": ["src/report.ts"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/total.test.ts"],
+    "solo_on_tip_failed": {
+      "4001": ["tests/total.test.ts"]
+    }
+  }
+}

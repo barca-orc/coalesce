@@ -1,0 +1,27 @@
+{
+  "id": "22-every-pr-unreachable",
+  "language": "python",
+  "summary": "No PR can reach the failed test, which depends on how fast the machine is.",
+  "arming_order": [2202, 2203, 2201],
+  "prs": [
+    {
+      "number": 2201,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    },
+    {
+      "number": 2202,
+      "title": "rename the weekly report",
+      "changed_files": ["reports/names.py"]
+    },
+    {
+      "number": 2203,
+      "title": "describe the timer",
+      "changed_files": ["docs/timer.md"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_timer.py::test_spin"]
+  }
+}

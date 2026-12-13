@@ -1,0 +1,12 @@
+.F                                                                                           [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_label ____________________________________________
+tests/test_label.py:5: in test_label
+    assert label(5) == '5 usd'
+E   AssertionError: assert '5 eur' == '5 usd'
+E
+E     - 5 usd
+E     + 5 eur
+===================================== short test summary info ======================================
+FAILED tests/test_label.py::test_label - AssertionError: assert '5 eur' == '5 usd'
+1 failed, 1 passed

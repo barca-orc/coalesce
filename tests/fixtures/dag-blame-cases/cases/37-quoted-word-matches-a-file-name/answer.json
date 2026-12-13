@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_menu.py::test_first",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [3701]
+      ]
+    }
+  ],
+  "reject": [3701],
+  "land": [3702, 3703],
+  "retry": false,
+  "dag": {
+    "breaker": [3701],
+    "eliminate": [3702, 3703],
+    "top_k": 1
+  },
+  "notes": "The word is data, not a file."
+}

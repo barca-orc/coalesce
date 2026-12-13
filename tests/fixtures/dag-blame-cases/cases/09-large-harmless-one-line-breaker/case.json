@@ -1,0 +1,39 @@
+{
+  "id": "09-large-harmless-one-line-breaker",
+  "language": "python",
+  "summary": "A 2,000-line lookup table the test loads, and a one-line change that breaks it.",
+  "arming_order": [901, 902, 903],
+  "prs": [
+    {
+      "number": 901,
+      "title": "change the flat rate",
+      "changed_files": ["shipping/cost.py"]
+    },
+    {
+      "number": 902,
+      "title": "list every postcode",
+      "changed_files": ["shipping/postcodes.py"]
+    },
+    {
+      "number": 903,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_cost.py::test_cost"],
+    "solo_on_tip_failed": {
+      "901": ["tests/test_cost.py::test_cost"]
+    }
+  },
+  "materialize": {
+    "git_repo": "repo",
+    "base_sha": "59dd4e397179de486895bdd5c0992b1c6e2fd53e",
+    "pr_commits": {
+      "901": "44fe988e024dd4e8130c080d2c14fb53ba9edc81",
+      "902": "0074e27f703d44e998ddb88b078127e306f91b0f",
+      "903": "3391d2996758b009d91d623802d4ef97c67af26d"
+    }
+  }
+}

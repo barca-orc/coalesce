@@ -1,0 +1,30 @@
+{
+  "id": "33-pr-edits-the-failing-test",
+  "language": "python",
+  "summary": "The breaker changes what the test expects.",
+  "arming_order": [3301, 3302, 3303],
+  "prs": [
+    {
+      "number": 3301,
+      "title": "expect the new total",
+      "changed_files": ["tests/test_total.py"]
+    },
+    {
+      "number": 3302,
+      "title": "note the largest order we accept",
+      "changed_files": ["billing/total.py"]
+    },
+    {
+      "number": 3303,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "3301": ["tests/test_total.py::test_total"]
+    }
+  }
+}

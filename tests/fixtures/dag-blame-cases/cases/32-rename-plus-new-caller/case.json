@@ -1,0 +1,27 @@
+{
+  "id": "32-rename-plus-new-caller",
+  "language": "python",
+  "summary": "One PR renames a function and fixes every caller on the target. The other adds a new caller of the old name. Each passes alone.",
+  "arming_order": [3203, 3201, 3202],
+  "prs": [
+    {
+      "number": 3201,
+      "title": "rename rate to base_rate",
+      "changed_files": ["billing/quote.py", "billing/rates.py"]
+    },
+    {
+      "number": 3202,
+      "title": "use the shared rate on receipts",
+      "changed_files": ["billing/receipt.py"]
+    },
+    {
+      "number": 3203,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_receipt.py::test_receipt"]
+  }
+}

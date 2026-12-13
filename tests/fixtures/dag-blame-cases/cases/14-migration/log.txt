@@ -1,0 +1,12 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+_____________________________________________ test_add _____________________________________________
+tests/test_orders.py:5: in test_add
+    assert add(5) == 5
+           ^^^^^^
+store/orders.py:6: in add
+    db.execute('insert into orders (total) values (?)', (total,))
+E   sqlite3.OperationalError: table orders has no column named total
+===================================== short test summary info ======================================
+FAILED tests/test_orders.py::test_add - sqlite3.OperationalError: table orders has no column name...
+1 failed

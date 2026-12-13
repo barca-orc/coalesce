@@ -1,0 +1,30 @@
+{
+  "id": "23-docs-only-and-comment-only",
+  "language": "python",
+  "summary": "One PR edits a guide and one adds a comment to a file the test imports.",
+  "arming_order": [2303, 2301, 2302],
+  "prs": [
+    {
+      "number": 2301,
+      "title": "raise the tax rate",
+      "changed_files": ["billing/rates.py"]
+    },
+    {
+      "number": 2302,
+      "title": "explain the total",
+      "changed_files": ["billing/total.py"]
+    },
+    {
+      "number": 2303,
+      "title": "extend the guide",
+      "changed_files": ["docs/guide.md"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_total.py::test_total"],
+    "solo_on_tip_failed": {
+      "2301": ["tests/test_total.py::test_total"]
+    }
+  }
+}

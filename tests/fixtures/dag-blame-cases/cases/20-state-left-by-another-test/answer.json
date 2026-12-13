@@ -1,0 +1,20 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_label.py::test_label",
+      "cause": "own_failure",
+      "culprit_sets": [
+        [2001]
+      ]
+    }
+  ],
+  "reject": [2001],
+  "land": [2002, 2003],
+  "retry": false,
+  "dag": {
+    "breaker": [2001],
+    "eliminate": [2003],
+    "top_k": 2
+  },
+  "notes": "Tests that share a process with the failed one, and run before it, stay suspects."
+}

@@ -1,0 +1,30 @@
+{
+  "id": "17-module-name-built-at-run-time",
+  "language": "python",
+  "summary": "The dispatcher builds the module name from a string.",
+  "arming_order": [1703, 1701, 1702],
+  "prs": [
+    {
+      "number": 1701,
+      "title": "return refunds as positive numbers",
+      "changed_files": ["handlers/refund.py"]
+    },
+    {
+      "number": 1702,
+      "title": "list the kinds",
+      "changed_files": ["billing/dispatch.py"]
+    },
+    {
+      "number": 1703,
+      "title": "widen the summary table",
+      "changed_files": ["reports/summary.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": ["tests/test_dispatch.py::test_refund"],
+    "solo_on_tip_failed": {
+      "1701": ["tests/test_dispatch.py::test_refund"]
+    }
+  }
+}

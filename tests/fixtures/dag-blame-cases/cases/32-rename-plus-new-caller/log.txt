@@ -1,0 +1,13 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+___________________________________________ test_receipt ___________________________________________
+tests/test_receipt.py:5: in test_receipt
+    assert receipt(1) == 2
+           ^^^^^^^^^^
+billing/receipt.py:5: in receipt
+    return value + rates.rate()
+                   ^^^^^^^^^^
+E   AttributeError: module 'billing.rates' has no attribute 'rate'
+===================================== short test summary info ======================================
+FAILED tests/test_receipt.py::test_receipt - AttributeError: module 'billing.rates' has no attrib...
+1 failed

@@ -9,11 +9,7 @@
     }
   ],
   "reject": [],
-  "land": [
-    801,
-    802,
-    803
-  ],
+  "land": [],
   "retry": true,
   "notes": "The failure is given, not reproducible: the tree passes when run. The right move is to retry the job and reject nobody."
 }

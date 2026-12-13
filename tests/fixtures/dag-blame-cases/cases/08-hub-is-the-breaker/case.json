@@ -1,0 +1,43 @@
+{
+  "id": "08-hub-is-the-breaker",
+  "language": "python",
+  "summary": "The shared helper is the cause: the tests of three unrelated modules fail together.",
+  "arming_order": [801, 802, 803, 804],
+  "prs": [
+    {
+      "number": 801,
+      "title": "drop the clamp",
+      "changed_files": ["utils/common.py"]
+    },
+    {
+      "number": 802,
+      "title": "name the fee",
+      "changed_files": ["billing/fees.py"]
+    },
+    {
+      "number": 803,
+      "title": "name the count",
+      "changed_files": ["stock/count.py"]
+    },
+    {
+      "number": 804,
+      "title": "name the cost",
+      "changed_files": ["shipping/cost.py"]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_cost.py::test_cost",
+      "tests/test_count.py::test_count",
+      "tests/test_fees.py::test_fees"
+    ],
+    "solo_on_tip_failed": {
+      "801": [
+        "tests/test_cost.py::test_cost",
+        "tests/test_count.py::test_count",
+        "tests/test_fees.py::test_fees"
+      ]
+    }
+  }
+}

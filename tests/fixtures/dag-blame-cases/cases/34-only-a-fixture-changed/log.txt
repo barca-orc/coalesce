@@ -1,0 +1,10 @@
+F                                                                                            [100%]
+============================================= FAILURES =============================================
+____________________________________________ test_total ____________________________________________
+tests/billing/test_total.py:5: in test_total
+    assert total(net) == 125
+E   assert 250.0 == 125
+E    +  where 250.0 = total(200)
+===================================== short test summary info ======================================
+FAILED tests/billing/test_total.py::test_total - assert 250.0 == 125
+1 failed

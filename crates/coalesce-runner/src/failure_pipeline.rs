@@ -2,8 +2,8 @@
 
 use coalesce_blame::{
     analyses_from_blame, blame_by_imports, classify_failure, decide_with_replay_rules,
-    materialize_batch_tree, merge_log_blame, BatchBlameCase, BatchOutcomeDecision,
-    FailureAnalysis, FailureClass,
+    materialize_batch_tree, merge_log_blame, BatchBlameCase, BatchOutcomeDecision, FailureAnalysis,
+    FailureClass,
 };
 use std::path::Path;
 use thiserror::Error;

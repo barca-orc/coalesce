@@ -35,7 +35,7 @@ fn is_passed(status: &str) -> bool {
 }
 
 fn tip_unknown(status: &str) -> bool {
-  !status.is_empty() && !is_failed(status) && !is_passed(status)
+    !status.is_empty() && !is_failed(status) && !is_passed(status)
 }
 
 /// Merge `observed_jobs.json` / `tip_jobs.json` into fixture observations.

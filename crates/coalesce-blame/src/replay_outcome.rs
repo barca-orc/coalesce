@@ -194,13 +194,13 @@ fn single_pr_batch_outcome(
 
     let pr_fails_alone = failures.iter().any(|f| solo_fails.contains(*f));
     if pr_fails_alone {
-        let import_linked = failures.iter().any(|f| {
-            implicated_for_failure(blamed, f).contains(&pr)
-        });
+        let import_linked = failures
+            .iter()
+            .any(|f| implicated_for_failure(blamed, f).contains(&pr));
         if !import_linked
-            && analyses.iter().any(|a| {
-                a.class == FailureClass::Flake || a.cause == FailureCauseTag::Flake
-            })
+            && analyses
+                .iter()
+                .any(|a| a.class == FailureClass::Flake || a.cause == FailureCauseTag::Flake)
         {
             return Some(BatchOutcomeDecision {
                 reject: vec![],

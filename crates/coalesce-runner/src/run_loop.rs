@@ -441,6 +441,7 @@ pub async fn run_tick(
                     !snapshot.flake_held.contains(pr)
                         && !snapshot.interaction_held.contains(pr)
                         && !snapshot.order_held.contains(pr)
+                        && !snapshot.target_validation_held.contains(pr)
                         && !snapshot
                             .dependency_cycles
                             .iter()
@@ -563,6 +564,19 @@ pub async fn run_tick(
 
     for event in &plan.events {
         if opts.write_mode.dispatches_ci() {
+            if matches!(event, EngineEvent::TargetBranchAdvanced { .. }) {
+                let journal = store.read_journal()?;
+                let confirming: Vec<_> = engine
+                    .snapshot()
+                    .batches
+                    .iter()
+                    .map(|row| row.id)
+                    .filter(|batch| crate::command_exec::flake_retry_pending(&journal, *batch))
+                    .collect();
+                for batch in confirming {
+                    engine.retain_isolated_failure_confirmation(batch);
+                }
+            }
             if let EngineEvent::BatchCiPassed { batch } = event {
                 // A host status can reflect the first rerun while verification is ongoing.
                 // Let the runner resolve any retry sequence it owns.

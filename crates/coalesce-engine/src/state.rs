@@ -167,6 +167,15 @@ pub struct EngineSnapshot {
     /// PRs that failed alone and wait for the target run on the same tests; held, not retested.
     #[serde(default)]
     pub awaiting_target_run: BTreeSet<PullRequestId>,
+    /// Number of target-only restarts for the same isolated evidence.
+    #[serde(default)]
+    target_validation_restarts: std::collections::BTreeMap<BatchId, u8>,
+    /// Validation exhausted its target-only retries and needs a new PR head.
+    #[serde(default)]
+    pub target_validation_held: BTreeSet<PullRequestId>,
+    /// Isolated batches with a failure whose same-tree confirmation is still in progress.
+    #[serde(default)]
+    confirming_isolated_failures: BTreeSet<BatchId>,
     /// PRs whose target run showed the target red; held until the target revision changes.
     #[serde(default)]
     pub held_until_target_moves: BTreeSet<PullRequestId>,
@@ -216,6 +225,9 @@ impl Default for EngineSnapshot {
             target_branch_red: false,
             target_red_revision: None,
             awaiting_target_run: BTreeSet::new(),
+            target_validation_restarts: Default::default(),
+            target_validation_held: BTreeSet::new(),
+            confirming_isolated_failures: BTreeSet::new(),
             held_until_target_moves: BTreeSet::new(),
             flake_held: BTreeSet::new(),
             interaction_held: BTreeSet::new(),
@@ -260,6 +272,18 @@ impl Engine {
 
     pub fn snapshot(&self) -> &EngineSnapshot {
         &self.inner
+    }
+
+    /// Preserve already observed isolated failures while the runner reads their confirmation.
+    pub fn retain_isolated_failure_confirmation(&mut self, batch: BatchId) {
+        if self.inner.batches.iter().any(|row| {
+            row.id == batch
+                && row.pull_requests.len() == 1
+                && row.speculative_base.is_empty()
+                && matches!(row.status, BatchStatus::Testing { .. })
+        }) {
+            self.inner.confirming_isolated_failures.insert(batch);
+        }
     }
 
     pub fn step(&mut self, event: EngineEvent) -> Result<StepResult, EngineError> {
@@ -408,6 +432,7 @@ impl Engine {
                 self.inner.flake_held.remove(&pr);
                 self.inner.interaction_held.remove(&pr);
                 self.inner.order_held.remove(&pr);
+                self.inner.target_validation_held.remove(&pr);
                 if self.inner.held_until_target_moves.remove(&pr) {
                     if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
                         if item.status == QueueItemStatus::BisectHeld {
@@ -481,7 +506,7 @@ impl Engine {
                         }
                     } else {
                         let reason = "target-only CI did not pass";
-                        self.invalidate_testing_batches_for_reason(reason);
+                        self.invalidate_testing_batches_for_reason(reason, false);
                         if let Some(batch) = self.forming_batch_id() {
                             self.abort_batch_stale(batch, reason)?;
                         }
@@ -495,12 +520,34 @@ impl Engine {
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::TipValidationStale { batch } => {
-                let prs = self.batch_pull_requests(batch);
-                if let [pr] = prs.as_slice() {
-                    if self.inner.awaiting_target_run.remove(pr) && !self.pr_is_terminal(*pr) {
-                        self.start_probe_batch(prs, &mut commands);
+                const MAX_TARGET_RESTARTS: u8 = 2;
+                if let [pr] = self.batch_pull_requests(batch).as_slice() {
+                    if self.inner.awaiting_target_run.contains(pr) && !self.pr_is_terminal(*pr) {
+                        let attempts = self
+                            .inner
+                            .target_validation_restarts
+                            .entry(batch)
+                            .or_default();
+                        if *attempts < MAX_TARGET_RESTARTS {
+                            *attempts += 1;
+                            commands.push(EngineCommand::RunTipChecks {
+                                batch,
+                                base_revision: self.inner.target_head_revision.clone(),
+                            });
+                        } else {
+                            self.hold_exhausted_target_validation(
+                                batch,
+                                "Held because the target kept moving during isolated CI validation. Push a new commit to retry.",
+                                &mut commands,
+                            );
+                            run_maybe_start_batch = self.bisect_idle_for_formation();
+                        }
                     }
                 }
+            }
+            EngineEvent::TipValidationExhausted { batch, reason } => {
+                self.hold_exhausted_target_validation(batch, &reason, &mut commands);
+                run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::OrderValidationHeld { batch } => {
                 let prs = self.batch_pull_requests(batch);
@@ -1171,7 +1218,7 @@ impl Engine {
 
     /// Stale speculative CI when `develop` moves (A7).
     fn invalidate_testing_batches(&mut self) {
-        self.invalidate_testing_batches_for_reason("target branch advanced");
+        self.invalidate_testing_batches_for_reason("target branch advanced", true);
     }
 
     fn batch_tested_base_is_stale(&self, batch: &Batch) -> bool {
@@ -1281,16 +1328,21 @@ impl Engine {
         Ok(())
     }
 
-    fn invalidate_testing_batches_for_reason(&mut self, reason: &str) {
+    fn invalidate_testing_batches_for_reason(&mut self, reason: &str, preserve_confirmation: bool) {
         let testing_ids: Vec<BatchId> = self
             .inner
             .batches
             .iter()
-            .filter(|b| matches!(b.status, BatchStatus::Testing { .. }))
+            .filter(|b| {
+                matches!(b.status, BatchStatus::Testing { .. })
+                    && !(preserve_confirmation
+                        && self.inner.confirming_isolated_failures.contains(&b.id))
+            })
             .map(|b| b.id)
             .collect();
 
         for batch_id in testing_ids {
+            self.inner.confirming_isolated_failures.remove(&batch_id);
             let prs = self.batch_pull_requests(batch_id);
             if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
                 batch.status = BatchStatus::Failed {
@@ -1353,6 +1405,7 @@ impl Engine {
             self.inner.flake_held.remove(&target);
             self.inner.interaction_held.remove(&target);
             self.inner.order_held.remove(&target);
+            self.inner.target_validation_held.remove(&target);
             let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == target) else {
                 continue;
             };
@@ -1421,6 +1474,16 @@ impl Engine {
             .iter()
             .any(|b| b.id == batch && matches!(b.status, BatchStatus::Testing { .. }))
         {
+            return Ok(());
+        }
+        if self.inner.confirming_isolated_failures.remove(&batch)
+            && self
+                .inner
+                .batches
+                .iter()
+                .any(|row| row.id == batch && self.batch_tested_base_is_stale(row))
+        {
+            self.abort_batch_stale(batch, "isolated pass was on a previous target")?;
             return Ok(());
         }
         if self.active_interaction_probe() == Some(batch) {
@@ -2035,6 +2098,7 @@ impl Engine {
             return Ok(());
         }
 
+        self.inner.confirming_isolated_failures.remove(&batch);
         let prs = self.active_batch_members(&self.batch_failure_attribution_prs(batch));
         let b = self
             .inner
@@ -2383,6 +2447,24 @@ impl Engine {
         Ok(())
     }
 
+    fn hold_exhausted_target_validation(
+        &mut self,
+        batch: BatchId,
+        reason: &str,
+        commands: &mut Vec<EngineCommand>,
+    ) {
+        if let [pr] = self.batch_pull_requests(batch).as_slice() {
+            if self.inner.awaiting_target_run.contains(pr) && !self.pr_is_terminal(*pr) {
+                self.tip_validation_unknown(batch);
+                self.inner.target_validation_held.insert(*pr);
+                commands.push(EngineCommand::NotifyUser {
+                    pr: *pr,
+                    reason: reason.into(),
+                });
+            }
+        }
+    }
+
     /// No usable target result: evict nobody. The PR that failed alone leaves the bisect and
     /// waits for a new target revision rather than being retested on the same tip.
     fn tip_validation_unknown(&mut self, batch: BatchId) {
@@ -2515,6 +2597,7 @@ impl Engine {
                 && !self.inner.flake_held.contains(&item.pr)
                 && !self.inner.interaction_held.contains(&item.pr)
                 && !self.inner.order_held.contains(&item.pr)
+                && !self.inner.target_validation_held.contains(&item.pr)
                 && self.inner.held_until_target_moves.contains(&item.pr)
                 && item.status == QueueItemStatus::BisectHeld
             {
@@ -2526,6 +2609,7 @@ impl Engine {
                 || self.inner.flake_held.contains(pr)
                 || self.inner.interaction_held.contains(pr)
                 || self.inner.order_held.contains(pr)
+                || self.inner.target_validation_held.contains(pr)
         });
     }
 
@@ -2558,6 +2642,7 @@ impl Engine {
             if self.inner.flake_held.contains(pr)
                 || self.inner.interaction_held.contains(pr)
                 || self.inner.order_held.contains(pr)
+                || self.inner.target_validation_held.contains(pr)
             {
                 continue;
             }
@@ -2836,6 +2921,7 @@ impl Engine {
 
     /// Passed/testing batches that included `pr` in tree or membership are no longer valid.
     fn abort_batch_stale(&mut self, batch_id: BatchId, reason: &str) -> Result<(), EngineError> {
+        self.inner.confirming_isolated_failures.remove(&batch_id);
         let members = self.batch_pull_requests(batch_id);
         if let Some(batch) = self.inner.batches.iter_mut().find(|b| b.id == batch_id) {
             batch.status = BatchStatus::Failed {
@@ -3212,6 +3298,7 @@ impl Engine {
         self.inner.flake_held.remove(&pr);
         self.inner.interaction_held.remove(&pr);
         self.inner.order_held.remove(&pr);
+        self.inner.target_validation_held.remove(&pr);
         self.inner.awaiting_target_run.remove(&pr);
         self.refresh_dependency_status();
         self.finish_landed_batch_if_complete(pr);
@@ -4361,7 +4448,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_target_validation_retests_the_breaker_on_the_current_target() {
+    fn stale_target_validation_rechecks_only_the_target_and_then_holds() {
         let mut engine = Engine::new(EngineConfig {
             max_batch_size: 1,
             ..EngineConfig::default()
@@ -4375,6 +4462,17 @@ mod tests {
                 revision: Revision("isolated".into()),
             })
             .unwrap();
+        engine.retain_isolated_failure_confirmation(batch);
+        engine
+            .step(EngineEvent::TargetBranchAdvanced {
+                revision: Revision("confirmation-target".into()),
+                force: false,
+            })
+            .unwrap();
+        assert!(matches!(
+            engine.snapshot().batches[0].status,
+            BatchStatus::Testing { .. }
+        ));
         engine
             .step(EngineEvent::BatchCiFailed {
                 batch,
@@ -4385,21 +4483,35 @@ mod tests {
             })
             .unwrap();
 
-        let target = Revision("new-target".into());
-        engine
-            .step(EngineEvent::TargetBranchAdvanced {
-                revision: target.clone(),
-                force: false,
-            })
-            .unwrap();
-        let step = engine
-            .step(EngineEvent::TipValidationStale { batch })
-            .unwrap();
-        assert!(step.commands.iter().any(|command| matches!(
-            command,
-            EngineCommand::StartBatch { pull_requests, base_revision, .. }
-                if pull_requests == &[breaker] && base_revision == &target
-        )));
+        for attempt in 1..=3 {
+            let target = Revision(format!("new-target-{attempt}"));
+            engine
+                .step(EngineEvent::TargetBranchAdvanced {
+                    revision: target.clone(),
+                    force: false,
+                })
+                .unwrap();
+            let step = engine
+                .step(EngineEvent::TipValidationStale { batch })
+                .unwrap();
+            if attempt <= 2 {
+                assert!(step.commands.iter().any(|command| matches!(
+                    command,
+                    EngineCommand::RunTipChecks { batch: id, base_revision }
+                        if *id == batch && base_revision == &target
+                )));
+                assert!(engine.snapshot().awaiting_target_run.contains(&breaker));
+            } else {
+                assert!(step.commands.iter().any(|command| matches!(
+                    command, EngineCommand::NotifyUser { pr, .. } if *pr == breaker
+                )));
+                assert!(engine.snapshot().target_validation_held.contains(&breaker));
+            }
+            assert!(!step.commands.iter().any(|command| matches!(
+                command, EngineCommand::StartBatch { pull_requests, .. }
+                    if pull_requests.contains(&breaker)
+            )));
+        }
         assert!(evicted(&engine).is_empty());
         assert!(engine.snapshot().awaiting_target_run.is_empty());
         assert!(engine

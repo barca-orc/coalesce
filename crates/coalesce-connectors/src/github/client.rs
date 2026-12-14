@@ -195,6 +195,39 @@ impl GitHubClient {
         Ok(Revision(pull.head.sha))
     }
 
+    pub async fn pull_state_and_head(
+        &self,
+        pr: u64,
+    ) -> Result<(bool, bool, Revision), EffectsError> {
+        #[derive(Deserialize)]
+        struct Pull {
+            #[serde(default)]
+            state: String,
+            #[serde(default)]
+            merged: bool,
+            head: Head,
+            base: Option<Base>,
+        }
+        #[derive(Deserialize)]
+        struct Head {
+            sha: String,
+        }
+        #[derive(Deserialize)]
+        struct Base {
+            r#ref: String,
+        }
+        let pull: Pull = self.get_json(&format!("/pulls/{pr}")).await?;
+        let merged_on_target = pull.merged
+            && pull
+                .base
+                .is_some_and(|base| base.r#ref == self.config.target_branch);
+        Ok((
+            pull.state == "closed",
+            merged_on_target,
+            Revision(pull.head.sha),
+        ))
+    }
+
     /// Disable pull request auto-merge (GraphQL; falls back to legacy DELETE).
     pub async fn disable_auto_merge(&self, pr: u64) -> Result<(), EffectsError> {
         #[derive(Deserialize)]

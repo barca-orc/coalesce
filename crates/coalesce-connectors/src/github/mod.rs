@@ -57,6 +57,13 @@ impl GitHubConnector {
         self.client.pull_head_sha(pr.0).await
     }
 
+    pub async fn pull_state_and_head(
+        &self,
+        pr: PullRequestId,
+    ) -> Result<(bool, bool, Revision), EffectsError> {
+        self.client.pull_state_and_head(pr.0).await
+    }
+
     pub async fn pull_merged_on_target(&self, pr: PullRequestId) -> Result<bool, EffectsError> {
         self.client.pull_merged_on_target(pr.0).await
     }

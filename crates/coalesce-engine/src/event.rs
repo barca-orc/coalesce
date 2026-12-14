@@ -55,6 +55,10 @@ pub enum EngineEvent {
         pr: PullRequestId,
         reason: String,
     },
+    /// A PR held for target validation received a new head.
+    HeldPullRequestUpdated {
+        pr: PullRequestId,
+    },
     /// Move `pr` to sit immediately before `before` (catalog #15).
     ReorderQueue {
         pr: PullRequestId,

@@ -170,6 +170,42 @@ async fn journal_batch_pr_heads(
     Ok(())
 }
 
+pub(crate) async fn held_pull_request_events(
+    store: &StateStore,
+    github: &GitHubConnector,
+    engine: &Engine,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let snapshot = engine.snapshot();
+    let mut events = Vec::new();
+    for &pr in &snapshot.held_until_target_moves {
+        let Ok((closed, merged, head)) = github.pull_state_and_head(pr).await else {
+            // A failed read is retried next tick. It is not evidence of a changed PR.
+            continue;
+        };
+        if merged {
+            events.push(EngineEvent::MergeSucceeded { pr });
+        } else if closed {
+            events.push(EngineEvent::Dequeue {
+                pr,
+                reason: "held pull request closed".into(),
+            });
+        } else if let Some(batch) = snapshot
+            .batches
+            .iter()
+            .rev()
+            .find(|b| b.pull_requests.contains(&pr))
+        {
+            if batch_pr_heads_from_journal(store, batch.id)?
+                .get(&pr.0)
+                .is_some_and(|tested| tested != &head)
+            {
+                events.push(EngineEvent::HeldPullRequestUpdated { pr });
+            }
+        }
+    }
+    Ok(events)
+}
+
 async fn batch_pr_head_drift_events(
     store: &StateStore,
     github: &GitHubConnector,
@@ -1266,4 +1302,81 @@ pub async fn drain_memory_command_queue(
         }
     }
     Ok(executed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use coalesce_connectors::GitHubConfig;
+    use coalesce_engine::EngineConfig;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn held_pr_poll_detects_closed_prs_and_changes_to_the_tested_head() {
+        let server = MockServer::start().await;
+        let github = GitHubConnector::new(GitHubConfig {
+            api_base: server.uri(),
+            token: Some("test-token".into()),
+            ..GitHubConfig::new("acme", "queue")
+        })
+        .unwrap();
+        for (pr, state, sha) in [(1, "closed", "old"), (2, "open", "new"), (3, "open", "old")] {
+            Mock::given(method("GET"))
+                .and(path(format!("/repos/acme/queue/pulls/{pr}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "state": state,
+                    "head": {"sha": sha},
+                })))
+                .mount(&server)
+                .await;
+        }
+
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 3,
+            ..EngineConfig::default()
+        });
+        for number in 1..=3 {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(number),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        let mut snapshot = engine.snapshot().clone();
+        let batch = snapshot.batches[0].id;
+        snapshot
+            .held_until_target_moves
+            .extend((1..=3).map(PullRequestId));
+        let engine = Engine::from_snapshot(snapshot);
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path());
+        store.ensure_dir().unwrap();
+        store.append_journal(&JournalLine {
+            kind: "batch_pr_heads".into(),
+            detail: serde_json::json!({"batch": batch.0, "heads": {"1": "old", "2": "old", "3": "old"}}),
+        }).unwrap();
+
+        assert_eq!(
+            held_pull_request_events(&store, &github, &engine)
+                .await
+                .unwrap(),
+            vec![
+                EngineEvent::Dequeue {
+                    pr: PullRequestId(1),
+                    reason: "held pull request closed".into()
+                },
+                EngineEvent::HeldPullRequestUpdated {
+                    pr: PullRequestId(2)
+                },
+            ]
+        );
+    }
 }

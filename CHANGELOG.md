@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.35 (2026-12-14)
+
+- **Engine/runner (item 79):** PRs held for a red or unknown target are tried again even if the target revision does not change (its CI may turn green on a re-run). Once `--target-recheck-secs` (default 900) has passed since the latest target run or recheck, the runner journals `target_recheck` and sends `TargetRecheckDue`. The engine then releases the held PRs and lifts the red-target halt. If the target is still red they are held again, so retests stay once per interval, not once per tick (item 70 stays fixed).
+
 ## 0.0.34 (2026-12-14)
 
 - **Runner (item 75):** a target run longer than the 60 s poll window is no longer lost. Each target run journals `tip_run_started` (run id, revision, start time). A run still going is deferred and read again on every tick until it finishes. Past `--target-run-limit-secs` (default 1800, well above a typical 3-minute run) its result is unknown: `TipValidationUnknown`, so nobody is evicted and the PR waits for a new target revision. Before, the PR waited forever and the PRs behind it never landed.

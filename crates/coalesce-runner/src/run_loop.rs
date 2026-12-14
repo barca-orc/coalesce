@@ -123,6 +123,9 @@ pub struct RunOptions<'a> {
     /// How long to keep reading an unfinished target run before its result counts as
     /// unknown (evict nobody). `None`: 30 minutes.
     pub target_run_limit_secs: Option<u64>,
+    /// How long PRs held for a red or unknown target wait before they are tested again on
+    /// the same target revision. `None`: 15 minutes.
+    pub target_recheck_secs: Option<u64>,
 }
 
 impl<'a> RunOptions<'a> {
@@ -307,6 +310,30 @@ pub async fn run_tick(
             .await?;
             for event in events {
                 let step = engine.step(event)?;
+                command_count += drain_after_step(
+                    &mut engine,
+                    store,
+                    host,
+                    opts,
+                    runtime,
+                    observe,
+                    step.commands,
+                )
+                .await?;
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let interval = opts.target_recheck_secs.unwrap_or(15 * 60);
+            if !engine.snapshot().held_until_target_moves.is_empty()
+                && crate::isolation_evidence::recheck_due(&store.read_journal()?, now, interval)
+            {
+                store.append_journal(&JournalLine {
+                    kind: crate::isolation_evidence::TARGET_RECHECK.into(),
+                    detail: serde_json::json!({ "at": now }),
+                })?;
+                let step = engine.step(EngineEvent::TargetRecheckDue)?;
                 command_count += drain_after_step(
                     &mut engine,
                     store,

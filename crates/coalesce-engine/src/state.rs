@@ -373,6 +373,12 @@ impl Engine {
                 self.tip_validation_complete(batch, batch_failed, tip_failed, &mut commands)?;
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
+            EngineEvent::TargetRecheckDue => {
+                if !self.inner.held_until_target_moves.is_empty() {
+                    self.release_held_for_red_target();
+                    self.clear_target_red();
+                }
+            }
             EngineEvent::TipValidationUnknown { batch, .. } => {
                 self.tip_validation_unknown(batch);
                 run_maybe_start_batch = self.bisect_idle_for_formation();
@@ -3681,6 +3687,25 @@ mod tests {
             })
             .unwrap();
         assert_eq!(held(&engine), 0, "target moved: retest");
+    }
+
+    #[test]
+    fn a_recheck_tries_held_prs_again_on_the_same_target() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 5,
+            max_parallel_batches: 1,
+            ..EngineConfig::default()
+        });
+        drive_bisect_of_five(&mut engine, |_| true, vec!["tests/t.py::t".into()]);
+        assert!(!engine.snapshot().held_until_target_moves.is_empty());
+        engine.step(EngineEvent::TargetRecheckDue).unwrap();
+        let snap = engine.snapshot();
+        assert!(snap.held_until_target_moves.is_empty());
+        assert!(!snap.queue_halted);
+        assert!(snap
+            .queue
+            .iter()
+            .all(|q| !matches!(q.status, QueueItemStatus::BisectHeld)));
     }
 
     #[test]

@@ -321,12 +321,28 @@ pub async fn run_tick(
                 )
                 .await?;
             }
+            let events =
+                crate::command_exec::held_pull_request_events(store, &rt.github, &engine).await?;
+            for event in events {
+                let step = engine.step(event)?;
+                command_count += drain_after_step(
+                    &mut engine,
+                    store,
+                    host,
+                    opts,
+                    runtime,
+                    observe,
+                    step.commands,
+                )
+                .await?;
+            }
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             let interval = opts.target_recheck_secs.unwrap_or(15 * 60);
-            if !engine.snapshot().held_until_target_moves.is_empty()
+            if (!engine.snapshot().held_until_target_moves.is_empty()
+                || engine.snapshot().target_red_by_run.is_some())
                 && crate::isolation_evidence::recheck_due(&store.read_journal()?, now, interval)
             {
                 store.append_journal(&JournalLine {

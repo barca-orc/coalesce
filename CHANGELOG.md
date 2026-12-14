@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.43 (2026-12-14)
+
+- **Queue:** independent tested batches can land past PRs held for target validation while the target is healthy. Closed PRs leave the hold and new heads return to testing without waiting for a target recheck.
+
 ## 0.0.42 (2026-12-14)
 
 - **Replay:** require the same named test to fail in distinct attempts. A retry record can list its failed tests in `retry_failed_tests`. Distinct Depot job attempts count when their job key and test ID agree.

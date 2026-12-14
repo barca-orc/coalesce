@@ -245,6 +245,33 @@ impl Engine {
         let mut commands = Vec::new();
         let mut run_maybe_start_batch = true;
 
+        // Persisted parallel batches may have included a PR whose target hold is still active.
+        let stale: Vec<_> = self
+            .inner
+            .batches
+            .iter()
+            .filter_map(|batch| {
+                (!batch.land_dispatched
+                    && matches!(
+                        batch.status,
+                        BatchStatus::Forming
+                            | BatchStatus::Testing { .. }
+                            | BatchStatus::Passed { .. }
+                    )
+                    && batch
+                        .speculative_base
+                        .iter()
+                        .any(|pr| self.inner.held_until_target_moves.contains(pr)))
+                .then_some(batch.id)
+            })
+            .collect();
+        for batch in stale {
+            self.abort_batch_stale(
+                batch,
+                "speculative base includes a PR held for target validation",
+            )?;
+        }
+
         match event {
             EngineEvent::Enqueue {
                 pr,
@@ -332,6 +359,18 @@ impl Engine {
                     });
                 }
             }
+            EngineEvent::HeldPullRequestUpdated { pr } => {
+                if self.inner.held_until_target_moves.remove(&pr) {
+                    if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                        if item.status == QueueItemStatus::BisectHeld {
+                            item.status = QueueItemStatus::WaitingForDependencies;
+                        }
+                    }
+                    self.refresh_dependency_status();
+                    // Let already-tested work land before forming a batch for the new head.
+                    run_maybe_start_batch = false;
+                }
+            }
             EngineEvent::BatchRevisionReady { batch, revision } => {
                 if self
                     .inner
@@ -379,8 +418,8 @@ impl Engine {
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::TargetRecheckDue => {
-                self.inner.target_red_by_run = None;
-                if !self.inner.held_until_target_moves.is_empty() {
+                let had_red_target_run = self.inner.target_red_by_run.take().is_some();
+                if had_red_target_run || !self.inner.held_until_target_moves.is_empty() {
                     self.release_held_for_red_target();
                     self.clear_target_red();
                 }
@@ -793,6 +832,12 @@ impl Engine {
             if idx >= min_index {
                 break;
             }
+            if !self.inner.target_branch_red
+                && item.status == QueueItemStatus::BisectHeld
+                && self.inner.held_until_target_moves.contains(&item.pr)
+            {
+                continue;
+            }
             if Self::dependency_waiter_not_blocking_land(item, &self.inner.queue, min_index) {
                 continue;
             }
@@ -1192,6 +1237,7 @@ impl Engine {
         let mut evictions = Vec::new();
         let mut pending: Vec<(PullRequestId, String)> = vec![(pr, reason)];
         while let Some((target, target_reason)) = pending.pop() {
+            self.inner.held_until_target_moves.remove(&target);
             let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == target) else {
                 continue;
             };
@@ -2626,6 +2672,8 @@ impl Engine {
             .find(|q| q.pr == pr)
             .ok_or(EngineError::UnknownPullRequest(pr))?;
         item.status = QueueItemStatus::Merged;
+        self.inner.held_until_target_moves.remove(&pr);
+        self.inner.awaiting_target_run.remove(&pr);
         self.refresh_dependency_status();
         self.finish_landed_batch_if_complete(pr);
         self.close_terminal_passed_batches();
@@ -2949,6 +2997,9 @@ impl Engine {
             }
             if item.pr == head_pr {
                 break;
+            }
+            if self.inner.held_until_target_moves.contains(&item.pr) {
+                continue;
             }
             match item.status {
                 QueueItemStatus::Evicted { .. } | QueueItemStatus::Merged => {}
@@ -3679,6 +3730,95 @@ mod tests {
         for pr in [1u64, 3, 4, 5] {
             assert_eq!(status(pr), Some(QueueItemStatus::Merged), "pr {pr}");
         }
+    }
+
+    #[test]
+    fn new_batch_can_land_past_a_held_pr_only_while_target_is_healthy() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            max_parallel_batches: 2,
+            ..EngineConfig::default()
+        });
+        enqueue_two_parallel(1, &mut engine);
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: Revision("first".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiFailed {
+                batch: BatchId(0),
+                reason: "test failed".into(),
+                kind: CiFailureKind::Unknown,
+                culprit_belief: None,
+                failure_evidence: None,
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::TipValidationUnknown {
+                batch: BatchId(0),
+                reason: "cancelled".into(),
+            })
+            .unwrap();
+
+        let held = PullRequestId(1);
+        assert!(engine.snapshot().held_until_target_moves.contains(&held));
+        for event in [
+            EngineEvent::HeldPullRequestUpdated { pr: held },
+            EngineEvent::Dequeue {
+                pr: held,
+                reason: "closed".into(),
+            },
+        ] {
+            let mut updated = Engine::from_snapshot(engine.snapshot().clone());
+            updated.step(event.clone()).unwrap();
+            let snapshot = updated.snapshot();
+            assert!(!snapshot.held_until_target_moves.contains(&held));
+            match event {
+                EngineEvent::HeldPullRequestUpdated { .. } => {
+                    assert_eq!(snapshot.queue[0].status, QueueItemStatus::Pending);
+                }
+                _ => assert!(matches!(
+                    snapshot.queue[0].status,
+                    QueueItemStatus::Evicted { .. }
+                )),
+            }
+        }
+
+        enqueue_two_parallel(2, &mut engine);
+        assert!(engine.snapshot().batches[1].speculative_base.is_empty());
+        let mut legacy_snapshot = engine.snapshot().clone();
+        legacy_snapshot.batches[1].speculative_base.push(held);
+        let mut legacy = Engine::from_snapshot(legacy_snapshot);
+        legacy.step(EngineEvent::FlushBatchFormation).unwrap();
+        assert!(matches!(
+            legacy.snapshot().batches[1].status,
+            BatchStatus::Failed { .. }
+        ));
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(1),
+                revision: Revision("second".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::TargetBranchHealth { red: true })
+            .unwrap();
+        let pass = engine
+            .step(EngineEvent::BatchCiPassed { batch: BatchId(1) })
+            .unwrap();
+        assert!(pass
+            .commands
+            .iter()
+            .all(|command| !matches!(command, EngineCommand::LandTestedRevision { .. })));
+        let green = engine
+            .step(EngineEvent::TargetBranchHealth { red: false })
+            .unwrap();
+        assert!(green.commands.iter().any(|command| matches!(command,
+            EngineCommand::LandTestedRevision { pull_requests, .. } if pull_requests == &[PullRequestId(2)]
+        )));
+        assert!(engine.snapshot().held_until_target_moves.contains(&held));
     }
 
     #[test]

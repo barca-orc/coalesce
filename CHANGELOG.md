@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.19 (2026-12-14)
+
+- **Replay (flake rule):** a double failure outranks infrastructure text in the log. "Connection refused" and similar strings suggest a flake only when nothing shows the failure repeating: no failed retry (`observed_depot.json` `retry_failed`), fewer than two failed attempts, and no independent solo-on-tip failure in a multi-PR batch. Previously a recorded solo failure made the flake call more likely.
+
 ## 0.0.18 (2026-12-14)
 
 - **Graph (soundness):** never graph-eliminate a PR with `solo_on_tip_failed` for that failure; mark syntax-broken sources in `ImportGraph::unparseable` and keep those PRs; score unparseable edits and shared-module fan-in for ranking.

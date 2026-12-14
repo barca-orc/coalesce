@@ -39,8 +39,22 @@ pub struct PullRequestMeta {
     pub changed_files: Vec<PathBuf>,
 }
 
+/// What the target branch's own CI run showed for the failing tests.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetResult {
+    /// No target run recorded, or its jobs were skipped.
+    #[default]
+    Unknown,
+    Passed,
+    Failed,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ObservedFailures {
+    /// Explicit target result. An empty `develop_failed` alone does not mean the target passed.
+    #[serde(default)]
+    pub target: TargetResult,
     #[serde(default)]
     pub develop_failed: Vec<String>,
     #[serde(default)]
@@ -63,6 +77,11 @@ pub struct ObservedFailures {
 }
 
 impl ObservedFailures {
+    /// The target has a recorded result: explicit, or failing tests listed in `develop_failed`.
+    pub fn target_known(&self) -> bool {
+        self.target != TargetResult::Unknown || !self.develop_failed.is_empty()
+    }
+
     pub fn classify_signal(
         &self,
         failed: &str,
@@ -91,6 +110,16 @@ pub struct BatchBlameAnswer {
     pub land: Vec<u64>,
     #[serde(default)]
     pub retry: bool,
+    /// PRs truly at fault, kept even when the right decision now is to defer.
+    #[serde(default)]
+    pub at_fault: Vec<u64>,
+}
+
+impl BatchBlameAnswer {
+    /// The PR at fault for rank and elimination scoring: `at_fault`, else the first reject.
+    pub fn pr_at_fault(&self) -> Option<u64> {
+        self.at_fault.first().or(self.reject.first()).copied()
+    }
 }
 
 #[derive(Debug, Deserialize)]

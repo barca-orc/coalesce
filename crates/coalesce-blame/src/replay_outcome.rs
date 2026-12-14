@@ -124,6 +124,27 @@ pub fn decide_with_replay_rules(
     analyses: &[FailureAnalysis],
     blamed: &[BlameResult],
 ) -> BatchOutcomeDecision {
+    require_known_target(case, decide_unguarded(case, analyses, blamed))
+}
+
+/// With no recorded target result, a batch failure may be the target's own: reject and land
+/// nobody (a retry may stand) until the target has an explicit pass or failure.
+fn require_known_target(case: &BatchBlameCase, d: BatchOutcomeDecision) -> BatchOutcomeDecision {
+    if case.observed.target_known() {
+        return d;
+    }
+    BatchOutcomeDecision {
+        reject: vec![],
+        land: vec![],
+        retry: d.retry,
+    }
+}
+
+fn decide_unguarded(
+    case: &BatchBlameCase,
+    analyses: &[FailureAnalysis],
+    blamed: &[BlameResult],
+) -> BatchOutcomeDecision {
     if case.arming_order.len() == 1 {
         if let Some(d) = single_pr_batch_outcome(case, analyses, blamed) {
             let d = strip_order_dependent_target_rejects(case, &d);
@@ -487,6 +508,38 @@ mod tests {
             materialize: Default::default(),
             base_fixture_files: Default::default(),
         }
+    }
+
+    fn one_pr_own_failure(target: crate::case::TargetResult) -> BatchOutcomeDecision {
+        let case = minimal_case(
+            ObservedFailures {
+                target,
+                batch_failed: vec!["tests/a.py::test_x".into()],
+                solo_on_tip_failed: [(101, vec!["tests/a.py::test_x".into()])].into(),
+                ..Default::default()
+            },
+            vec![101],
+        );
+        let blamed = vec![BlameResult {
+            failure: "tests/a.py::test_x".into(),
+            implicated_prs: vec![101],
+            eliminated_prs: vec![],
+            rank_details: vec![],
+        }];
+        let analyses = analyses_from_blame(&case, &blamed);
+        decide_with_replay_rules(&case, &analyses, &blamed)
+    }
+
+    #[test]
+    fn unknown_target_rejects_nobody() {
+        let d = one_pr_own_failure(crate::case::TargetResult::Unknown);
+        assert!(d.reject.is_empty() && d.land.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn passed_target_allows_reject() {
+        let d = one_pr_own_failure(crate::case::TargetResult::Passed);
+        assert_eq!(d.reject, vec![101]);
     }
 
     #[test]

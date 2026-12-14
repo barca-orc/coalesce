@@ -21,6 +21,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": ["tests/test_row.py::test_row"],
     "solo_on_tip_failed": {

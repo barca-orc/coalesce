@@ -1,6 +1,6 @@
 //! Derive `develop_failed` and flake signals from per-job batch vs tip attempts.
 
-use crate::case::ObservedFailures;
+use crate::case::{ObservedFailures, TargetResult};
 use crate::test_id::pytest_node_ids_match;
 use serde::Deserialize;
 
@@ -52,6 +52,35 @@ pub fn merge_job_observations(observed: &mut ObservedFailures, file: &JobObserva
         }
     }
     observed.develop_failed = develop;
+    if observed.target == TargetResult::Unknown {
+        observed.target = target_from_job_records(file, &observed.batch_failed);
+    }
+}
+
+/// Known only when every batch failure has a tip job that explicitly passed or failed.
+fn target_from_job_records(file: &JobObservationFile, batch_failed: &[String]) -> TargetResult {
+    if !file.tip_failed_tests.is_empty() {
+        return TargetResult::Failed;
+    }
+    let tip_for = |failed: &String| {
+        file.jobs
+            .iter()
+            .find(|j| pytest_node_ids_match(&j.name, failed))
+            .map(|j| j.tip.as_str())
+    };
+    let tips: Vec<Option<&str>> = batch_failed.iter().map(tip_for).collect();
+    if tips.is_empty()
+        || tips
+            .iter()
+            .any(|t| !t.is_some_and(|s| is_failed(s) || is_passed(s)))
+    {
+        return TargetResult::Unknown;
+    }
+    if tips.iter().any(|t| t.is_some_and(is_failed)) {
+        TargetResult::Failed
+    } else {
+        TargetResult::Passed
+    }
 }
 
 pub fn merge_solo_from_job_records(
@@ -123,6 +152,31 @@ pub fn solo_from_job_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn target_for(tip: &str) -> TargetResult {
+        let file = JobObservationFile {
+            jobs: vec![JobSignalRecord {
+                name: "tests/a.py::test_x".into(),
+                batch: "failed".into(),
+                tip: tip.into(),
+            }],
+            tip_failed_tests: vec![],
+        };
+        let mut observed = ObservedFailures {
+            batch_failed: vec!["tests/a.py::test_x[p]".into()],
+            ..Default::default()
+        };
+        merge_job_observations(&mut observed, &file);
+        observed.target
+    }
+
+    #[test]
+    fn target_known_only_from_explicit_tip_results() {
+        assert_eq!(target_for("passed"), TargetResult::Passed);
+        assert_eq!(target_for("failed"), TargetResult::Failed);
+        assert_eq!(target_for("skipped"), TargetResult::Unknown);
+        assert_eq!(target_for(""), TargetResult::Unknown);
+    }
 
     #[test]
     fn tip_passed_lists_batch_only_failure() {

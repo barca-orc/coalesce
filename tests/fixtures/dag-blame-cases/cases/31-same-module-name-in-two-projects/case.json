@@ -21,6 +21,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": ["apps/worker/tests/test_queue.py::test_attempts"],
     "solo_on_tip_failed": {

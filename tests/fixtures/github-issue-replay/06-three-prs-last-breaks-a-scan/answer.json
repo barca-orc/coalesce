@@ -18,13 +18,11 @@
       ]
     }
   ],
-  "reject": [
-    63
-  ],
-  "land": [
-    61,
-    62
-  ],
+  "reject": [],
+  "land": [],
   "retry": false,
-  "notes": "The failure message names tidepool/whelk.py, which only PR 63 changes. PRs 61 and 62 are fine together."
+  "notes": "The failure message names tidepool/whelk.py, which only PR 63 changes. PRs 61 and 62 are fine together. No target branch result is recorded, so the step now is to run the failed tests on the target and reject nobody yet; once the target passes, the answer is to reject PR 63.",
+  "at_fault": [
+    63
+  ]
 }

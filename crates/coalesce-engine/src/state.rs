@@ -2052,6 +2052,11 @@ impl Engine {
             if let Some(session) = self.inner.bisect.session.as_mut() {
                 let probe_ids: Vec<u64> = prs.iter().map(|p| p.0).collect();
                 session.belief = observe_probe_fail(&session.belief, &probe_ids);
+                if prs.len() > 1 {
+                    // Split this failed partition without discarding sibling partitions.
+                    // Its members can all pass alone when the failure is an interaction.
+                    session.score_driven = false;
+                }
                 let kind_for_resolution = session.kind;
                 self.apply_batch_failure_resolution(
                     Some(batch),
@@ -4440,6 +4445,78 @@ mod tests {
                 .iter()
                 .all(|command| !matches!(command, EngineCommand::NotifyUser { .. })));
         }
+    }
+
+    #[test]
+    fn an_innocent_top_ranked_pr_does_not_stall_an_interaction_investigation() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 5,
+            solo_unknown_tip_validation: true,
+            ..EngineConfig::default()
+        });
+        for pr in 1..=5 {
+            enqueue_two_parallel(pr, &mut engine);
+        }
+        let pair = [PullRequestId(1), PullRequestId(3)];
+        let bunch = engine.snapshot().batches[0].id;
+        let mut notices = 0;
+        let mut landed = vec![];
+        for _ in 0..18 {
+            let Some((batch, prs)) = engine
+                .snapshot()
+                .batches
+                .iter()
+                .find(|row| matches!(row.status, BatchStatus::Forming))
+                .map(|row| (row.id, row.pull_requests.clone()))
+            else {
+                break;
+            };
+            engine
+                .step(EngineEvent::BatchRevisionReady {
+                    batch,
+                    revision: Revision(format!("batch-{}", batch.0)),
+                })
+                .unwrap();
+            let event = if pair.iter().all(|pr| prs.contains(pr)) {
+                EngineEvent::BatchCiFailed {
+                    batch,
+                    reason: "combined failure".into(),
+                    kind: CiFailureKind::Unknown,
+                    culprit_belief: (batch == bunch).then(|| {
+                        coalesce_attribution::CulpritBelief::with_scores(
+                            &[1, 2, 3, 4, 5],
+                            &[0.025, 0.9, 0.025, 0.025, 0.025],
+                            coalesce_attribution::CulpritSupport::Solo,
+                        )
+                    }),
+                    failure_evidence: None,
+                }
+            } else {
+                EngineEvent::BatchCiPassed { batch }
+            };
+            let step = engine.step(event).unwrap();
+            for command in step.commands {
+                match command {
+                    EngineCommand::NotifyUser { .. } => notices += 1,
+                    EngineCommand::LandTestedRevision { pull_requests, .. } => {
+                        landed.extend(pull_requests)
+                    }
+                    EngineCommand::NotifyEvicted { pr, .. } => panic!("wrongly evicted {pr}"),
+                    _ => {}
+                }
+            }
+            engine.step(EngineEvent::FlushBatchFormation).unwrap();
+        }
+        assert_eq!(
+            engine.snapshot().batches[1].pull_requests,
+            [PullRequestId(2)]
+        );
+        assert_eq!(engine.snapshot().interaction_held, BTreeSet::from(pair));
+        assert_eq!(notices, 1);
+        assert_eq!(
+            landed,
+            [PullRequestId(2), PullRequestId(4), PullRequestId(5)]
+        );
     }
 
     #[test]

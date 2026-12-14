@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.59 (2026-12-14)
+
+- **Queue:** preserve deferred sibling probes after a ranked probe finds a failing partition. If every part passes alone, continue the interaction investigation and hold the pair that reproduces the failure.
+
 ## 0.0.58 (2026-12-14)
 
 - **Queue:** wait for pending isolated target validation before landing siblings, then resume landing when a result arrives or expires.

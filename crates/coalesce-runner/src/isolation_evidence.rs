@@ -248,6 +248,22 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
     open.into_values().collect()
 }
 
+pub const TARGET_RECHECK: &str = "target_recheck";
+
+/// Held PRs are due for another try once `interval` seconds passed since the latest target
+/// run started or the latest recheck.
+pub fn recheck_due(lines: &[JournalLine], now: u64, interval: u64) -> bool {
+    let last = lines
+        .iter()
+        .filter_map(|l| match l.kind.as_str() {
+            "tip_run_started" => l.detail.get("started_at").and_then(|v| v.as_u64()),
+            TARGET_RECHECK => l.detail.get("at").and_then(|v| v.as_u64()),
+            _ => None,
+        })
+        .max();
+    last.is_none_or(|t| now.saturating_sub(t) >= interval)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +439,23 @@ mod tests {
             ),
             (3, "r1", 100)
         );
+    }
+
+    #[test]
+    fn recheck_waits_for_the_interval_after_the_last_target_run() {
+        let j = |kind: &str, d: serde_json::Value| JournalLine {
+            kind: kind.into(),
+            detail: d,
+        };
+        let lines = vec![j(
+            "tip_run_started",
+            serde_json::json!({"batch": 1, "started_at": 1000}),
+        )];
+        assert!(!recheck_due(&lines, 1500, 900));
+        assert!(recheck_due(&lines, 1900, 900));
+        let mut later = lines.clone();
+        later.push(j(TARGET_RECHECK, serde_json::json!({"at": 1900})));
+        assert!(!recheck_due(&later, 2000, 900));
     }
 
     #[test]

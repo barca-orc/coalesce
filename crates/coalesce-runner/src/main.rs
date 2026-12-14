@@ -67,6 +67,10 @@ enum Commands {
         /// unknown (nobody is evicted). Default: 1800.
         #[arg(long, value_name = "SECONDS")]
         target_run_limit_secs: Option<u64>,
+        /// Seconds PRs held for a red or unknown target wait before they are tested again on
+        /// the same target revision. Default: 900.
+        #[arg(long, value_name = "SECONDS")]
+        target_recheck_secs: Option<u64>,
         /// Wall-clock budget; `0` runs a single tick (default).
         #[arg(long, default_value_t = 0)]
         budget_secs: u64,
@@ -201,6 +205,7 @@ fn main() {
             shadow_simulate,
             flake_redispatch,
             target_run_limit_secs,
+            target_recheck_secs,
             budget_secs,
             poll_interval_secs,
         } => {
@@ -268,6 +273,7 @@ fn main() {
                 failure_workspace: failure_workspace.as_deref(),
                 flake_redispatch: write_mode == RunWriteMode::Live && flake_redispatch,
                 target_run_limit_secs,
+                target_recheck_secs,
             };
             if budget_secs > 0 {
                 let gh_cfg_path = github_config.clone();

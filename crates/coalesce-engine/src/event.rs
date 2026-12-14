@@ -95,6 +95,9 @@ pub enum EngineEvent {
         #[serde(default)]
         reason: String,
     },
+    /// PRs held for a red or unknown target have waited long enough: test them again even if
+    /// the target revision did not change (its CI may have turned green on a re-run).
+    TargetRecheckDue,
     /// CI never reported before deadline (catalog #28).
     BatchCiTimedOut {
         batch: BatchId,

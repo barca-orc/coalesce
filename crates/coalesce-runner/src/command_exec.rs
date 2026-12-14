@@ -2591,7 +2591,7 @@ mod tests {
             (
                 TARGET_HEALTH_STARTED,
                 serde_json::json!({
-                    "revision": tip.0, "run": "target-check", "started_at": unix_now(),
+                    "revision": tip.0, "run": "depot-run-target-check", "started_at": unix_now(),
                 }),
             ),
         ] {

@@ -437,7 +437,10 @@ pub async fn run_tick(
                 matches!(batch.status, coalesce_engine::BatchStatus::Testing { .. })
                     && crate::command_exec::batch_waiting_for_target_health(&journal, batch.id)
             });
+            let conflicting_host_failure = !host.tip_failed_tests.is_empty()
+                && crate::isolation_evidence::last_target_health(&journal, &tip.0) == Some(true);
             let needs_recheck = (snapshot.target_branch_red
+                || conflicting_host_failure
                 || waiting_for_target
                 || snapshot.held_until_target_moves.iter().any(|pr| {
                     !snapshot.flake_held.contains(pr)
@@ -557,7 +560,32 @@ pub async fn run_tick(
         })?;
     }
 
-    let plan = reconcile_to_events(prior.as_ref(), host);
+    let confirmed_target_pass = opts.write_mode.dispatches_ci()
+        && crate::isolation_evidence::last_target_health(
+            &store.read_journal()?,
+            &host.branch_tip.0,
+        ) == Some(true);
+    let effective_host;
+    let host_for_plan = if confirmed_target_pass && !host.tip_failed_tests.is_empty() {
+        // Host observations can still list the earlier failed run at this exact commit.
+        effective_host = HostReconcileView {
+            tip_failed_tests: Vec::new(),
+            ..host.clone()
+        };
+        &effective_host
+    } else {
+        host
+    };
+    let mut plan = reconcile_to_events(prior.as_ref(), host_for_plan);
+    if confirmed_target_pass
+        && (engine.snapshot().target_branch_red
+            || !engine.snapshot().held_until_target_moves.is_empty())
+    {
+        plan.events.push(EngineEvent::TargetHealthChecked {
+            revision: host.branch_tip.clone(),
+            passed: true,
+        });
+    }
 
     store.append_journal(&JournalLine {
         kind: "reconcile_plan".into(),
@@ -781,6 +809,54 @@ mod tests {
     use coalesce_engine::PullRequestId;
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn a_recorded_pass_clears_an_old_red_observation_at_the_same_commit() {
+        use coalesce_engine::{EngineConfig, Revision};
+        let directory = tempfile::tempdir().unwrap();
+        let store = StateStore::new(directory.path());
+        store.ensure_dir().unwrap();
+        let revision = Revision("same-target".into());
+        let mut engine = Engine::new(EngineConfig::default());
+        engine
+            .step(EngineEvent::TargetBranchAdvanced {
+                revision: revision.clone(),
+                force: false,
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::TargetHealthChecked {
+                revision: revision.clone(),
+                passed: false,
+            })
+            .unwrap();
+        store.save_snapshot(engine.snapshot()).unwrap();
+        store
+            .append_journal(&JournalLine {
+                kind: crate::isolation_evidence::TARGET_HEALTH_COMPLETE.into(),
+                detail: serde_json::json!({"revision": revision.0, "passed": true}),
+            })
+            .unwrap();
+        let host = HostReconcileView {
+            branch_tip: revision,
+            tip_failed_tests: vec!["tests/test_queue.py::test_status".into()],
+            armed_pull_requests: vec![],
+            batch_runs: vec![],
+            merged_pull_requests: vec![],
+        };
+        let opts = RunOptions {
+            write_mode: RunWriteMode::ShadowSimulate,
+            failure_fixture: None,
+            failure_workspace: None,
+            flake_redispatch: false,
+            target_run_limit_secs: None,
+            target_recheck_secs: None,
+        };
+        run_tick(&store, &host, &opts, None, None).await.unwrap();
+        assert!(!store.load_snapshot().unwrap().unwrap().target_branch_red);
+        run_tick(&store, &host, &opts, None, None).await.unwrap();
+        assert!(!store.load_snapshot().unwrap().unwrap().target_branch_red);
+    }
 
     #[tokio::test]
     async fn a_red_target_recheck_notice_is_posted_once() {

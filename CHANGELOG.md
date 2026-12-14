@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.60 (2026-12-14)
+
+- **Queue:** investigate up to ten interaction pairs in initial graph rank order. A five-PR batch can test every dependency-valid pair before holding the unresolved group.
+
 ## 0.0.59 (2026-12-14)
 
 - **Queue:** preserve deferred sibling probes after a ranked probe finds a failing partition. If every part passes alone, continue the interaction investigation and hold the pair that reproduces the failure.

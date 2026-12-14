@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.40 (2026-12-14)
+
+- **Runner (item 81):** a batch whose same-tree rerun passes now passes: the runner journals `flake_rerun_passed`, records the pass as the PR's isolating run (one-PR batches), and reports `BatchCiPassed`. Nothing is blamed, no target run starts, and the PRs land on the tested revision. Before, the runner reported a transient failure, the target run evicted the healthy PR, and the replay's "retry" started one more run whose result nobody used.
+
 ## 0.0.39 (2026-12-14)
 
 - **Blame (item 80, regression from #31):** the graph can no longer overrule a repeated failure. A one-PR batch that failed twice (a failed retry, or two failed attempts; `repeat_failed`), with a target result for the failing tests, rejects its PR even when the graph clears it. The graph only orders probes. The graph-cleared retry now applies only to a single failed run with a known target result; with no target result the decision is to defer (the target run comes first), not retry (variant 10c).

@@ -599,14 +599,24 @@ async fn dispatch_run_ci(
             )
             .await?;
             journal_failure_observed(store, batch, &active_run, &observed)?;
-            if observed.deterministic != Some(false) {
-                journal_isolating_run(
-                    store,
-                    engine,
-                    batch,
-                    RunResult::from_failed_tests(false, &observed.batch_failed),
-                )?;
+            if observed.deterministic == Some(false) {
+                // The same tree passed on the rerun: the batch passed. Nothing is blamed, no
+                // target run is started, and the PRs land on the tested revision.
+                store
+                    .append_journal(&JournalLine {
+                        kind: "flake_rerun_passed".into(),
+                        detail: serde_json::json!({ "batch": batch.0, "run": active_run.0 }),
+                    })
+                    .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
+                return Ok(vec![EngineEvent::BatchCiPassed { batch }]);
             }
+            journal_isolating_run(
+                store,
+                engine,
+                batch,
+                RunResult::from_failed_tests(false, &observed.batch_failed),
+            )?;
             use coalesce_connectors::TipCheckOutcome;
             if matches!(
                 github

@@ -5,7 +5,6 @@ use crate::case::BatchBlameCase;
 use crate::decision::{FailureAnalysis, FailureCauseTag};
 use crate::failure_classifier::FailureClass;
 use crate::test_id::pytest_node_ids_match;
-use coalesce_parser::{parse_failure_reference, FailureKind};
 
 fn arming_index(order: &[u64], pr: u64) -> usize {
     order.iter().position(|p| *p == pr).unwrap_or(0)
@@ -87,6 +86,16 @@ pub fn analyze_failure_from_evidence(
         FailureCauseTag::Flake
     } else if leg_not_run_on_pr(case, failed).is_some() {
         FailureCauseTag::LegNotRunOnPr
+    } else if let Some(pr) = solo_tip_pr_for_signal(case, failed) {
+        if case.arming_order.len() == 1 || implicated.is_empty() || implicated.contains(&pr) {
+            if !case.observed.batch_env.is_empty() {
+                FailureCauseTag::OwnFailure
+            } else {
+                FailureCauseTag::StaleBase
+            }
+        } else {
+            FailureCauseTag::PrPair
+        }
     } else if implicated.len() == 1
         && solo_on_tip_lists_failure(case, implicated[0], failed)
         && !case.observed.batch_env.is_empty()
@@ -94,10 +103,7 @@ pub fn analyze_failure_from_evidence(
         FailureCauseTag::OwnFailure
     } else if implicated.len() == 1 && solo_on_tip_lists_failure(case, implicated[0], failed) {
         FailureCauseTag::StaleBase
-    } else if (implicated.len() == 1 && case.arming_order.len() > 1)
-        || implicated.len() >= 2
-        || implicated.is_empty()
-    {
+    } else if implicated.len() >= 2 || implicated.is_empty() || case.arming_order.len() > 1 {
         FailureCauseTag::PrPair
     } else {
         FailureCauseTag::OwnFailure
@@ -123,33 +129,46 @@ fn infer_culprit_sets(
     if let Some(pr) = leg_not_run_on_pr(case, failed) {
         return vec![vec![pr]];
     }
+    if let Some(pr) = solo_tip_pr_for_signal(case, failed) {
+        if case.arming_order.contains(&pr) {
+            return vec![vec![pr]];
+        }
+    }
     if implicated.len() >= 2 {
-        let mut set: Vec<u64> = implicated.to_vec();
-        set.sort_by_key(|p| arming_index(&case.arming_order, *p));
-        return vec![set];
+        if let Some(set) = pair_culprit_with_recorded_runs(case, failed, implicated) {
+            return vec![set];
+        }
+        return Vec::new();
     }
     if implicated.len() == 1 {
         let pr = implicated[0];
         if solo_on_tip_lists_failure(case, pr, failed) || case.arming_order.len() == 1 {
             return vec![vec![pr]];
         }
-        let idx = arming_index(&case.arming_order, pr);
-        let mut set = vec![pr];
-        if idx > 0 {
-            set.push(case.arming_order[idx - 1]);
-        }
-        if idx + 1 < case.arming_order.len() {
-            set.push(case.arming_order[idx + 1]);
-        }
-        set.sort_by_key(|p| arming_index(&case.arming_order, *p));
-        set.dedup();
-        return vec![set];
-    }
-    let reference = parse_failure_reference(failed);
-    if matches!(reference.kind, FailureKind::Shard) && case.arming_order.len() >= 2 {
-        return vec![case.arming_order.clone()];
+        return Vec::new();
     }
     Vec::new()
+}
+
+/// Both PRs pass alone on the tip for this failure, and the batch still fails with them implicated.
+fn pair_culprit_with_recorded_runs(
+    case: &BatchBlameCase,
+    failed: &str,
+    implicated: &[u64],
+) -> Option<Vec<u64>> {
+    if implicated.len() < 2 {
+        return None;
+    }
+    let all_pass_alone_on_tip = implicated.iter().all(|pr| {
+        case.observed.solo_on_tip_failed.contains_key(pr)
+            && !solo_on_tip_lists_failure(case, *pr, failed)
+    });
+    if !all_pass_alone_on_tip {
+        return None;
+    }
+    let mut set: Vec<u64> = implicated.to_vec();
+    set.sort_by_key(|p| arming_index(&case.arming_order, *p));
+    Some(set)
 }
 
 pub fn analyze_batch_from_blame(

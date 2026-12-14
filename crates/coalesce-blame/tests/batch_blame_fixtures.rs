@@ -198,7 +198,7 @@ fn import_blame_matches_answer_key() {
             let mut expected: std::collections::BTreeSet<u64> =
                 expect.implicated_by_imports.iter().copied().collect();
             for inv in &expect.invisible_to_imports {
-                if !inv.why.contains("no file dependency") {
+                if inv.expect_suspect {
                     expected.insert(inv.pr);
                 }
             }

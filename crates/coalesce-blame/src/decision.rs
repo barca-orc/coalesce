@@ -67,10 +67,14 @@ pub fn sanitize_batch_outcome(
     decision
 }
 
-/// Among a culprit set, reject the PR armed **last** (pair rule in fixture keys).
+/// Reject only when the culprit set is a single PR (isolating or leg evidence).
 pub fn reject_from_culprit_set(culprits: &[u64], arming_order: &[u64]) -> Option<u64> {
     let _ = arming_order;
-    culprits.iter().max().copied()
+    match culprits.len() {
+        0 => None,
+        1 => Some(culprits[0]),
+        _ => None,
+    }
 }
 
 pub fn decide_batch_outcome(
@@ -191,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn pair_rejects_later_armed() {
+    fn pair_culprit_set_defers_without_singleton_evidence() {
         let d = decide_batch_outcome(
             &[101, 102, 103],
             &[FailureAnalysis {
@@ -201,7 +205,7 @@ mod tests {
             }],
         );
         assert!(!d.retry);
-        assert_eq!(d.reject, vec![102]);
-        assert_eq!(d.land, vec![101, 103]);
+        assert!(d.reject.is_empty());
+        assert!(d.land.is_empty());
     }
 }

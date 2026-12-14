@@ -68,6 +68,9 @@ fn should_eliminate_pr(
     input: &EliminationRankInput<'_>,
     entry: Option<&Path>,
 ) -> bool {
+    let Some(entry) = entry else {
+        return false;
+    };
     if meta.changed_files.is_empty() {
         return false;
     }
@@ -78,16 +81,32 @@ fn should_eliminate_pr(
     {
         return false;
     }
-    if keep_pr_off_import_graph(meta, input, entry) {
+    if keep_pr_off_import_graph(meta, input, Some(entry)) {
         return false;
     }
     if input.log_path_prs.contains(&meta.number) {
         return false;
     }
-    !meta
+    if meta
         .changed_files
         .iter()
         .any(|changed| input.reachable_files.contains(changed))
+    {
+        return false;
+    }
+    if failure_may_read_paths_from_disk(entry)
+        && meta.changed_files.iter().any(|f| {
+            f.starts_with("docs/")
+                || is_unmodeled_change_path(f)
+                || (f.starts_with("tests/")
+                    && f.extension().is_some_and(|e| e == "py")
+                    && f != entry
+                    && !input.case.base_fixture_files.contains(f))
+        })
+    {
+        return false;
+    }
+    true
 }
 
 /// PRs that can affect a failure without an import edge (docs on disk, new test files, shards).
@@ -141,15 +160,11 @@ fn lossy_manifest_failure(entry: &Path) -> bool {
 
 fn failure_may_read_paths_from_disk(entry: &Path) -> bool {
     let lossy = entry.to_string_lossy();
-    let name = entry
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
     lossy.contains("manifest")
         || lossy.contains("licen")
-        || name.contains("doc")
-        || name.contains("readme")
-        || name.contains("states")
+        || lossy.contains("/docs/")
+        || lossy.ends_with("/README.md")
+        || lossy.contains("states")
 }
 
 pub fn is_unmodeled_change_path(path: &Path) -> bool {

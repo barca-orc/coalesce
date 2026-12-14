@@ -88,6 +88,13 @@ pub enum EngineEvent {
         #[serde(default)]
         tip_failed: Vec<String>,
     },
+    /// The target run gave no usable result (failed with no test names, cancelled, or not
+    /// finished in time): nobody is evicted, and the PR waits for the target to change.
+    TipValidationUnknown {
+        batch: BatchId,
+        #[serde(default)]
+        reason: String,
+    },
     /// CI never reported before deadline (catalog #28).
     BatchCiTimedOut {
         batch: BatchId,

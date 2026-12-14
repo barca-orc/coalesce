@@ -373,6 +373,10 @@ impl Engine {
                 self.tip_validation_complete(batch, batch_failed, tip_failed, &mut commands)?;
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
+            EngineEvent::TipValidationUnknown { batch, .. } => {
+                self.tip_validation_unknown(batch);
+                run_maybe_start_batch = self.bisect_idle_for_formation();
+            }
             EngineEvent::MergeSucceeded { pr } => {
                 self.mark_merged(pr)?;
                 self.invalidate_testing_batches_after_land(pr);
@@ -1945,6 +1949,22 @@ impl Engine {
         Ok(())
     }
 
+    /// No usable target result: evict nobody. The PR that failed alone leaves the bisect and
+    /// waits for a new target revision rather than being retested on the same tip.
+    fn tip_validation_unknown(&mut self, batch: BatchId) {
+        for pr in self.batch_pull_requests(batch) {
+            self.inner.awaiting_target_run.remove(&pr);
+            if self.pr_is_terminal(pr) {
+                continue;
+            }
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                item.status = QueueItemStatus::BisectHeld;
+            }
+            self.inner.held_until_target_moves.insert(pr);
+            self.drop_from_bisect(pr);
+        }
+    }
+
     fn tip_validation_complete(
         &mut self,
         batch: BatchId,
@@ -3418,6 +3438,17 @@ mod tests {
         bad: u64,
         tip_first: bool,
     ) {
+        drive_host_with(engine, commands, bad, tip_first, false)
+    }
+
+    /// `tip_unknown`: every target run gives no usable result.
+    fn drive_host_with(
+        engine: &mut Engine,
+        commands: Vec<EngineCommand>,
+        bad: u64,
+        tip_first: bool,
+        tip_unknown: bool,
+    ) {
         let mut commands: std::collections::VecDeque<EngineCommand> =
             commands.into_iter().rev().collect();
         let mut steps = 0;
@@ -3493,6 +3524,12 @@ mod tests {
                         vec![EngineEvent::BatchCiPassed { batch }]
                     }
                 }
+                EngineCommand::RunTipChecks { batch, .. } if tip_unknown => {
+                    vec![EngineEvent::TipValidationUnknown {
+                        batch,
+                        reason: "cancelled".into(),
+                    }]
+                }
                 EngineCommand::RunTipChecks { batch, .. } => {
                     vec![EngineEvent::TipValidationComplete {
                         batch,
@@ -3564,6 +3601,47 @@ mod tests {
                     "bad {bad}, tip_first {tip_first}, pr {pr}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn unknown_target_result_evicts_nobody_and_the_rest_land() {
+        let mut engine = Engine::new(EngineConfig::default());
+        let mut commands = Vec::new();
+        for pr in 1u64..=5 {
+            let step = engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(pr),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+            commands.extend(step.commands);
+        }
+        commands.extend(
+            engine
+                .step(EngineEvent::FlushBatchFormation)
+                .unwrap()
+                .commands,
+        );
+        drive_host_with(&mut engine, commands, 2, true, true);
+        let status = |pr: u64| {
+            engine
+                .snapshot()
+                .queue
+                .iter()
+                .find(|q| q.pr == PullRequestId(pr))
+                .map(|q| q.status.clone())
+        };
+        assert_eq!(evicted(&engine), Vec::<u64>::new());
+        assert_eq!(status(2), Some(QueueItemStatus::BisectHeld));
+        for pr in [1u64, 3, 4, 5] {
+            assert_eq!(status(pr), Some(QueueItemStatus::Merged), "pr {pr}");
         }
     }
 

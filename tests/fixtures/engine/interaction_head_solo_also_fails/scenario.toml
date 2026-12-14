@@ -24,6 +24,15 @@ batch_ci_failed = { batch = 1, reason = "solo also red", kind = "unknown" }
 [[step]]
 tip_validation_complete = { batch = 1, batch_failed = [], tip_failed = [] }
 
+[[step]]
+batch_revision_ready = { batch = 2, revision = "spec-b-solo" }
+
+[[step]]
+batch_ci_passed = { batch = 2 }
+
+[[step]]
+merge_succeeded = 2
+
 [expect]
 pr_1 = "evicted"
-pr_2 = "evicted"
+pr_2 = "merged"

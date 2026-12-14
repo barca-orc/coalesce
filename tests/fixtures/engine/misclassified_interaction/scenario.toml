@@ -23,6 +23,21 @@ batch_revision_ready = { batch = 1, revision = "solo-pr1" }
 batch_ci_passed = { batch = 1 }
 
 [[step]]
+batch_revision_ready = { batch = 2, revision = "solo-pr2" }
+
+[[step]]
+batch_ci_failed = { batch = 2, reason = "PR 2 fails alone", kind = "unknown" }
+
+[[step]]
+tip_validation_complete = { batch = 2, batch_failed = ["tests/t.py::t"], tip_failed = [] }
+
+[[step]]
+batch_revision_ready = { batch = 3, revision = "tested-pr1" }
+
+[[step]]
+batch_ci_passed = { batch = 3 }
+
+[[step]]
 merge_succeeded = 1
 
 [expect]

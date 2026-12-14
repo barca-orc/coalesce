@@ -281,7 +281,12 @@ pub async fn run_tick(
     let store_generation = head.as_ref().map(|h| h.generation).unwrap_or(0);
     let prior = head.as_ref().map(|h| h.snap.clone());
     let mut engine = head
-        .map(|h| Engine::from_snapshot(h.snap))
+        .map(|mut h| {
+            if runtime.is_some() && opts.write_mode.writes_github_outcomes() {
+                h.snap.config.solo_unknown_tip_validation = true;
+            }
+            Engine::from_snapshot(h.snap)
+        })
         .unwrap_or_else(|| Engine::new(EngineConfig::default()));
     let mut decisions = Vec::new();
     let mut command_count = 0usize;
@@ -354,10 +359,9 @@ pub async fn run_tick(
             });
             if (snapshot.target_branch_red
                 || waiting_for_target
-                || snapshot
-                    .held_until_target_moves
-                    .iter()
-                    .any(|pr| !snapshot.flake_held.contains(pr)))
+                || snapshot.held_until_target_moves.iter().any(|pr| {
+                    !snapshot.flake_held.contains(pr) && !snapshot.interaction_held.contains(pr)
+                }))
                 && *tip == host.branch_tip
                 && crate::isolation_evidence::target_recheck_attempts(&journal, &tip.0)
                     < crate::isolation_evidence::MAX_TARGET_RECHECKS
@@ -400,6 +404,10 @@ pub async fn run_tick(
                     || engine
                         .snapshot()
                         .flake_held
+                        .contains(&coalesce_engine::PullRequestId(*pr))
+                    || engine
+                        .snapshot()
+                        .interaction_held
                         .contains(&coalesce_engine::PullRequestId(*pr))
             })
         {

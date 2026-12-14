@@ -41,7 +41,8 @@ pub use job_observation::{
 pub use log_blame::{log_implicated_prs, log_strong_prs, merge_log_blame};
 pub use log_evidence::{log_odds_from_signals, LogEvidenceConfig};
 pub use materialize::{
-    base_fixture_files, file_changes, file_to_pr_map, materialize_batch_tree, prepare_fixture_case,
+    base_fixture_files, file_change_from_patch, file_changes, file_to_pr_map,
+    materialize_batch_tree, prepare_fixture_case,
 };
 pub use probe_prior::{belief_from_import_implication, first_probe_prs, probe_order_from_imports};
 pub use replay_outcome::{analyses_from_blame, decide_with_replay_rules};

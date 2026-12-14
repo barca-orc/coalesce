@@ -897,9 +897,8 @@ async fn dispatch_run_ci(
                             reason: "two distinct same-tree reruns did not pass".into(),
                         }]);
                     }
-                }
-                if solo.is_none() && !tests.is_empty() {
-                    return Ok(vec![EngineEvent::BatchCiFailed {
+                } else if !tests.is_empty() {
+                    let mut failure = EngineEvent::BatchCiFailed {
                         batch,
                         reason: format!(
                             "intermittent CI failure in shared batch: {}",
@@ -908,7 +907,24 @@ async fn dispatch_run_ci(
                         kind: coalesce_engine::CiFailureKind::Unknown,
                         culprit_belief: None,
                         failure_evidence: None,
-                    }]);
+                    };
+                    if let Some(workspace) = opts.failure_workspace {
+                        if let Ok(Some(bundle)) = attribution_bundle_for_batch(
+                            github,
+                            engine.snapshot(),
+                            batch,
+                            &observed,
+                            &tip_failed,
+                            &log_text,
+                            workspace,
+                        )
+                        .await
+                        {
+                            failure = merge_attribution_into_failed(failure, &bundle);
+                            journal_failure_attribution(store, batch, &bundle)?;
+                        }
+                    }
+                    return Ok(vec![failure]);
                 }
                 journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
                 return Ok(vec![EngineEvent::BatchCiPassed { batch }]);

@@ -35,6 +35,9 @@ merge_succeeded = 5
 batch_ci_failed = { batch = 1, reason = "pr1 bad", kind = "unknown" }
 
 [[step]]
+tip_validation_complete = { batch = 1, batch_failed = [], tip_failed = [] }
+
+[[step]]
 batch_revision_ready = { batch = 3, revision = "probe-2" }
 
 [[step]]

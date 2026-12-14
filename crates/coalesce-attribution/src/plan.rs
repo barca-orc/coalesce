@@ -95,9 +95,13 @@ pub fn plan_from_belief(
         );
     }
 
+    // The last suspect left by elimination has not failed alone yet: run it alone. A failed
+    // one-PR run is resolved by the engine (target run, then evict), never here.
     if belief.order.len() == 1 {
-        let id = belief.order[0];
-        return AttributionAction::Evict(vec![(id, reason.to_owned())]);
+        return AttributionAction::Probe {
+            probe: vec![belief.order[0]],
+            defer: Vec::new(),
+        };
     }
 
     // A prior or posterior mass is never enough to evict a PR from a multi-PR set: probe the

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.42 (2026-12-14)
+
+- **Replay:** require the same named test to fail in distinct attempts. A retry record can list its failed tests in `retry_failed_tests`. Distinct Depot job attempts count when their job key and test ID agree.
+
 ## 0.0.41 (2026-12-14)
 
 - **Attribution:** hold an isolated PR cleared by the dependency graph when target CI did not verify the failure in the PR suite’s order. Replay can use an explicit result from the order-matched target run.

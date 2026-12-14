@@ -282,6 +282,9 @@ struct ProductionObservationOverlay {
     tip_failed_tests: Vec<String>,
     #[serde(default)]
     retry_passed: bool,
+    /// A rerun of the batch failed again.
+    #[serde(default)]
+    retry_failed: bool,
 }
 
 /// Merge optional `log.txt` + `observed_depot.json` over `case.json` (production import).
@@ -322,39 +325,49 @@ fn overlay_production_observation(
     overlay_job_file(case_dir, "observed_jobs.json", case)?;
     overlay_job_file(case_dir, "tip_jobs.json", case)?;
     let log_text = fs::read_to_string(case_dir.join("log.txt")).unwrap_or_default();
-    if infra_log_may_classify_as_flake(case, overlay.retry_passed, &overlay.jobs, &log_text) {
+    let repeat = RepeatEvidence {
+        retry_failed: overlay.retry_failed,
+        failed_attempts: failed_attempt_count(&overlay.jobs),
+        independent_solo_failed: case.arming_order.len() > 1
+            && !case.observed.solo_on_tip_failed.is_empty(),
+    };
+    if infra_log_may_classify_as_flake(overlay.retry_passed, repeat, &log_text) {
         case.observed.deterministic = Some(false);
     }
     Ok(())
 }
 
-/// Infra log text is a flake hint unless both batch attempts failed with the same failures.
+/// Evidence that a failure happens again on a second, independent run.
+#[derive(Clone, Copy, Debug, Default)]
+struct RepeatEvidence {
+    retry_failed: bool,
+    failed_attempts: usize,
+    /// A PR failed alone on the tip in a run separate from the batch (multi-PR batches only;
+    /// in a one-PR batch the "solo" record is the batch run itself).
+    independent_solo_failed: bool,
+}
+
+impl RepeatEvidence {
+    fn failed_twice(self) -> bool {
+        self.retry_failed || self.failed_attempts >= 2 || self.independent_solo_failed
+    }
+}
+
+/// Infra text in the log hints at a flake only when nothing shows the failure repeating.
+/// A passing retry is a flake regardless; a double failure outranks any log string.
 fn infra_log_may_classify_as_flake(
-    case: &BatchBlameCase,
     retry_passed: bool,
-    depot_jobs: &[JobStatus],
+    repeat: RepeatEvidence,
     log_text: &str,
 ) -> bool {
-    if !log_suggests_infrastructure_flake(log_text) {
-        return false;
-    }
     if retry_passed {
         return true;
     }
-    if !case.observed.solo_on_tip_failed.is_empty() {
-        return true;
-    }
-    if depot_overlay_both_attempts_failed(depot_jobs, log_text) {
-        return false;
-    }
-    true
+    log_suggests_infrastructure_flake(log_text) && !repeat.failed_twice()
 }
 
-fn depot_overlay_both_attempts_failed(depot_jobs: &[JobStatus], log_text: &str) -> bool {
-    if depot_jobs.is_empty() || !log_suggests_infrastructure_flake(log_text) {
-        return false;
-    }
-    let failed_runs = depot_jobs
+fn failed_attempt_count(depot_jobs: &[JobStatus]) -> usize {
+    depot_jobs
         .iter()
         .filter(|j| {
             matches!(
@@ -362,8 +375,7 @@ fn depot_overlay_both_attempts_failed(depot_jobs: &[JobStatus], log_text: &str) 
                 "failed" | "failure" | "error"
             )
         })
-        .count();
-    failed_runs >= 2
+        .count()
 }
 
 fn log_suggests_infrastructure_flake(log: &str) -> bool {
@@ -527,4 +539,62 @@ pub fn replay_failure_corpus(
         eliminated_true_breaker_cases,
         results,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REFUSED: &str = "FAILED tests/t.py::t - ConnectionRefusedError: Connection refused";
+
+    #[test]
+    fn infra_string_alone_suggests_flake() {
+        assert!(infra_log_may_classify_as_flake(
+            false,
+            RepeatEvidence::default(),
+            REFUSED
+        ));
+    }
+
+    #[test]
+    fn double_failure_outranks_infra_string() {
+        let cases = [
+            RepeatEvidence {
+                retry_failed: true,
+                ..Default::default()
+            },
+            RepeatEvidence {
+                failed_attempts: 2,
+                ..Default::default()
+            },
+            RepeatEvidence {
+                independent_solo_failed: true,
+                ..Default::default()
+            },
+        ];
+        for repeat in cases {
+            assert!(
+                !infra_log_may_classify_as_flake(false, repeat, REFUSED),
+                "{repeat:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn passing_retry_is_a_flake_even_without_infra_text() {
+        assert!(infra_log_may_classify_as_flake(
+            true,
+            RepeatEvidence::default(),
+            "assert 1 == 2"
+        ));
+    }
+
+    #[test]
+    fn no_infra_text_no_retry_is_not_a_flake() {
+        assert!(!infra_log_may_classify_as_flake(
+            false,
+            RepeatEvidence::default(),
+            "assert 1 == 2"
+        ));
+    }
 }

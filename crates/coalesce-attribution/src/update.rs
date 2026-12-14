@@ -13,6 +13,22 @@ pub fn incorporate_log_odds(belief: &CulpritBelief, evidence: &LogOddsEvidence) 
     next
 }
 
+/// Uniform belief over the suspects not yet cleared: plain halving from here on.
+pub fn halving_fallback(belief: &CulpritBelief) -> CulpritBelief {
+    let remaining: Vec<u64> = belief
+        .order
+        .iter()
+        .copied()
+        .filter(|id| belief.score(*id) > f64::EPSILON)
+        .collect();
+    let suspects = if remaining.is_empty() {
+        &belief.order
+    } else {
+        &remaining
+    };
+    CulpritBelief::uniform(suspects, belief.support)
+}
+
 /// Probe subset passed CI: guilty party is outside the probe (solo support).
 pub fn observe_probe_pass(belief: &CulpritBelief, probe: &[u64]) -> CulpritBelief {
     let probe_set: std::collections::BTreeSet<_> = probe.iter().copied().collect();
@@ -103,5 +119,19 @@ mod tests {
         let post = observe_probe_pass(&prior, &[1, 2]);
         assert_eq!(post.score(1), 0.0);
         assert!(post.score(3) > 0.4);
+    }
+}
+
+#[cfg(test)]
+mod halving_tests {
+    use super::*;
+
+    #[test]
+    fn fallback_is_uniform_over_uncleared_suspects() {
+        let b =
+            CulpritBelief::with_scores(&[1, 2, 3, 4], &[0.0, 0.7, 0.2, 0.1], CulpritSupport::Solo);
+        let h = halving_fallback(&b);
+        assert_eq!(h.order, vec![2, 3, 4]);
+        assert!(h.is_uniform());
     }
 }

@@ -7,6 +7,9 @@ pub struct AttributionConfig {
     pub evict_threshold: f64,
     /// When top score ≥ second × margin, prefer a singleton probe over a mass split.
     pub solo_probe_margin: f64,
+    /// Rank-ordered probes per bisect session before falling back to plain halving, so a
+    /// misleading prior costs at most this many extra runs.
+    pub max_ranked_probes: u32,
 }
 
 impl Default for AttributionConfig {
@@ -14,6 +17,7 @@ impl Default for AttributionConfig {
         Self {
             evict_threshold: 0.85,
             solo_probe_margin: 1.75,
+            max_ranked_probes: 3,
         }
     }
 }
@@ -96,10 +100,19 @@ pub fn plan_from_belief(
         return AttributionAction::Evict(vec![(id, reason.to_owned())]);
     }
 
+    // A prior or posterior mass is never enough to evict a PR from a multi-PR set: probe the
+    // top suspect alone, and evict only when that solo probe fails (the `len() == 1` case).
     if let Some(id) = belief.argmax() {
-        let p = belief.score(id);
-        if p >= config.evict_threshold {
-            return AttributionAction::Evict(vec![(id, reason.to_owned())]);
+        if belief.score(id) >= config.evict_threshold {
+            let rest: Vec<u64> = belief.order.iter().copied().filter(|p| *p != id).collect();
+            return AttributionAction::Probe {
+                probe: vec![id],
+                defer: if rest.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![rest]
+                },
+            };
         }
     }
 
@@ -184,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn high_confidence_evicts_without_probe() {
+    fn high_confidence_probes_alone_instead_of_evicting() {
         let belief =
             CulpritBelief::with_scores(&[1, 2, 3], &[0.02, 0.03, 0.95], CulpritSupport::Solo);
         let action = plan_from_belief(
@@ -195,9 +208,12 @@ mod tests {
                 support: CulpritSupport::Solo,
             },
         );
-        assert!(matches!(
+        assert_eq!(
             action,
-            AttributionAction::Evict(ref v) if v.len() == 1 && v[0].0 == 3
-        ));
+            AttributionAction::Probe {
+                probe: vec![3],
+                defer: vec![vec![1, 2]],
+            }
+        );
     }
 }

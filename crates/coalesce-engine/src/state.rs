@@ -1289,9 +1289,14 @@ impl Engine {
             && self.bisect_probe_in_active_session(&prs)
         {
             let use_score_replan = {
+                let budget = self.inner.config.attribution.max_ranked_probes;
                 let session = self.inner.bisect.session.as_mut().unwrap();
                 let probe_ids: Vec<u64> = prs.iter().map(|p| p.0).collect();
                 session.belief = observe_probe_pass(&session.belief, &probe_ids);
+                session.ranked_probes += 1;
+                if session.ranked_probes >= budget && !session.belief.is_uniform() {
+                    session.belief = coalesce_attribution::halving_fallback(&session.belief);
+                }
                 session.score_driven
             };
             if use_score_replan {
@@ -3188,6 +3193,100 @@ mod tests {
             err,
             EngineError::InvalidTransition("depends_on would create a cycle".into())
         );
+    }
+
+    #[test]
+    fn misleading_prior_falls_back_to_halving_after_the_probe_budget() {
+        let config = EngineConfig {
+            max_batch_size: 6,
+            max_parallel_batches: 1,
+            ..EngineConfig::default()
+        };
+        let budget = config.attribution.max_ranked_probes;
+        let mut engine = Engine::new(config);
+        for pr in 1u64..=6 {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(pr),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        engine.step(EngineEvent::FlushBatchFormation).unwrap();
+        let first = engine.snapshot().batches[0].id;
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: first,
+                revision: Revision("all".into()),
+            })
+            .unwrap();
+        // The prior points away from the real culprit (PR 6).
+        let prior = coalesce_attribution::CulpritBelief::with_scores(
+            &[1, 2, 3, 4, 5, 6],
+            &[0.5, 0.25, 0.125, 0.0625, 0.03125, 0.03125],
+            coalesce_attribution::CulpritSupport::Solo,
+        );
+        engine
+            .step(EngineEvent::BatchCiFailed {
+                batch: first,
+                reason: "red".into(),
+                kind: CiFailureKind::Unknown,
+                culprit_belief: Some(prior),
+                failure_evidence: None,
+            })
+            .unwrap();
+        let mut probes = 0;
+        loop {
+            let pending = engine
+                .snapshot()
+                .batches
+                .iter()
+                .find(|b| b.is_bisect_probe && matches!(b.status, BatchStatus::Forming))
+                .map(|b| (b.id, b.pull_requests.clone()));
+            let Some((probe, prs)) = pending else {
+                break;
+            };
+            assert!(probes < 12, "bisect must stay bounded");
+            probes += 1;
+            engine
+                .step(EngineEvent::BatchRevisionReady {
+                    batch: probe,
+                    revision: Revision(format!("probe-{probes}")),
+                })
+                .unwrap();
+            let event = if prs.contains(&PullRequestId(6)) {
+                EngineEvent::BatchCiFailed {
+                    batch: probe,
+                    reason: "red".into(),
+                    kind: CiFailureKind::Unknown,
+                    culprit_belief: None,
+                    failure_evidence: None,
+                }
+            } else {
+                EngineEvent::BatchCiPassed { batch: probe }
+            };
+            engine.step(event).unwrap();
+            if let Some(session) = &engine.snapshot().bisect.session {
+                if session.ranked_probes >= budget {
+                    assert!(session.belief.is_uniform(), "halving after the budget");
+                }
+            }
+        }
+        let evicted = engine
+            .snapshot()
+            .queue
+            .iter()
+            .find(|q| q.pr == PullRequestId(6))
+            .is_some_and(|q| matches!(q.status, QueueItemStatus::Evicted { .. }));
+        assert!(probes > budget as usize, "ran {probes} probes");
+        assert!(evicted, "the real culprit is found after {probes} probes");
+        assert!(probes <= budget as usize + 3, "{probes} probes");
     }
 
     #[test]

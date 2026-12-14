@@ -25,6 +25,9 @@ pub struct BisectSession {
     pub belief: CulpritBelief,
     /// When true, non-uniform prior — replan probes after passes; when false, classic defer queue.
     pub score_driven: bool,
+    /// Rank-ordered replans so far; past the configured budget the session halves instead.
+    #[serde(default)]
+    pub ranked_probes: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -57,6 +60,7 @@ impl BisectState {
             full_retest_launched: false,
             belief,
             score_driven,
+            ranked_probes: 0,
         });
     }
 

@@ -236,22 +236,23 @@ fn graph_rank_metrics(
 
 fn runs_for_decision(
     pipeline: &FailurePipelineResult,
-    answer: &BatchBlameAnswer,
     minutes_per_run: Option<f64>,
 ) -> RunAccounting {
-    let suspect_order: &[u64] = pipeline
-        .blamed
-        .first()
-        .map(|b| b.implicated_prs.as_slice())
-        .unwrap_or_default();
     let observed = &pipeline.case.observed;
     account_runs(&RunAccountingInput {
         arming_order: &pipeline.case.arming_order,
         solo_run_prs: observed.solo_on_tip_failed.keys().copied().collect(),
         retry: pipeline.decision.retry,
         deferred: outcome_kind_from_decision(&pipeline.decision) == FailureOutcomeKind::Defer,
-        suspect_order,
-        breaker: answer.pr_at_fault(),
+        survivors: pipeline
+            .blamed
+            .iter()
+            .flat_map(|b| b.implicated_prs.iter().copied())
+            .collect(),
+        target_known: observed.target_known(),
+        ranked_probe_budget: coalesce_engine::EngineConfig::default()
+            .attribution
+            .max_ranked_probes,
         minutes_per_run,
     })
 }
@@ -311,11 +312,7 @@ fn row_from_pipeline(
         eliminated_true_breaker,
         expected_isolation_runs,
         expected_halving_runs,
-        runs: runs_for_decision(
-            pipeline,
-            answer,
-            meta.ci_minutes_per_run.or(config.minutes_per_run),
-        ),
+        runs: runs_for_decision(pipeline, meta.ci_minutes_per_run.or(config.minutes_per_run)),
     }
 }
 

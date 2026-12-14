@@ -494,6 +494,14 @@ impl Engine {
                 self.tip_validation_unknown(batch);
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
+            EngineEvent::TipValidationStale { batch } => {
+                let prs = self.batch_pull_requests(batch);
+                if let [pr] = prs.as_slice() {
+                    if self.inner.awaiting_target_run.remove(pr) && !self.pr_is_terminal(*pr) {
+                        self.start_probe_batch(prs, &mut commands);
+                    }
+                }
+            }
             EngineEvent::OrderValidationHeld { batch } => {
                 let prs = self.batch_pull_requests(batch);
                 if let [pr] = prs.as_slice() {
@@ -2614,6 +2622,11 @@ impl Engine {
     fn release_bisect_holds_in_segments(&mut self) {
         for segment in &self.inner.bisect_segments {
             for pr in segment {
+                if self.inner.awaiting_target_run.contains(pr)
+                    || self.inner.held_until_target_moves.contains(pr)
+                {
+                    continue;
+                }
                 if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
                     if matches!(item.status, QueueItemStatus::BisectHeld) {
                         item.status = QueueItemStatus::Pending;
@@ -2698,7 +2711,10 @@ impl Engine {
     }
 
     fn pr_may_enter_bisect_probe(&self, pr: PullRequestId) -> bool {
-        if self.pr_is_terminal(pr) || self.inner.held_until_target_moves.contains(&pr) {
+        if self.pr_is_terminal(pr)
+            || self.inner.held_until_target_moves.contains(&pr)
+            || self.inner.awaiting_target_run.contains(&pr)
+        {
             return false;
         }
         if self.inner.land_merge_pending.contains(&pr) {
@@ -2961,7 +2977,9 @@ impl Engine {
             let waiting: Vec<PullRequestId> = original
                 .into_iter()
                 .filter(|pr| {
-                    !self.pr_is_terminal(*pr) && !self.inner.held_until_target_moves.contains(pr)
+                    !self.pr_is_terminal(*pr)
+                        && !self.inner.held_until_target_moves.contains(pr)
+                        && !self.inner.awaiting_target_run.contains(pr)
                 })
                 .collect();
             if !waiting.is_empty() {
@@ -4220,6 +4238,82 @@ mod tests {
         for pr in [1u64, 3, 4, 5] {
             assert_eq!(status(pr), Some(QueueItemStatus::Merged), "pr {pr}");
         }
+    }
+
+    #[test]
+    fn bisect_replanning_does_not_requeue_a_pr_awaiting_target_validation() {
+        let mut engine = Engine::new(EngineConfig::default());
+        let breaker = PullRequestId(5);
+        enqueue_two_parallel(breaker.0, &mut engine);
+        let row = engine
+            .inner
+            .queue
+            .iter_mut()
+            .find(|row| row.pr == breaker)
+            .unwrap();
+        row.status = QueueItemStatus::BisectHeld;
+        engine.inner.awaiting_target_run.insert(breaker);
+        engine.inner.bisect_segments.push_back(vec![breaker]);
+
+        engine.clear_bisect_segments();
+        let mut commands = Vec::new();
+        engine.start_probe_batch(vec![breaker], &mut commands);
+
+        assert_eq!(
+            engine.snapshot().queue[0].status,
+            QueueItemStatus::BisectHeld
+        );
+        assert!(commands.is_empty(), "validation already owns the PR");
+        assert!(engine.inner.bisect_segments.is_empty());
+    }
+
+    #[test]
+    fn stale_target_validation_retests_the_breaker_on_the_current_target() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
+        let breaker = PullRequestId(5);
+        enqueue_two_parallel(breaker.0, &mut engine);
+        let batch = engine.snapshot().batches[0].id;
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch,
+                revision: Revision("isolated".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchCiFailed {
+                batch,
+                reason: "repeated isolated failure".into(),
+                kind: CiFailureKind::Unknown,
+                culprit_belief: None,
+                failure_evidence: None,
+            })
+            .unwrap();
+
+        let target = Revision("new-target".into());
+        engine
+            .step(EngineEvent::TargetBranchAdvanced {
+                revision: target.clone(),
+                force: false,
+            })
+            .unwrap();
+        let step = engine
+            .step(EngineEvent::TipValidationStale { batch })
+            .unwrap();
+        assert!(step.commands.iter().any(|command| matches!(
+            command,
+            EngineCommand::StartBatch { pull_requests, base_revision, .. }
+                if pull_requests == &[breaker] && base_revision == &target
+        )));
+        assert!(evicted(&engine).is_empty());
+        assert!(engine.snapshot().awaiting_target_run.is_empty());
+        assert!(engine
+            .step(EngineEvent::TipValidationStale { batch })
+            .unwrap()
+            .commands
+            .is_empty());
     }
 
     #[test]

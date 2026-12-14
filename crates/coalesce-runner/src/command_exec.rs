@@ -1312,6 +1312,20 @@ async fn dispatch_run_tip_checks(
         return Ok(vec![]);
     }
 
+    if opts.write_mode.writes_github_outcomes() {
+        let live = github.target_branch_tip().await?;
+        if live != base_revision {
+            let mut events = Vec::new();
+            if engine.snapshot().target_head_revision != live {
+                events.push(EngineEvent::TargetBranchAdvanced {
+                    revision: live,
+                    force: false,
+                });
+            }
+            events.push(EngineEvent::TipValidationStale { batch });
+            return Ok(events);
+        }
+    }
     let pending = start_tip_run(store, ci, batch, base_revision).await?;
     let poll = poll_tip_status(store, ci, &pending, target_run_limit(opts)).await?;
     apply_tip_poll(store, github, ci, engine, opts, &pending, poll).await
@@ -1505,6 +1519,15 @@ async fn apply_tip_poll(
         return finish_target_health(store, &Revision(pending.revision.clone()), passed);
     };
     let run = CiRunId(pending.run.clone());
+    if pending.revision != engine.snapshot().target_head_revision.0 {
+        tip_validation_unknown(
+            store,
+            batch,
+            &run,
+            "target revision changed during validation",
+        )?;
+        return Ok(vec![EngineEvent::TipValidationStale { batch }]);
+    }
     if let Some(files) = &pending.ordered_files {
         return finish_ordered_target(store, github, ci, engine, opts, pending, batch, files, poll)
             .await;
@@ -1892,14 +1915,6 @@ async fn finish_tip_run(
                 .iter()
                 .any(|tip| pytest_node_ids_match(tip, failed))
         });
-    if &engine.snapshot().target_head_revision != base_revision {
-        return tip_validation_unknown(
-            store,
-            batch,
-            run,
-            "target revision changed during validation",
-        );
-    }
     if !all_failed_on_target {
         let journal = store
             .read_journal()
@@ -3272,6 +3287,14 @@ mod tests {
             ..GitHubConfig::new("acme", "queue")
         })
         .unwrap();
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/queue/git/ref/heads/main"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"object": {"sha": "target-sha"}})),
+            )
+            .mount(&server)
+            .await;
         Mock::given(method("POST"))
             .and(path("/depot.ci.v1.CIService/DispatchWorkflow"))
             .respond_with(
@@ -3298,7 +3321,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = StateStore::new(dir.path());
         store.ensure_dir().unwrap();
-        let engine = Engine::new(EngineConfig::default());
+        let mut engine = Engine::new(EngineConfig::default());
+        engine
+            .step(EngineEvent::TargetBranchAdvanced {
+                revision: Revision("target-sha".into()),
+                force: false,
+            })
+            .unwrap();
         let opts = RunOptions {
             write_mode: RunWriteMode::Live,
             failure_fixture: None,
@@ -3308,6 +3337,21 @@ mod tests {
             target_recheck_secs: None,
         };
         assert_eq!(target_run_limit(&opts), 30 * 60);
+        let stale = dispatch_run_tip_checks(
+            &store,
+            &github,
+            &ci,
+            &engine,
+            &opts,
+            BatchId(0),
+            Revision("old-target".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stale,
+            vec![EngineEvent::TipValidationStale { batch: BatchId(0) }]
+        );
         for batch in [BatchId(1), BatchId(1), BatchId(2)] {
             let events = dispatch_run_tip_checks(
                 &store,

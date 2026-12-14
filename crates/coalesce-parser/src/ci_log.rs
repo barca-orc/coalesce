@@ -88,7 +88,8 @@ fn is_test_file(path: &str) -> bool {
             .is_some_and(|n| n.starts_with("test_"))
 }
 
-fn strip_ci_prefix(line: &str) -> &str {
+/// Strip a recognized CI timestamp and pytest worker prefix from a log line.
+pub fn strip_ci_prefix(line: &str) -> &str {
     let mut line = line;
     if let Some((prefix, rest)) = line.split_once([' ', '\t']) {
         let stamp = prefix.trim_matches(['[', ']']);

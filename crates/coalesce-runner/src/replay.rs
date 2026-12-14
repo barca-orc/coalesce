@@ -75,7 +75,11 @@ pub fn scoreboard_from_journal(lines: &[JournalLine]) -> ReplayScoreboard {
         tally_line(&mut board, line);
         if matches!(
             line.kind.as_str(),
-            "ci_run_started" | "ci_retry_started" | "tip_run_started" | "target_health_started"
+            "ci_run_started"
+                | "ci_retry_started"
+                | "tip_run_started"
+                | "ordered_tip_run_started"
+                | "target_health_started"
         ) && line.detail["run"]
             .as_str()
             .filter(|id| !id.is_empty())

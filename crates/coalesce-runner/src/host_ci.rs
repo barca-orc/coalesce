@@ -45,6 +45,24 @@ impl<'a> HostCi<'a> {
         }
     }
 
+    pub async fn trigger_ordered_tip_check(
+        &self,
+        revision: Revision,
+        order: &str,
+    ) -> Result<Option<CiRunId>, EffectsError> {
+        match self {
+            HostCi::Depot(d) => d.trigger_ordered_tip_check(revision, order).await,
+            HostCi::GitHubActions(g) => g.trigger_ordered_tip_check(revision, order).await,
+        }
+    }
+
+    pub async fn fetch_ordered_target_log(&self, run: &CiRunId) -> Result<RawCiLog, EffectsError> {
+        match self {
+            HostCi::Depot(d) => d.fetch_ordered_target_log(run).await,
+            HostCi::GitHubActions(g) => g.fetch_run_log(run).await,
+        }
+    }
+
     pub async fn trigger_tip_check(&self, revision: Revision) -> Result<CiRunId, EffectsError> {
         match self {
             HostCi::Depot(d) => d.trigger_tip_check(revision).await,

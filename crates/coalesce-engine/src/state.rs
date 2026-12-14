@@ -169,6 +169,8 @@ pub struct EngineSnapshot {
     /// Unresolved interactions wait for a PR change or explicit queue action.
     #[serde(default)]
     pub interaction_held: BTreeSet<PullRequestId>,
+    #[serde(default)]
+    pub order_held: BTreeSet<PullRequestId>,
     /// Target revision our own target run found red. On it, a host "green" report (which may
     /// mean no data) does not lift the halt, and no further target run is started.
     #[serde(default)]
@@ -208,6 +210,7 @@ impl Default for EngineSnapshot {
             held_until_target_moves: BTreeSet::new(),
             flake_held: BTreeSet::new(),
             interaction_held: BTreeSet::new(),
+            order_held: BTreeSet::new(),
             target_red_by_run: None,
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
@@ -370,6 +373,7 @@ impl Engine {
             EngineEvent::HeldPullRequestUpdated { pr } => {
                 self.inner.flake_held.remove(&pr);
                 self.inner.interaction_held.remove(&pr);
+                self.inner.order_held.remove(&pr);
                 if self.inner.held_until_target_moves.remove(&pr) {
                     if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
                         if item.status == QueueItemStatus::BisectHeld {
@@ -455,6 +459,27 @@ impl Engine {
             EngineEvent::TipValidationUnknown { batch, .. } => {
                 self.tip_validation_unknown(batch);
                 run_maybe_start_batch = self.bisect_idle_for_formation();
+            }
+            EngineEvent::OrderValidationHeld { batch } => {
+                let prs = self.batch_pull_requests(batch);
+                if let [pr] = prs.as_slice() {
+                    if self.inner.awaiting_target_run.contains(pr) && !self.pr_is_terminal(*pr) {
+                        self.tip_validation_unknown(batch);
+                        self.inner.order_held.insert(*pr);
+                    }
+                }
+                run_maybe_start_batch = self.bisect_idle_for_formation();
+            }
+            EngineEvent::RetryAfterOrderHold { pr } => {
+                if !self.inner.target_branch_red && self.inner.order_held.remove(&pr) {
+                    self.inner.held_until_target_moves.remove(&pr);
+                    if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                        if item.status == QueueItemStatus::BisectHeld {
+                            item.status = QueueItemStatus::WaitingForDependencies;
+                        }
+                    }
+                    self.refresh_dependency_status();
+                }
             }
             EngineEvent::BatchFlakeHeld { batch, reason } => {
                 if self.inner.batches.iter().any(|row| {
@@ -1304,6 +1329,7 @@ impl Engine {
             self.inner.held_until_target_moves.remove(&target);
             self.inner.flake_held.remove(&target);
             self.inner.interaction_held.remove(&target);
+            self.inner.order_held.remove(&target);
             let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == target) else {
                 continue;
             };
@@ -2401,6 +2427,7 @@ impl Engine {
         for item in &mut self.inner.queue {
             if !self.inner.flake_held.contains(&item.pr)
                 && !self.inner.interaction_held.contains(&item.pr)
+                && !self.inner.order_held.contains(&item.pr)
                 && self.inner.held_until_target_moves.contains(&item.pr)
                 && item.status == QueueItemStatus::BisectHeld
             {
@@ -2408,7 +2435,9 @@ impl Engine {
             }
         }
         self.inner.held_until_target_moves.retain(|pr| {
-            self.inner.flake_held.contains(pr) || self.inner.interaction_held.contains(pr)
+            self.inner.flake_held.contains(pr)
+                || self.inner.interaction_held.contains(pr)
+                || self.inner.order_held.contains(pr)
         });
     }
 
@@ -2983,6 +3012,7 @@ impl Engine {
         self.inner.held_until_target_moves.remove(&pr);
         self.inner.flake_held.remove(&pr);
         self.inner.interaction_held.remove(&pr);
+        self.inner.order_held.remove(&pr);
         self.inner.awaiting_target_run.remove(&pr);
         self.refresh_dependency_status();
         self.finish_landed_batch_if_complete(pr);

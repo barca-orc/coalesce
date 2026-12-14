@@ -64,6 +64,8 @@ pub struct GitHubConfig {
 pub struct ScopedCiConfig {
     pub workflow: String,
     pub independent_checks: Vec<String>,
+    /// Stable job key that attests to completion of the entire requested selection.
+    pub receipt_job: Option<String>,
     /// Additional repository paths that control CI behavior.
     #[serde(default)]
     pub ci_paths: Vec<std::path::PathBuf>,

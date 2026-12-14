@@ -36,7 +36,7 @@ Set `scoped_ci` in the GitHub repository configuration for either CI backend. Se
 
 The workflow accepts `coalesce_checks` as a JSON array of check keys. After running the selection, print one standalone receipt in the failed run's logs. For example, `COALESCE_CHECKS {"revision":"<tested SHA>","checks":["unit"]}`. Preserve the received order and report the revision that actually ran.
 
-Coalesce accepts a scoped failure for isolation only when the receipt matches the tested revision and every requested check. Full CI runs if any failed check cannot be selected, a batch changes protected CI files, scoped CI passes, or its receipt is unavailable. Landing still requires full CI.
+Coalesce accepts a scoped failure for isolation only when the receipt matches the tested revision and every requested check. Full CI runs if any failed check cannot be selected, a batch changes protected CI files, or the result cannot be verified. To use a scoped pass, set `receipt_job` to a dedicated job that runs after the full selection and emits the same receipt only after verifying that every requested check passed. A verified scoped pass advances the probe only. Landing still requires full CI.
 
 ## Repo settings (one-time)
 

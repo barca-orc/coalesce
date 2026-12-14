@@ -285,6 +285,27 @@ impl GitHubConnector {
         .await
     }
 
+    pub async fn scoped_receipt_log(
+        &self,
+        run: &CiRunId,
+        key: &str,
+    ) -> Result<String, EffectsError> {
+        let id = actions_ci::parse_gha_ci_run_id(&run.0)
+            .ok_or_else(|| EffectsError::Ci("bad scoped run id".into()))?;
+        let jobs = self.client.workflow_jobs(id).await?;
+        let mut matching = jobs.iter().filter(|job| job.name == key);
+        let Some(job) = matching
+            .next()
+            .filter(|job| job.conclusion.as_deref() == Some("success"))
+        else {
+            return Ok(String::new());
+        };
+        if matching.next().is_some() {
+            return Ok(String::new());
+        }
+        self.client.workflow_job_log_excerpt(job).await
+    }
+
     pub async fn trigger_scoped_probe(
         &self,
         batch: BatchId,

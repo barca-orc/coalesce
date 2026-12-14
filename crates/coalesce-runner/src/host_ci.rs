@@ -48,6 +48,17 @@ impl<'a> HostCi<'a> {
         Ok(checks)
     }
 
+    pub async fn scoped_receipt_log(
+        &self,
+        run: &CiRunId,
+        key: &str,
+    ) -> Result<String, EffectsError> {
+        match self {
+            Self::Depot(depot) => depot.scoped_receipt_log(run, key).await,
+            Self::GitHubActions(github) => github.scoped_receipt_log(run, key).await,
+        }
+    }
+
     pub async fn trigger_scoped_probe(
         &self,
         batch: BatchId,

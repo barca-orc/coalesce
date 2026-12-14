@@ -90,6 +90,22 @@ impl DepotConnector {
         Ok(RawCiLog::from_text(logs.join("\n")))
     }
 
+    pub async fn scoped_receipt_log(
+        &self,
+        run: &CiRunId,
+        key: &str,
+    ) -> Result<String, EffectsError> {
+        let jobs = self.per_job_results(run).await?;
+        let mut matching = jobs.iter().filter(|job| job.job_key == key);
+        let Some(job) = matching.next().filter(|job| job.status == "finished") else {
+            return Ok(String::new());
+        };
+        if matching.next().is_some() {
+            return Ok(String::new());
+        }
+        self.client.job_attempt_logs(&job.job_id).await
+    }
+
     pub async fn trigger_scoped_probe(
         &self,
         batch: BatchId,

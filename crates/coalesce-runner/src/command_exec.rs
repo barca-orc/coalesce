@@ -1009,11 +1009,12 @@ async fn scoped_probe_checks(
 enum ScopedRun {
     Unavailable,
     Pending,
+    Passed,
     Failed(CiRunId),
 }
 
-/// Scoped CI may contribute a verified failure to the search. A pass still requires full CI
-/// on the tested tree before the engine can clear any queue member.
+/// A scoped result can advance a diagnostic probe. The ordinary integration batch still
+/// needs full CI before landing.
 async fn scoped_probe_run(
     store: &StateStore,
     github: &GitHubConnector,
@@ -1073,6 +1074,17 @@ async fn scoped_probe_run(
     if &probe.revision == revision {
         match ci.poll_until_complete(&run).await {
             Ok(CiStatus::Transient { .. }) => return Ok(ScopedRun::Pending),
+            Ok(CiStatus::Passed) => {
+                if let Some(key) = config.receipt_job.as_deref() {
+                    if ci
+                        .scoped_receipt_log(&run, key)
+                        .await
+                        .is_ok_and(|log| verified_scoped_probe(&log, &probe))
+                    {
+                        return Ok(ScopedRun::Passed);
+                    }
+                }
+            }
             Ok(CiStatus::Failed { .. }) => {
                 if let Ok(log) = ci.fetch_run_log(&run).await {
                     if verified_scoped_probe(&log.text, &probe)
@@ -1113,6 +1125,12 @@ async fn dispatch_run_ci(
         let dispatched = match scoped_probe_run(store, github, ci, engine, batch, &revision).await?
         {
             ScopedRun::Pending => return Ok(vec![]),
+            ScopedRun::Passed => {
+                if let Some(hold) = isolated_pass_hold(store, github, engine, opts, batch).await? {
+                    return Ok(vec![hold]);
+                }
+                return Ok(vec![EngineEvent::BatchCiPassed { batch }]);
+            }
             ScopedRun::Failed(run) => Ok(run),
             ScopedRun::Unavailable => ci.trigger_batch(batch, revision.clone()).await,
         };

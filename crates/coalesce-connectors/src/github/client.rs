@@ -589,6 +589,13 @@ impl GitHubClient {
         let Some(job) = failed else {
             return Ok(String::new());
         };
+        self.workflow_job_log_excerpt(job).await
+    }
+
+    pub async fn workflow_job_log_excerpt(
+        &self,
+        job: &WorkflowJob,
+    ) -> Result<String, EffectsError> {
         let url = self.api_url(&format!("/actions/jobs/{}/logs", job.id));
         let res = self
             .http

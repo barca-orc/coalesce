@@ -424,6 +424,8 @@ impl NotifyPort for GitHubConnector {
     }
 
     async fn queue_message(&self, pr: PullRequestId, reason: &str) -> Result<(), EffectsError> {
-        self.post_rejection_comment(pr, reason).await
+        self.client
+            .post_issue_comment(pr.0, &format!("**Merge queue:** {reason}"))
+            .await
     }
 }

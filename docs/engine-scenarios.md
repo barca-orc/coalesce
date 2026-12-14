@@ -197,7 +197,9 @@ Standard merge-queue cases to drive **fixture TOMLs** under `tests/fixtures/engi
 | **When** | Two flakes then pass on same revision |
 | **Fixture** | `retry_flake_transient` (A9) |
 
-**Policies (`batch_failure_policy`):**
+The default validated queue isolates shared CI failures before considering eviction. It samples up to six pairs after a repeated combined failure when all smaller probes passed.
+
+**Legacy policies when solo target validation is disabled (`batch_failure_policy`):**
 
 | Value | Behavior |
 |-------|----------|

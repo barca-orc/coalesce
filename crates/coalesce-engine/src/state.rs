@@ -166,6 +166,9 @@ pub struct EngineSnapshot {
     /// Recurring flakes remain held until the PR head changes or the PR is closed.
     #[serde(default)]
     pub flake_held: BTreeSet<PullRequestId>,
+    /// Unresolved interactions wait for a PR change or explicit queue action.
+    #[serde(default)]
+    pub interaction_held: BTreeSet<PullRequestId>,
     /// Target revision our own target run found red. On it, a host "green" report (which may
     /// mean no data) does not lift the halt, and no further target run is started.
     #[serde(default)]
@@ -204,6 +207,7 @@ impl Default for EngineSnapshot {
             awaiting_target_run: BTreeSet::new(),
             held_until_target_moves: BTreeSet::new(),
             flake_held: BTreeSet::new(),
+            interaction_held: BTreeSet::new(),
             target_red_by_run: None,
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
@@ -365,6 +369,7 @@ impl Engine {
             }
             EngineEvent::HeldPullRequestUpdated { pr } => {
                 self.inner.flake_held.remove(&pr);
+                self.inner.interaction_held.remove(&pr);
                 if self.inner.held_until_target_moves.remove(&pr) {
                     if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
                         if item.status == QueueItemStatus::BisectHeld {
@@ -506,6 +511,7 @@ impl Engine {
             }
         }
 
+        self.continue_interaction_investigation(&mut commands);
         if run_maybe_start_batch {
             self.maybe_start_batch(&mut commands);
         }
@@ -649,6 +655,18 @@ impl Engine {
         reason: &str,
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
+        if self.active_interaction_probe() == Some(batch) {
+            let candidates = self
+                .inner
+                .bisect
+                .session
+                .as_ref()
+                .map(|s| s.original_prs.clone())
+                .unwrap_or_default();
+            self.abort_batch_stale(batch, "pair tree could not be built")?;
+            self.hold_interaction(&candidates, "pair tree could not be built", commands);
+            return Ok(());
+        }
         let remaining = {
             let b = self
                 .inner
@@ -1285,6 +1303,7 @@ impl Engine {
         while let Some((target, target_reason)) = pending.pop() {
             self.inner.held_until_target_moves.remove(&target);
             self.inner.flake_held.remove(&target);
+            self.inner.interaction_held.remove(&target);
             let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == target) else {
                 continue;
             };
@@ -1347,6 +1366,10 @@ impl Engine {
             .iter()
             .any(|b| b.id == batch && matches!(b.status, BatchStatus::Testing { .. }))
         {
+            return Ok(());
+        }
+        if self.active_interaction_probe() == Some(batch) {
+            self.finish_passing_interaction_probe(batch)?;
             return Ok(());
         }
         if self.batch_merge_stack_has_evicted(batch) {
@@ -1597,7 +1620,12 @@ impl Engine {
         let Some(session) = self.inner.bisect.session.clone() else {
             return;
         };
-        if session.full_retest_launched || session.original_prs.len() < 3 {
+        let minimum = if self.inner.config.solo_unknown_tip_validation {
+            2
+        } else {
+            3
+        };
+        if session.full_retest_launched || session.original_prs.len() < minimum {
             return;
         }
         if !self.inner.bisect_segments.is_empty() {
@@ -1650,6 +1678,186 @@ impl Engine {
         );
     }
 
+    fn active_interaction_probe(&self) -> Option<BatchId> {
+        self.inner
+            .bisect
+            .session
+            .as_ref()?
+            .interaction
+            .as_ref()?
+            .active
+    }
+
+    fn begin_interaction_investigation(
+        &mut self,
+        prs: &[PullRequestId],
+        reason: String,
+        commands: &mut Vec<EngineCommand>,
+    ) {
+        const MAX_PAIR_PROBES: usize = 6;
+        if prs.len() <= 2 {
+            self.hold_interaction(prs, &reason, commands);
+            return;
+        }
+        let pairs = prs
+            .iter()
+            .enumerate()
+            .flat_map(|(index, &first)| prs[index + 1..].iter().map(move |&second| [first, second]))
+            .take(MAX_PAIR_PROBES)
+            .collect();
+        for item in &mut self.inner.queue {
+            if prs.contains(&item.pr) {
+                item.status = QueueItemStatus::BisectHeld;
+            }
+        }
+        if let Some(session) = self.inner.bisect.session.as_mut() {
+            session.reason = reason;
+            session.interaction = Some(crate::bisect::InteractionInvestigation {
+                pairs,
+                active: None,
+            });
+        }
+    }
+
+    fn finish_passing_interaction_probe(&mut self, batch: BatchId) -> Result<(), EngineError> {
+        let row = self
+            .inner
+            .batches
+            .iter_mut()
+            .find(|row| row.id == batch)
+            .ok_or(EngineError::UnknownBatch(batch))?;
+        if let BatchStatus::Testing { revision } = &row.status {
+            row.status = BatchStatus::Passed {
+                revision: revision.clone(),
+            };
+        }
+        for item in &mut self.inner.queue {
+            if row.pull_requests.contains(&item.pr) {
+                item.status = QueueItemStatus::BisectHeld;
+            }
+        }
+        self.inner.ci_attempts.remove(&batch);
+        if let Some(investigation) = self
+            .inner
+            .bisect
+            .session
+            .as_mut()
+            .and_then(|s| s.interaction.as_mut())
+        {
+            investigation.active = None;
+        }
+        Ok(())
+    }
+
+    fn continue_interaction_investigation(&mut self, commands: &mut Vec<EngineCommand>) {
+        let Some(session) = self.inner.bisect.session.as_ref() else {
+            return;
+        };
+        let Some(investigation) = session.interaction.as_ref() else {
+            return;
+        };
+        if let Some(batch) = investigation.active {
+            if !self.inner.batches.iter().any(|row| {
+                row.id == batch
+                    && matches!(
+                        row.status,
+                        BatchStatus::Forming | BatchStatus::Testing { .. }
+                    )
+            }) {
+                self.hold_interaction(
+                    &session.original_prs.clone(),
+                    "pair probe was interrupted",
+                    commands,
+                );
+            }
+            return;
+        }
+        if self.inner.queue_halted
+            || !self.inner.ci_available
+            || !self.inner.land_merge_pending.is_empty()
+            || self.bisect_testing_batch_count() >= self.inner.config.max_parallel_bisect_batches
+        {
+            return;
+        }
+        let Some((index, pair)) =
+            investigation
+                .pairs
+                .iter()
+                .copied()
+                .enumerate()
+                .find(|(_, pair)| {
+                    pair.iter().enumerate().all(|(index, pr)| {
+                        self.pr_may_enter_bisect_probe(*pr)
+                            && self.active_batch_for_pr(*pr).is_none()
+                            && self
+                                .inner
+                                .queue
+                                .iter()
+                                .find(|item| item.pr == *pr)
+                                .is_some_and(|item| {
+                                    crate::deps::stack_dependencies_satisfied(
+                                        item,
+                                        &pair[..index],
+                                        &self.inner.queue,
+                                    )
+                                })
+                    })
+                })
+        else {
+            self.hold_interaction(
+                &session.original_prs.clone(),
+                &session.reason.clone(),
+                commands,
+            );
+            return;
+        };
+        let batch = self.create_probe_batch(pair.to_vec(), commands);
+        if let Some(investigation) = self
+            .inner
+            .bisect
+            .session
+            .as_mut()
+            .and_then(|s| s.interaction.as_mut())
+        {
+            investigation.pairs.drain(..=index);
+            investigation.active = Some(batch);
+        }
+    }
+
+    fn hold_interaction(
+        &mut self,
+        prs: &[PullRequestId],
+        reason: &str,
+        commands: &mut Vec<EngineCommand>,
+    ) {
+        self.inner.bisect.clear_session();
+        self.clear_bisect_segments();
+        let held = self.active_batch_members(prs);
+        let newly_held = held
+            .iter()
+            .copied()
+            .find(|pr| !self.inner.interaction_held.contains(pr));
+        for &pr in &held {
+            self.invalidate_batches_referencing_pr(pr);
+            if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                item.status = QueueItemStatus::BisectHeld;
+            }
+            self.inner.held_until_target_moves.insert(pr);
+            self.inner.interaction_held.insert(pr);
+        }
+        if let Some(pr) = newly_held {
+            let names = held
+                .iter()
+                .map(|pr| format!("#{}", pr.0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            commands.push(EngineCommand::NotifyUser {
+                pr,
+                reason: format!("Held {names} after a combined CI failure without an isolated culprit. {reason}"),
+            });
+        }
+    }
+
     fn batch_failed(
         &mut self,
         batch: BatchId,
@@ -1678,9 +1886,42 @@ impl Engine {
                 .insert(batch, rev.clone());
         }
 
-        if kind == CiFailureKind::Transient && self.inner.bisect.session.is_some() {
-            self.inner.bisect.clear_session();
-            self.clear_bisect_segments();
+        if revision.is_some() && self.active_interaction_probe() == Some(batch) {
+            let candidates = if self.inner.target_branch_red
+                || matches!(kind, CiFailureKind::BrokenBase | CiFailureKind::Transient)
+            {
+                self.inner
+                    .bisect
+                    .session
+                    .as_ref()
+                    .map(|session| session.original_prs.clone())
+                    .unwrap_or_default()
+            } else {
+                self.batch_pull_requests(batch)
+            };
+            self.abort_batch_stale(batch, &reason)?;
+            if kind == CiFailureKind::BrokenBase {
+                self.mark_target_red();
+            }
+            self.inner.ci_attempts.remove(&batch);
+            self.hold_interaction(&candidates, &reason, commands);
+            return Ok(());
+        }
+
+        if kind == CiFailureKind::Transient {
+            let combined_retest = self.inner.bisect.session.as_ref().is_some_and(|session| {
+                session.full_retest_launched
+                    && self.inner.batches.iter().any(|row| {
+                        row.id == batch
+                            && row.is_bisect_probe
+                            && bisect_pass_key(&row.pull_requests)
+                                == bisect_pass_key(&session.original_prs)
+                    })
+            });
+            if !combined_retest && self.inner.bisect.session.is_some() {
+                self.inner.bisect.clear_session();
+                self.clear_bisect_segments();
+            }
         }
 
         if kind == CiFailureKind::Transient && self.inner.ci_available {
@@ -1761,32 +2002,12 @@ impl Engine {
         }
 
         if self.inner.bisect.session.as_ref().is_some_and(|session| {
-            session.full_retest_launched
-                && prs.len() == session.original_prs.len()
-                && prs.iter().all(|pr| session.original_prs.contains(pr))
+            is_probe
+                && session.full_retest_launched
+                && session.interaction.is_none()
+                && bisect_pass_key(&prs) == bisect_pass_key(&session.original_prs)
         }) {
-            let eviction_reason = format!(
-                "n-way interaction: all bisect probes passed but combined batch still fails; {}",
-                reason
-            );
-            let victims = self
-                .inner
-                .bisect
-                .session
-                .as_ref()
-                .map(|s| s.original_prs.clone())
-                .unwrap_or(prs.clone());
-            self.inner.bisect.clear_session();
-            for pr in victims {
-                for (evicted_pr, cascade_reason) in self.evict(pr, eviction_reason.clone())? {
-                    commands.push(EngineCommand::NotifyEvicted {
-                        pr: evicted_pr,
-                        reason: cascade_reason,
-                    });
-                }
-            }
-            self.record_batch_failure_outcome(true);
-            self.on_successor_batch_finished(&prs, commands)?;
+            self.begin_interaction_investigation(&prs, reason, commands);
             return Ok(());
         }
 
@@ -1950,6 +2171,19 @@ impl Engine {
         belief: coalesce_attribution::CulpritBelief,
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
+        if self.inner.config.solo_unknown_tip_validation
+            && matches!(&action, BatchFailureAction::Evict(evictions) | BatchFailureAction::FavorHead { evictions, .. } if !evictions.is_empty())
+        {
+            let candidates = self
+                .inner
+                .bisect
+                .session
+                .as_ref()
+                .map(|session| session.original_prs.clone())
+                .unwrap_or_else(|| prs.to_vec());
+            self.hold_interaction(&candidates, &reason, commands);
+            return Ok(());
+        }
         match action {
             BatchFailureAction::Evict(evictions) => {
                 if self.inner.bisect.session.is_none() {
@@ -2020,18 +2254,16 @@ impl Engine {
             }
             BatchFailureAction::ValidateTip => {
                 let Some(batch) = batch else {
-                    return self.apply_batch_failure_action(
-                        batch,
-                        BatchFailureAction::Evict(
-                            prs.iter().copied().map(|pr| (pr, reason.clone())).collect(),
-                        ),
-                        prs,
-                        reason,
-                        kind,
-                        belief,
-                        commands,
-                    );
+                    self.start_probe_batch(prs.to_vec(), commands);
+                    return Ok(());
                 };
+                let isolated = self.inner.batches.iter().any(|row| {
+                    row.id == batch && row.speculative_base.is_empty() && row.pull_requests == prs
+                });
+                if !isolated {
+                    self.start_probe_batch(prs.to_vec(), commands);
+                    return Ok(());
+                }
                 // The target is already known red on this revision: no further target run;
                 // hold the PR until the target changes (evict nobody).
                 if self.target_known_red_by_run() {
@@ -2096,6 +2328,10 @@ impl Engine {
         tip_failed: Vec<String>,
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
+        let prs = self.batch_pull_requests(batch);
+        if !matches!(prs.as_slice(), [pr] if self.inner.awaiting_target_run.contains(pr)) {
+            return Ok(());
+        }
         for pr in self.batch_pull_requests(batch) {
             self.inner.awaiting_target_run.remove(&pr);
         }
@@ -2121,7 +2357,6 @@ impl Engine {
             }
             return Ok(());
         }
-        let prs = self.batch_pull_requests(batch);
         if prs.len() == 1 {
             let reason: String =
                 "tip validation: failure not reproduced on target branch alone".into();
@@ -2165,15 +2400,16 @@ impl Engine {
         self.inner.target_red_revision = None;
         for item in &mut self.inner.queue {
             if !self.inner.flake_held.contains(&item.pr)
+                && !self.inner.interaction_held.contains(&item.pr)
                 && self.inner.held_until_target_moves.contains(&item.pr)
                 && item.status == QueueItemStatus::BisectHeld
             {
                 item.status = QueueItemStatus::Pending;
             }
         }
-        self.inner
-            .held_until_target_moves
-            .retain(|pr| self.inner.flake_held.contains(pr));
+        self.inner.held_until_target_moves.retain(|pr| {
+            self.inner.flake_held.contains(pr) || self.inner.interaction_held.contains(pr)
+        });
     }
 
     /// An evicted PR leaves every bisect segment; with no segment left and no probe running,
@@ -2191,6 +2427,12 @@ impl Engine {
         if self.inner.bisect_segments.is_empty()
             && self.inner.foreign_bisect_segments.is_empty()
             && self.bisect_testing_batch_count() == 0
+            && self
+                .inner
+                .bisect
+                .session
+                .as_ref()
+                .is_none_or(|session| session.interaction.is_none())
         {
             self.inner.bisect.clear_session();
         }
@@ -2291,7 +2533,7 @@ impl Engine {
     }
 
     fn pr_may_enter_bisect_probe(&self, pr: PullRequestId) -> bool {
-        if self.pr_is_terminal(pr) {
+        if self.pr_is_terminal(pr) || self.inner.held_until_target_moves.contains(&pr) {
             return false;
         }
         if self.inner.land_merge_pending.contains(&pr) {
@@ -2553,7 +2795,9 @@ impl Engine {
             // Retry later only PRs still in the queue; an evicted or merged PR leaves the bisect.
             let waiting: Vec<PullRequestId> = original
                 .into_iter()
-                .filter(|pr| !self.pr_is_terminal(*pr))
+                .filter(|pr| {
+                    !self.pr_is_terminal(*pr) && !self.inner.held_until_target_moves.contains(pr)
+                })
                 .collect();
             if !waiting.is_empty() {
                 self.inner.bisect_segments.push_back(waiting);
@@ -2582,6 +2826,14 @@ impl Engine {
             return;
         }
 
+        self.create_probe_batch(pull_requests, commands);
+    }
+
+    fn create_probe_batch(
+        &mut self,
+        pull_requests: Vec<PullRequestId>,
+        commands: &mut Vec<EngineCommand>,
+    ) -> BatchId {
         let batch_id = BatchId(self.inner.next_batch_id);
         self.inner.next_batch_id += 1;
 
@@ -2607,6 +2859,7 @@ impl Engine {
         });
 
         self.emit_start_batch(batch_id, pull_requests, commands);
+        batch_id
     }
 
     fn apply_cached_probe_pass(
@@ -2676,6 +2929,9 @@ impl Engine {
             return false;
         };
         let originals: HashSet<PullRequestId> = session.original_prs.iter().copied().collect();
+        if session.interaction.is_some() {
+            return true;
+        }
         if !self.inner.bisect_segments.is_empty() || !self.inner.foreign_bisect_segments.is_empty()
         {
             return true;
@@ -2726,6 +2982,7 @@ impl Engine {
         item.status = QueueItemStatus::Merged;
         self.inner.held_until_target_moves.remove(&pr);
         self.inner.flake_held.remove(&pr);
+        self.inner.interaction_held.remove(&pr);
         self.inner.awaiting_target_run.remove(&pr);
         self.refresh_dependency_status();
         self.finish_landed_batch_if_complete(pr);
@@ -2847,6 +3104,18 @@ impl Engine {
         drop_pr: PullRequestId,
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
+        if self.active_interaction_probe() == Some(batch) {
+            let candidates = self
+                .inner
+                .bisect
+                .session
+                .as_ref()
+                .map(|s| s.original_prs.clone())
+                .unwrap_or_default();
+            self.abort_batch_stale(batch, "pair tree could not be built")?;
+            self.hold_interaction(&candidates, "pair tree could not be built", commands);
+            return Ok(());
+        }
         let remaining = {
             let b = self
                 .inner
@@ -2871,7 +3140,7 @@ impl Engine {
             self.inner.tree_conflict_notified.insert(drop_pr);
             commands.push(EngineCommand::NotifyUser {
                 pr: drop_pr,
-                reason: "merge queue: removed from batch due to a tree conflict with another PR in the batch; re-queued".into(),
+                reason: "Requeued after a tree conflict with another PR in the batch.".into(),
             });
         }
 
@@ -4019,6 +4288,53 @@ mod tests {
         }
         assert!(evicted(&engine).is_empty(), "a red target evicts nobody");
         (ci, tip)
+    }
+
+    #[test]
+    fn repeated_group_failure_holds_the_failed_pair_or_entire_group_within_budget() {
+        for failing_pair in [None, Some([PullRequestId(1), PullRequestId(4)])] {
+            let mut engine = Engine::new(EngineConfig::default());
+            let probes = drive_bisect_of_five(
+                &mut engine,
+                |prs| prs.len() == 5 || failing_pair.as_ref().is_some_and(|pair| prs == pair),
+                vec![],
+            );
+            let snapshot = engine.snapshot();
+            let expected: BTreeSet<_> =
+                failing_pair.map_or_else(|| (1..=5).map(PullRequestId).collect(), BTreeSet::from);
+            assert_eq!(snapshot.interaction_held, expected);
+            assert!(evicted(&engine).is_empty());
+            assert!(
+                probes <= 9,
+                "at most two halves, the full retest and six pair probes"
+            );
+            let recheck = engine.step(EngineEvent::TargetRecheckDue).unwrap();
+            assert_eq!(recheck.snapshot.interaction_held, expected);
+            assert!(recheck
+                .commands
+                .iter()
+                .all(|command| !matches!(command, EngineCommand::NotifyUser { .. })));
+        }
+    }
+
+    #[test]
+    fn interaction_hold_emits_one_notice_without_evictions() {
+        let mut engine = Engine::new(EngineConfig::default());
+        let prs = [PullRequestId(1), PullRequestId(2)];
+        for pr in prs {
+            enqueue_two_parallel(pr.0, &mut engine);
+        }
+        let mut commands = Vec::new();
+        engine.hold_interaction(&prs, "combined failure", &mut commands);
+        engine.hold_interaction(&prs, "combined failure", &mut commands);
+        assert!(matches!(
+            commands.as_slice(),
+            [EngineCommand::NotifyUser {
+                pr: PullRequestId(1),
+                ..
+            }]
+        ));
+        assert_eq!(engine.snapshot().interaction_held, BTreeSet::from(prs));
     }
 
     #[test]

@@ -127,6 +127,15 @@ pub fn batch_dependencies_satisfied(
     if item.status != QueueItemStatus::Pending {
         return false;
     }
+    stack_dependencies_satisfied(item, batch_prs, queue)
+}
+
+/// Dependencies that are on the target or included ahead of this PR in the tested tree.
+pub fn stack_dependencies_satisfied(
+    item: &QueueItem,
+    predecessors: &[PullRequestId],
+    queue: &[QueueItem],
+) -> bool {
     for dep in &item.depends_on {
         if queue
             .iter()
@@ -135,7 +144,7 @@ pub fn batch_dependencies_satisfied(
         {
             continue;
         }
-        if batch_prs.contains(dep) {
+        if predecessors.contains(dep) {
             continue;
         }
         return false;

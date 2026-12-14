@@ -1,8 +1,8 @@
-use crate::ids::PullRequestId;
+use crate::ids::{BatchId, PullRequestId};
 use crate::machine::CiFailureKind;
 use coalesce_attribution::CulpritBelief;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 /// Key for a passing bisect probe (`catalog #43`).
 pub type BisectPassKey = Vec<u64>;
@@ -13,6 +13,13 @@ pub fn bisect_pass_key(pull_requests: &[PullRequestId]) -> BisectPassKey {
     ids
 }
 
+/// Pair probes after the full group failed again while all smaller probes passed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InteractionInvestigation {
+    pub pairs: VecDeque<[PullRequestId; 2]>,
+    pub active: Option<BatchId>,
+}
+
 /// Tracks a multi-PR bisect until a culprit is found or n-way is proven (`catalog #37`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BisectSession {
@@ -21,6 +28,8 @@ pub struct BisectSession {
     pub kind: CiFailureKind,
     /// Full combined batch was re-tested after all probes passed.
     pub full_retest_launched: bool,
+    #[serde(default)]
+    pub interaction: Option<InteractionInvestigation>,
     /// Posterior culprit belief updated as probes pass or fail.
     pub belief: CulpritBelief,
     /// When true, non-uniform prior — replan probes after passes; when false, classic defer queue.
@@ -58,6 +67,7 @@ impl BisectState {
             reason,
             kind,
             full_retest_launched: false,
+            interaction: None,
             belief,
             score_driven,
             ranked_probes: 0,

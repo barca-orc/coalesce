@@ -15,6 +15,25 @@ batch_revision_ready = { batch = 0, revision = "develop+pr1+pr2" }
 [[step]]
 batch_ci_failed = { batch = 0, reason = "ci failure", kind = "unknown" }
 
+# Validation still applies under the legacy eviction policy.
+[[step]]
+batch_revision_ready = { batch = 1, revision = "pr1-alone" }
+
+[[step]]
+batch_ci_failed = { batch = 1, reason = "PR 1 failed alone", kind = "unknown" }
+
+[[step]]
+tip_validation_complete = { batch = 1, batch_failed = ["tests/t.py::t"], tip_failed = [] }
+
+[[step]]
+batch_revision_ready = { batch = 2, revision = "pr2-alone" }
+
+[[step]]
+batch_ci_failed = { batch = 2, reason = "PR 2 failed alone", kind = "unknown" }
+
+[[step]]
+tip_validation_complete = { batch = 2, batch_failed = ["tests/t.py::t"], tip_failed = [] }
+
 [expect]
 pr_1 = "evicted"
 pr_2 = "evicted"

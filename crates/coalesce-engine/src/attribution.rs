@@ -56,6 +56,25 @@ pub fn resolve_batch_failure_with_attribution(
     config: &AttributionConfig,
     solo_unknown_tip_validation: bool,
 ) -> (BatchFailureAction, CulpritBelief) {
+    if solo_unknown_tip_validation && !pull_requests.is_empty() {
+        let mut belief = belief_from_event(pull_requests, belief, evidence, CulpritSupport::Solo);
+        if pull_requests.len() == 1 {
+            return (BatchFailureAction::ValidateTip, belief);
+        }
+        // Even strong interaction evidence must not authorize a group eviction.
+        if belief.support == CulpritSupport::NWay {
+            belief.support = CulpritSupport::Solo;
+        }
+        let action = plan_action_to_batch_failure(plan_from_belief(
+            &belief,
+            reason,
+            config,
+            PlanContext {
+                support: belief.support,
+            },
+        ));
+        return (action, belief);
+    }
     let favor_interaction = matches!(
         policy,
         BatchFailurePolicy::Standard | BatchFailurePolicy::FavorQueueHeadOnInteraction
@@ -91,9 +110,6 @@ pub fn resolve_batch_failure_with_attribution(
     }
 
     let b = belief_from_event(pull_requests, belief, evidence, CulpritSupport::Unknown);
-    if solo_unknown_tip_validation && pull_requests.len() == 1 {
-        return (BatchFailureAction::ValidateTip, b);
-    }
     (
         BatchFailureAction::Evict(
             pull_requests

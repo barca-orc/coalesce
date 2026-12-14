@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.50 (2026-12-14)
+
+- **Queue:** when smaller probes pass but the combined retest fails, try up to six pairs, then hold the failing pair or the unresolved group with one queue comment. Combined CI failures cannot authorize group evictions in the validated queue.
+
 ## 0.0.49 (2026-12-14)
 
 - **Queue:** verify that the same named test fails on two runs of the PR alone before rejecting it. Graph links still help rank probes. A passing isolated rerun allows the PR to land.

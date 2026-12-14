@@ -558,6 +558,14 @@ fn run_scenario(path: &Path, scenario: Scenario) {
     let snapshot = engine.snapshot();
     for (pr, expected) in scenario.expect.pr_status {
         let status = pr_status(snapshot, pr).unwrap_or_else(|| panic!("{path:?} missing PR {pr}"));
+        if expected == "interaction_held" {
+            assert_eq!(status, &QueueItemStatus::BisectHeld, "{path:?} PR {pr}");
+            assert!(
+                snapshot.interaction_held.contains(&PullRequestId(pr)),
+                "{path:?} PR {pr} lacks an interaction hold"
+            );
+            continue;
+        }
         assert_eq!(
             status_name(status),
             expected.as_str(),

@@ -1,5 +1,4 @@
-# Engine fixture: interaction split favors queue head (PR 1), evicts PR 2.
-# Assumptions: docs/engine-assumptions.md (A1, A3, A4).
+# Combined failures with passing solo probes end in a hold.
 
 [config]
 max_batch_size = 2
@@ -25,8 +24,17 @@ batch_revision_ready = { batch = 1, revision = "spec-a-on-develop" }
 batch_ci_passed = { batch = 1 }
 
 [[step]]
-merge_succeeded = 1
+batch_revision_ready = { batch = 2, revision = "spec-b-on-develop" }
+
+[[step]]
+batch_ci_passed = { batch = 2 }
+
+[[step]]
+batch_revision_ready = { batch = 3, revision = "combined-retest" }
+
+[[step]]
+batch_ci_failed = { batch = 3, reason = "still fails together", kind = "interaction" }
 
 [expect]
-pr_1 = "merged"
-pr_2 = "evicted"
+pr_1 = "interaction_held"
+pr_2 = "interaction_held"

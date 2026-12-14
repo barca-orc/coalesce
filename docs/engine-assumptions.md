@@ -20,19 +20,11 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 ## A3 — Interaction failures vs single-PR faults
 
-**Assumption (fixture `two_pr_interaction`):** When a **multi-PR** batch fails with `CiFailureKind::Interaction`, each PR would have passed **solo** on the same base; the failure is due to **combining** changes.
+A combined failure, including `CiFailureKind::Interaction`, starts isolation in the default queue. A CI-based rejection requires a failed solo batch and target confirmation.
 
-**Reality:** A batch can fail because the **tail** PR is simply broken on any base. Treating every multi-PR failure as “interaction” and evicting the tail can **wrongly** drop a fixable PR or **wrongly** keep a bad head PR.
+## A4 — Interaction probes and holds
 
-**Engine impact:** `BatchFailurePolicy::FavorQueueHeadOnInteraction` **only** applies when the effect/CI layer sets `kind: Interaction`. Other failures should use `Unknown` + a different policy (e.g. `EvictAll` or future bisection).
-
-## A4 — Queue order on interaction split
-
-**Assumption:** On interaction split, the **front** PR in the batch (lowest queue index among batch members) is merged first; **all other** batch members are **evicted** without a solo retest.
-
-**Reality:** Alternative policies: bisect the batch, retest tail solo, or reopen evicted PRs for manual re-queue.
-
-**Engine impact:** Implemented as `FavorQueueHeadOnInteraction`. Head returns to `Pending` and gets a **solo** batch; tail → `Evicted`.
+If smaller probes all pass and the full retest fails, the queue tries up to six pairs. It holds a failing pair and re-tests the other PRs. If the sampled pairs pass, it holds the full group. The hold sends one queue comment. A new PR head makes that PR eligible for fresh testing.
 
 ## A5 — Batch formation
 
@@ -78,9 +70,9 @@ These are **explicit** choices so we do not accidentally bake in false premises.
 
 **Assumption:** When CI reports `CiFailureKind::Unknown` on a batch with 2+ PRs, **exactly one** PR is “bad” and solo tests are reliable (see **A8′** for skewed beliefs). With **no scores or evidence**, the posterior is **uniform** and the next probe is a **binary split** (left half / right half) — same indices as the legacy `bisect_split`.
 
-**Reality:** Multiple bad PRs, interaction-only failures, or mis-labeled `Unknown` break solo bisect. Use `batch_failure_policy = "evict_all"`, set `CulpritSupport::NWay`, or mark `Interaction`.
+**Reality:** A shared failure can come from multiple bad PRs, an interaction, or intermittent CI. Probe results determine which PRs can be tested independently.
 
-**Engine impact:** `coalesce-attribution` holds `CulpritBelief`; `BatchCiFailed { culprit_belief, failure_evidence }` may be filled by effects from parsers. `EngineConfig::attribution` sets evict threshold and solo-probe margin. `BatchFailurePolicy::Standard` (default): attribute on unknown multi-PR; interaction → favor queue head (A4). Held PRs use `BisectHeld`. Solo unknown failures on serial queues (`solo_unknown_tip_validation`, `max_parallel_batches == 1`) emit `RunTipChecks` then `TipValidationComplete` before evicting the head PR.
+**Engine impact:** `CulpritBelief` and `EngineConfig::attribution` influence probe order. With `solo_unknown_tip_validation` enabled, a solo failure emits `RunTipChecks` before the engine can evict it. Interaction holds use `BisectHeld`.
 
 ## A8′ — Bayesian updates from probes and evidence
 

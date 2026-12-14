@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.78 (2026-12-14)
+
+- **Queue:** resume after a passing target-only recheck at the same commit, even when the host still lists an earlier failure at that SHA.
+
 ## 0.0.77 (2026-12-14)
 
 - **Queue:** hold the batches waiting for an inconclusive target check, freeing CI capacity for unrelated PRs.

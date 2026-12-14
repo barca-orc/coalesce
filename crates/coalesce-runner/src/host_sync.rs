@@ -29,9 +29,17 @@ pub async fn sync_github_host(
 /// Target-tip CI failures from the last `sync-host` (checklist B10).
 pub fn tip_failed_tests_from_store(store: &StateStore) -> Vec<String> {
     use crate::state_store::load_host_file;
-    load_host_file(&store.host_path())
-        .map(|v| v.tip_failed_tests)
-        .unwrap_or_default()
+    let Ok(view) = load_host_file(&store.host_path()) else {
+        return Vec::new();
+    };
+    let confirmed_pass = store.read_journal().is_ok_and(|journal| {
+        crate::isolation_evidence::last_target_health(&journal, &view.branch_tip.0) == Some(true)
+    });
+    if confirmed_pass {
+        Vec::new()
+    } else {
+        view.tip_failed_tests
+    }
 }
 
 /// GitHub tip + armed PRs; when `depot_config` is set, merge Depot suite state for in-flight batches.

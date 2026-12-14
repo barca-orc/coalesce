@@ -1,0 +1,4 @@
+{
+  "no_fix": true,
+  "notes": "One failed batch run against a target pass. The graph says the only PR cannot reach the failing tests, so one failure cannot tell a flake from a fault: run the batch again and reject nobody."
+}

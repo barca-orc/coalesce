@@ -1,0 +1,22 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_probe.py::test_probe_salt",
+      "cause": "flake",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [],
+      "culprit_sets": []
+    },
+    {
+      "failed": "tests/test_probe.py::test_probe_light",
+      "cause": "flake",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [],
+      "culprit_sets": []
+    }
+  ],
+  "reject": [],
+  "land": [],
+  "retry": true,
+  "notes": "One failed batch run against a target pass. The graph says the only PR cannot reach the failing tests, so one failure cannot tell a flake from a fault: run the batch again and reject nobody."
+}

@@ -44,6 +44,14 @@ pub fn log_implicated_prs(log_text: &str, case: &BatchBlameCase) -> Vec<u64> {
             prs.insert(*pr);
         }
     }
+    prs.into_iter().collect()
+}
+
+/// PRs whose changed file's name (not path) is a quoted word in the log of a one-PR batch.
+/// A bare word can be data (`KeyError: 'light'`), so this orders probes and never keeps a PR
+/// the graph cleared.
+pub fn log_word_prs(log_text: &str, case: &BatchBlameCase) -> Vec<u64> {
+    let mut prs = BTreeSet::new();
     if case.arming_order.len() == 1 {
         let stems = stem_tokens_from_log(log_text);
         for pr_meta in &case.prs {
@@ -117,6 +125,8 @@ fn missing_module_stem(line: &str) -> Option<String> {
 
 /// Owner of a module an import error says is missing (e.g. deleted): the most direct cause.
 pub const W_MISSING_MODULE_OWNER: f64 = 60.0;
+/// A changed file's name is a quoted word in the log (one-PR batch): weak, ordering only.
+pub const W_QUOTED_WORD_OWNER: f64 = 20.0;
 /// Owner of the innermost frame before an error line.
 pub const W_INNERMOST_FRAME_OWNER: f64 = 40.0;
 
@@ -169,6 +179,9 @@ pub fn log_strong_prs(log_text: &str, case: &BatchBlameCase) -> BTreeMap<u64, f6
         let slot = prs.entry(pr).or_insert(0.0);
         *slot = slot.max(w);
     };
+    for pr in log_word_prs(log_text, case) {
+        credit(pr, W_QUOTED_WORD_OWNER);
+    }
     let mut last_frame: Option<&str> = None;
     for line in log_text.lines() {
         if let Some(path) = frame_path(line) {

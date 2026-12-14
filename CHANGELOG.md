@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.31 (2026-12-14)
+
+- **Blame (bar A, one-PR batches):** in a one-PR batch the only failed run is the batch itself. When the graph clears that PR for every failing test, one failure against a target pass cannot tell a flake from a fault, so the decision is to run again (at most once) and reject nobody. Fixes the audit's variants 03a, 03b and 04a, which rejected a harmless PR.
+- **Graph:** a recorded solo failure keeps a PR from elimination only in a multi-PR batch; in a one-PR batch that record is the batch run, not a separate run. The graph is sound without solo runs (the `keep_unproven` check).
+- **Log:** a quoted bare word that matches a changed file's name (`KeyError: 'light'` vs `docs/light.md`) only orders probes (+20); it no longer keeps a PR the graph cleared.
+- **Fixtures:** github-issue-replay adds the three variants as cases 12–14 (14 cases).
+
 ## 0.0.30 (2026-12-14)
 
 - **Logs (item 69):** Vitest/Jest summary lines (` FAIL  tests/a.test.ts > suite > name`) now name a failing test (the test file). A pytest id keeps parameters that contain spaces (it runs to the closing `]`, else stops at ` - `). `FAILED`/`ERROR` lines count only at column 0, so a line a test prints is output, not a second failure. Traceback `path:line` locations are no longer used as failing tests when the log has no summary line.

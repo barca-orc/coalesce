@@ -33,6 +33,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": [
       "tests/test_orders.py::test_close"

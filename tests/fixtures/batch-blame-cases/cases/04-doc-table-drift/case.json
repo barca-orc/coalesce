@@ -32,6 +32,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": [
       "tests/test_states_doc.py::test_doc_matches_code"

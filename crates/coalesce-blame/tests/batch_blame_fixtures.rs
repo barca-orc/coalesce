@@ -209,7 +209,7 @@ fn import_blame_matches_answer_key() {
                 "case {} failure {} (import + invisible suspects)",
                 case.id, got.failure
             );
-            if let Some(breaker) = answer.reject.first() {
+            if let Some(breaker) = answer.pr_at_fault().as_ref() {
                 assert!(
                     blamed.iter().any(|r| r.implicated_prs.contains(breaker)),
                     "case {} true breaker {} must stay a suspect on some failure",

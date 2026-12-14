@@ -25,6 +25,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": [
       "tests/test_sleep_ratchet.py::test_no_new_sleeps"

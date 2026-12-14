@@ -14,10 +14,11 @@
       ]
     }
   ],
-  "reject": [
-    51
-  ],
+  "reject": [],
   "land": [],
   "retry": false,
-  "notes": "The PR changed the failing test file itself. case.json has the full path; the log has the path below apps/lagoon."
+  "notes": "The PR changed the failing test file itself. case.json has the full path; the log has the path below apps/lagoon. No target branch result is recorded, so the step now is to run the failed tests on the target and reject nobody yet; once the target passes, the answer is to reject PR 51.",
+  "at_fault": [
+    51
+  ]
 }

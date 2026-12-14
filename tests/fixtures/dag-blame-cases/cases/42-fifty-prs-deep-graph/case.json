@@ -307,6 +307,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": ["tests/test_net.py::test_net"],
     "solo_on_tip_failed": {

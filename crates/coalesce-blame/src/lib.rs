@@ -19,6 +19,7 @@ mod test_id;
 pub use blame::{apply_log_to_blame_ranks, blame_by_imports, BlameResult};
 pub use case::{
     BatchBlameAnswer, BatchBlameCase, MaterializeSpec, ObservedFailures, PullRequestMeta,
+    TargetResult,
 };
 pub use decision::{
     decide_batch_outcome, sanitize_batch_outcome, BatchOutcomeDecision, FailureAnalysis,

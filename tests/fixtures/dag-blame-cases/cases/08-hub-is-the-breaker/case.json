@@ -26,6 +26,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": [
       "tests/test_cost.py::test_cost",

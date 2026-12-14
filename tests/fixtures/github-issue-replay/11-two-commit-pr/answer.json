@@ -14,10 +14,11 @@
       ]
     }
   ],
-  "reject": [
-    97
-  ],
+  "reject": [],
   "land": [],
   "retry": false,
-  "notes": "The PR adds the failing test file, in its first commit."
+  "notes": "The PR adds the failing test file, in its first commit. No target branch result is recorded, so the step now is to run the failed tests on the target and reject nobody yet; once the target passes, the answer is to reject PR 97.",
+  "at_fault": [
+    97
+  ]
 }

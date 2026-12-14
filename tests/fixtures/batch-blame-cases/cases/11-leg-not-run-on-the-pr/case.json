@@ -26,6 +26,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": [
       "tests/smoke/test_routes.py::test_every_route_has_a_known_upstream"

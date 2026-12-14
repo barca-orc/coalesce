@@ -18,10 +18,11 @@
       ]
     }
   ],
-  "reject": [
-    41
-  ],
+  "reject": [],
   "land": [],
   "retry": false,
-  "notes": "The failure message names urchin, and PR 41 is the only PR and the only one that adds that file."
+  "notes": "The failure message names urchin, and PR 41 is the only PR and the only one that adds that file. No target branch result is recorded, so the step now is to run the failed tests on the target and reject nobody yet; once the target passes, the answer is to reject PR 41.",
+  "at_fault": [
+    41
+  ]
 }

@@ -14,10 +14,11 @@
       ]
     }
   ],
-  "reject": [
-    96
-  ],
+  "reject": [],
   "land": [],
   "retry": false,
-  "notes": "The failing test imports tidepool.coral, and PR 96 deletes it."
+  "notes": "The failing test imports tidepool.coral, and PR 96 deletes it. No target branch result is recorded, so the step now is to run the failed tests on the target and reject nobody yet; once the target passes, the answer is to reject PR 96.",
+  "at_fault": [
+    96
+  ]
 }

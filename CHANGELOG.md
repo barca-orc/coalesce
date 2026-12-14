@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.21 (2026-12-14)
+
+- **Blame (bar A, unknown target):** observations carry an explicit `target` (`unknown` by default, `passed`, `failed`). An empty `develop_failed` no longer means the target passed. With no known target result, the replay decision rejects and lands nobody (a retry may stand); the next step is a target run. Per-job tip records set the target only when every batch failure has an explicit tip `passed`/`failed` (a skipped or missing tip job stays unknown). `observed_depot.json` may carry `target`.
+- **Answers:** new `at_fault` field keeps the PR truly at fault when the right decision now is to defer. Rank, breaker-eliminated and run accounting read it before `reject`.
+- **Fixtures:** the 42 DAG and 12 batch cases are constructed with a passing base; they now say `"target": "passed"` explicitly. Six github-issue-replay cases with no recorded target result (04, 05, 06, 09, 10, 11) now expect defer, with `at_fault` set to the PR they used to reject. Cases 07 and 08 keep their reject because their job records show an explicit tip pass.
+
 ## 0.0.20 (2026-12-14)
 
 - **Replay (cost):** every replayed decision records `runs`: the batch run, a retry run, recorded solo runs (multi-PR batches), and projected probe runs. Every deferred decision costs at least one more run (a target run for a one-PR batch; rank-order solo probes up to the breaker for a multi-PR batch, or every unprobed PR when the breaker was graph-eliminated). Minutes = runs x `replay.json` `ci_minutes_per_run`, or `replay --minutes-per-run`. The report adds `total_runs`, `mean_runs_per_decision`, `total_minutes`, `cases_without_minutes`.

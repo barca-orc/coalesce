@@ -25,6 +25,7 @@
     }
   ],
   "observed": {
+    "target": "passed",
     "develop_failed": [],
     "batch_failed": [
       "tests/test_job_ops.py::test_only_the_index_matches"

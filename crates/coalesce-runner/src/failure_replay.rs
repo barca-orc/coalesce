@@ -7,7 +7,7 @@ use crate::run_accounting::{account_runs, RunAccounting, RunAccountingInput};
 use coalesce_blame::{
     base_fixture_files, expected_halving_runs, expected_isolation_runs, materialize_batch_tree,
     merge_job_observations, merge_solo_from_job_records, normalize_failure_ids, BatchBlameAnswer,
-    BatchBlameCase, JobObservationFile,
+    BatchBlameCase, JobObservationFile, TargetResult,
 };
 use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
 use serde::{Deserialize, Serialize};
@@ -82,10 +82,10 @@ pub struct FailureReplayCaseRow {
     pub no_fix_violation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// 1-based rank of `answer.reject[0]` in graph suspect order (first failure), if any.
+    /// 1-based rank of the PR at fault (`at_fault`, else `reject[0]`) in graph suspect order (first failure), if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub breaker_rank: Option<usize>,
-    /// True if the answer key reject PR was graph-eliminated on any failure.
+    /// True if the PR at fault was graph-eliminated on every failure.
     #[serde(default)]
     pub eliminated_true_breaker: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -204,7 +204,7 @@ fn graph_rank_metrics(
     pipeline: &FailurePipelineResult,
     answer: &BatchBlameAnswer,
 ) -> (Option<usize>, bool, Option<f64>, Option<f64>) {
-    let Some(breaker) = answer.reject.first().copied() else {
+    let Some(breaker) = answer.pr_at_fault() else {
         return (None, false, None, None);
     };
     let row = pipeline.blamed.first();
@@ -251,7 +251,7 @@ fn runs_for_decision(
         retry: pipeline.decision.retry,
         deferred: outcome_kind_from_decision(&pipeline.decision) == FailureOutcomeKind::Defer,
         suspect_order,
-        breaker: answer.reject.first().copied(),
+        breaker: answer.pr_at_fault(),
         minutes_per_run,
     })
 }
@@ -330,6 +330,9 @@ struct ProductionObservationOverlay {
     /// A rerun of the batch failed again.
     #[serde(default)]
     retry_failed: bool,
+    /// Explicit target result from the production record.
+    #[serde(default)]
+    target: Option<TargetResult>,
 }
 
 /// Merge optional `log.txt` + `observed_depot.json` over `case.json` (production import).
@@ -366,6 +369,9 @@ fn overlay_production_observation(
     }
     if !overlay.tip_failed_tests.is_empty() {
         case.observed.develop_failed = overlay.tip_failed_tests;
+    }
+    if let Some(target) = overlay.target {
+        case.observed.target = target;
     }
     overlay_job_file(case_dir, "observed_jobs.json", case)?;
     overlay_job_file(case_dir, "tip_jobs.json", case)?;

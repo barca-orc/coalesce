@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.18 (2026-12-14)
+
+- **Graph (soundness):** never graph-eliminate a PR with `solo_on_tip_failed` for that failure; mark syntax-broken sources in `ImportGraph::unparseable` and keep those PRs; score unparseable edits and shared-module fan-in for ranking.
+- **Imports:** lexical path normalization for TS edges and re-export (`export * from`) edges; Python absolute imports prefer the source root that contains the importing file (fixes duplicate top-level packages).
+- **Graph (no name keys):** removed test-name / path-substring rules (`pin`, `manifest`, `licen`, `states`, `tests/smoke/`, `proxy/`). Off-graph disk reads now come from path literals in reachable sources: existing files/directories, globs (new matching files), and run-time-joined names matched by trailing segments.
+- **DAG:** **26/42** pass all checks (was 22/42 on 0.0.17); `keep` cleared for cases 13–20, 26–31, 40–41; case 40 full pipeline passes with partial graphs.
+- **Fixtures:** batch case 03 records PR 302 as an off-graph suspect (the ratchet globs and reads every `tests/test_*.py`); its reject/land answer is unchanged.
+
 ## 0.0.17 (2026-12-14)
 
 - **Graph:** treat any `*.lock` path as unmodeled (never graph-eliminated); fixes DAG case 11 and similar lock-only breakers.

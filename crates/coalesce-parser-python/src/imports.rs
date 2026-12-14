@@ -45,13 +45,24 @@ fn module_path_candidates(module: &str) -> [PathBuf; 2] {
 }
 
 /// Resolve an absolute module name to a workspace-relative file if it exists under any root.
+#[allow(dead_code)]
 pub fn resolve_python_absolute_module(
     workspace: &Path,
     roots: &[PathBuf],
     module: &str,
 ) -> Option<PathBuf> {
+    resolve_python_absolute_module_from(workspace, roots, None, module)
+}
+
+/// Prefer source roots that contain `from_file` so duplicate top-level packages resolve correctly.
+pub fn resolve_python_absolute_module_from(
+    workspace: &Path,
+    roots: &[PathBuf],
+    from_file: Option<&Path>,
+    module: &str,
+) -> Option<PathBuf> {
     let ws = WorkspaceRoot(workspace.to_path_buf());
-    for root in roots {
+    for root in roots_ordered_for_file(roots, from_file) {
         for candidate in module_path_candidates(module) {
             let rel = if root.as_os_str().is_empty() {
                 candidate.clone()
@@ -66,9 +77,33 @@ pub fn resolve_python_absolute_module(
     None
 }
 
+fn roots_ordered_for_file<'a>(roots: &'a [PathBuf], from_file: Option<&Path>) -> Vec<&'a PathBuf> {
+    let Some(from_file) = from_file else {
+        return roots.iter().collect();
+    };
+    let from_dir = from_file.parent().unwrap_or(Path::new(""));
+    let mut preferred: Vec<&PathBuf> = roots
+        .iter()
+        .filter(|r| !r.as_os_str().is_empty() && from_dir.starts_with(r.as_path()))
+        .collect();
+    preferred.sort_by_key(|r| std::cmp::Reverse(r.components().count()));
+    let mut ordered = preferred;
+    for root in roots {
+        if !ordered.iter().any(|r| r.as_os_str() == root.as_os_str()) {
+            ordered.push(root);
+        }
+    }
+    ordered
+}
+
 /// Like [`resolve_python_absolute_module`] but returns the conventional path even when the file is absent.
-pub fn hypothetical_python_module_path(roots: &[PathBuf], module: &str) -> Option<PathBuf> {
-    let root = roots.first()?;
+pub fn hypothetical_python_module_path(
+    roots: &[PathBuf],
+    from_file: Option<&Path>,
+    module: &str,
+) -> Option<PathBuf> {
+    let ordered = roots_ordered_for_file(roots, from_file);
+    let root = ordered.first()?;
     let candidate = module_path_candidates(module).first()?.clone();
     Some(if root.as_os_str().is_empty() {
         candidate
@@ -103,9 +138,15 @@ fn walk_suite_hypothetical(
                     let name = alias.name.as_str();
                     let top = name.split('.').next().unwrap_or(name);
                     if !is_stdlib(top) {
-                        if let Some(path) = resolve_python_absolute_module(workspace, roots, name)
-                            .or_else(|| hypothetical_python_module_path(roots, name))
-                        {
+                        if let Some(path) = resolve_python_absolute_module_from(
+                            workspace,
+                            roots,
+                            Some(relative_file),
+                            name,
+                        )
+                        .or_else(|| {
+                            hypothetical_python_module_path(roots, Some(relative_file), name)
+                        }) {
                             out.insert(path);
                         }
                     }
@@ -118,7 +159,11 @@ fn walk_suite_hypothetical(
                         resolve_relative_import(workspace, roots, relative_file, module, node.level)
                             .or_else(|| {
                                 if node.level == 0 && !module.is_empty() {
-                                    hypothetical_python_module_path(roots, module)
+                                    hypothetical_python_module_path(
+                                        roots,
+                                        Some(relative_file),
+                                        module,
+                                    )
                                 } else {
                                     None
                                 }
@@ -146,9 +191,15 @@ fn walk_suite_hypothetical(
                         if is_stdlib(top) {
                             continue;
                         }
-                        if let Some(path) = resolve_python_absolute_module(workspace, roots, &full)
-                            .or_else(|| hypothetical_python_module_path(roots, &full))
-                        {
+                        if let Some(path) = resolve_python_absolute_module_from(
+                            workspace,
+                            roots,
+                            Some(relative_file),
+                            &full,
+                        )
+                        .or_else(|| {
+                            hypothetical_python_module_path(roots, Some(relative_file), &full)
+                        }) {
                             out.insert(path);
                         } else if node.level > 0 {
                             if let Some(path) = resolve_relative_import(
@@ -201,7 +252,7 @@ fn resolve_relative_import(
         }
     }
     if level == 0 && !module.is_empty() {
-        return resolve_python_absolute_module(workspace, roots, module);
+        return resolve_python_absolute_module_from(workspace, roots, Some(base_file), module);
     }
     None
 }
@@ -275,7 +326,10 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
         };
         let imported = match imports_in_python_source(workspace, &roots, &rel, &source) {
             Ok(v) => v,
-            Err(ParseError::SyntaxMessage(_)) => continue,
+            Err(ParseError::SyntaxMessage(_)) => {
+                graph.unparseable.insert(rel);
+                continue;
+            }
             Err(e) => return Err(e),
         };
         if !imported.is_empty() {
@@ -312,7 +366,12 @@ fn walk_suite(
                     let name = alias.name.as_str();
                     let top = name.split('.').next().unwrap_or(name);
                     if !is_stdlib(top) {
-                        if let Some(path) = resolve_python_absolute_module(workspace, roots, name) {
+                        if let Some(path) = resolve_python_absolute_module_from(
+                            workspace,
+                            roots,
+                            Some(relative_file),
+                            name,
+                        ) {
                             out.insert(path);
                         }
                     }
@@ -346,8 +405,12 @@ fn walk_suite(
                         if is_stdlib(top) {
                             continue;
                         }
-                        if let Some(path) = resolve_python_absolute_module(workspace, roots, &full)
-                        {
+                        if let Some(path) = resolve_python_absolute_module_from(
+                            workspace,
+                            roots,
+                            Some(relative_file),
+                            &full,
+                        ) {
                             out.insert(path);
                         } else if node.level > 0 {
                             if let Some(path) = resolve_relative_import(

@@ -1,6 +1,8 @@
 //! Graph elimination and suspect ranking (probe order only; not sufficient to reject alone).
 
 use crate::case::{BatchBlameCase, PullRequestMeta};
+use crate::path_literals::DiskReads;
+use crate::test_id::pytest_node_ids_match;
 use coalesce_parser::failure_entry_file;
 use coalesce_parser::{FailureKind, FailureReference, ImportGraph};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -12,6 +14,8 @@ const W_SHORTEST_PATH: f64 = 8.0;
 const W_TOUCHES_FAILING_TEST: f64 = 40.0;
 const W_LOG_PATH_OWNER: f64 = 35.0;
 const W_UNMODELED_CHANGE: f64 = 6.0;
+const W_UNPARSEABLE_FILE: f64 = 45.0;
+const W_HUB_INBOUND: f64 = 4.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrRankDetail {
@@ -23,8 +27,11 @@ pub struct PrRankDetail {
 pub struct EliminationRankInput<'a> {
     pub case: &'a BatchBlameCase,
     pub failure: &'a FailureReference,
+    pub failure_raw: &'a str,
     pub graph: &'a ImportGraph,
     pub reachable_files: &'a BTreeSet<PathBuf>,
+    /// What reachable sources read from disk by path literal or glob.
+    pub disk_reads: &'a DiskReads,
     pub log_path_prs: &'a [u64],
 }
 
@@ -74,11 +81,16 @@ fn should_eliminate_pr(
     if meta.changed_files.is_empty() {
         return false;
     }
-    if meta
-        .changed_files
-        .iter()
-        .any(|f| is_unmodeled_change_path(f))
-    {
+    if solo_on_tip_failed_for(meta.number, input) {
+        return false;
+    }
+    if meta.changed_files.iter().any(|f| {
+        is_unmodeled_change_path(f)
+            || input.graph.unparseable.contains(f)
+            || input
+                .disk_reads
+                .affected_by(f, &input.case.base_fixture_files)
+    }) {
         return false;
     }
     if keep_pr_off_import_graph(meta, input, Some(entry)) {
@@ -94,77 +106,33 @@ fn should_eliminate_pr(
     {
         return false;
     }
-    if failure_may_read_paths_from_disk(entry)
-        && meta.changed_files.iter().any(|f| {
-            f.starts_with("docs/")
-                || is_unmodeled_change_path(f)
-                || (f.starts_with("tests/")
-                    && f.extension().is_some_and(|e| e == "py")
-                    && f != entry
-                    && !input.case.base_fixture_files.contains(f))
-        })
-    {
-        return false;
-    }
+    let _ = entry;
     true
 }
 
-/// PRs that can affect a failure without an import edge (docs on disk, new test files, shards).
+/// PRs that can affect a failure without an import edge (shards run every test file).
 fn keep_pr_off_import_graph(
     meta: &PullRequestMeta,
     input: &EliminationRankInput<'_>,
-    entry: Option<&Path>,
+    _entry: Option<&Path>,
 ) -> bool {
-    let failure = input.failure;
-    if failure.kind == FailureKind::Shard {
+    if input.failure.kind == FailureKind::Shard {
         return meta.changed_files.iter().any(|f| f.starts_with("tests/"));
     }
-    let Some(entry) = entry else {
-        return false;
-    };
-    meta.changed_files.iter().any(|f| {
-        if failure_may_read_paths_from_disk(entry)
-            && (f.starts_with("docs/") || f == Path::new("README.md"))
-        {
-            return true;
-        }
-        if f.starts_with("src/") && failure_scans_sources_from_disk(entry) {
-            return true;
-        }
-        if entry.starts_with("tests/smoke/") {
-            let ext = f.extension().and_then(|e| e.to_str()).unwrap_or_default();
-            if f.starts_with("proxy/") || matches!(ext, "conf" | "yaml" | "yml" | "json") {
-                return true;
-            }
-        }
-        if f.starts_with("tests/") && f.extension().is_some_and(|e| e == "py") && f != entry {
-            if lossy_manifest_failure(entry) {
-                return !input.case.base_fixture_files.contains(f);
-            }
-            return false;
-        }
-        false
-    })
+    false
 }
 
-fn failure_scans_sources_from_disk(entry: &Path) -> bool {
-    entry
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|n| n.contains("pin"))
-}
-
-fn lossy_manifest_failure(entry: &Path) -> bool {
-    entry.to_string_lossy().contains("manifest")
-}
-
-fn failure_may_read_paths_from_disk(entry: &Path) -> bool {
-    let lossy = entry.to_string_lossy();
-    lossy.contains("manifest")
-        || lossy.contains("licen")
-        || lossy.contains("/docs/")
-        || lossy.ends_with("/README.md")
-        || lossy.contains("states")
+fn solo_on_tip_failed_for(pr: u64, input: &EliminationRankInput<'_>) -> bool {
+    input
+        .case
+        .observed
+        .solo_on_tip_failed
+        .get(&pr)
+        .is_some_and(|failures| {
+            failures
+                .iter()
+                .any(|f| pytest_node_ids_match(f, input.failure_raw))
+        })
 }
 
 pub fn is_unmodeled_change_path(path: &Path) -> bool {
@@ -216,6 +184,18 @@ fn score_pr(
             score += W_UNMODELED_CHANGE;
             reasons.push(format!("unmodeled change: {}", file.display()));
         }
+        if input.graph.unparseable.contains(file) {
+            score += W_UNPARSEABLE_FILE;
+            reasons.push(format!("unparseable source: {}", file.display()));
+        }
+        let inbound = inbound_importer_count(input.graph, file);
+        if inbound > 0 {
+            let bonus = W_HUB_INBOUND * inbound as f64;
+            score += bonus;
+            reasons.push(format!(
+                "{inbound} file(s) import this module (+{bonus:.0})"
+            ));
+        }
         if entry.is_some_and(|e| file == e) {
             score += W_TOUCHES_FAILING_TEST;
             reasons.push(format!("changes failing test file {}", file.display()));
@@ -244,6 +224,14 @@ fn score_pr(
         reasons.push("kept as suspect (not eliminated); no positive signals".into());
     }
     (score, reasons)
+}
+
+fn inbound_importer_count(graph: &ImportGraph, target: &Path) -> usize {
+    graph
+        .edges
+        .iter()
+        .filter(|(_, deps)| deps.contains(target))
+        .count()
 }
 
 fn shortest_path_len(

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub struct ImportGraph {
     /// source file (relative) → imported files (relative)
     pub edges: std::collections::BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    /// Files present in the tree whose imports could not be parsed (partial graph).
+    pub unparseable: BTreeSet<PathBuf>,
 }
 
 impl ImportGraph {
@@ -30,7 +32,22 @@ impl ImportGraph {
 }
 
 pub fn normalize_path(path: &Path) -> PathBuf {
-    path.iter().collect()
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            std::path::Component::Normal(seg) => out.push(seg),
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                out.push(component.as_os_str());
+            }
+        }
+    }
+    out
 }
 
 /// Map absolute import names to project-relative `.py` paths (fixture layout).
@@ -52,4 +69,22 @@ pub fn resolve_python_relative(base_file: &Path, module: &str, level: u32) -> Op
     }
     let joined = dir.join(module.replace('.', "/"));
     Some(joined.with_extension("py"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn normalize_strips_dot_segments() {
+        assert_eq!(
+            normalize_path(Path::new("tests/../src/index.ts")),
+            PathBuf::from("src/index.ts")
+        );
+        assert_eq!(
+            normalize_path(Path::new("src/./total.ts")),
+            PathBuf::from("src/total.ts")
+        );
+    }
 }

@@ -6,7 +6,13 @@
       "implicated_by_imports": [
         301
       ],
-      "invisible_to_imports": [],
+      "invisible_to_imports": [
+        {
+          "pr": 302,
+          "file": "tests/test_refunds.py",
+          "why": "the ratchet globs tests/test_*.py and reads each file; a new test file can change its count"
+        }
+      ],
       "culprit_sets": [
         [
           301

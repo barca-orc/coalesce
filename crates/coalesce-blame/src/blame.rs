@@ -2,6 +2,7 @@ use crate::case::BatchBlameCase;
 use crate::failure_paths::file_index_for_case;
 use crate::graph_rank::{rank_suspects_after_elimination, EliminationRankInput, PrRankDetail};
 use crate::log_blame::log_implicated_prs;
+use crate::path_literals::{disk_reads_named_in, DiskReads};
 use coalesce_parser::failure_entry_file;
 use coalesce_parser::parse_failure_reference;
 use coalesce_parser::FailureKind;
@@ -109,21 +110,23 @@ fn refresh_blame_ranks_from_log(
         ) else {
             continue;
         };
-        let Some(entry) = entry else {
+        if entry.is_none() {
             continue;
-        };
+        }
+        let disk = disk_reads_named_in(workspace, &reach);
         let input = EliminationRankInput {
             case,
             failure: &reference,
+            failure_raw: &row.failure,
             graph,
             reachable_files: &reach,
+            disk_reads: &disk,
             log_path_prs: &log_prs,
         };
         let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);
         row.implicated_prs = suspects;
         row.eliminated_prs = eliminated;
         row.rank_details = details;
-        let _ = entry;
     }
 }
 
@@ -144,8 +147,10 @@ fn blame_row_for_failure(
             let input = EliminationRankInput {
                 case,
                 failure: reference,
+                failure_raw,
                 graph,
                 reachable_files: &reachable,
+                disk_reads: &DiskReads::default(),
                 log_path_prs,
             };
             let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);
@@ -166,11 +171,14 @@ fn blame_row_for_failure(
     let entry = entry.to_path_buf();
     let reachable =
         transitive_reachable_files(workspace, language, graph, Some(&entry), file_index)?;
+    let disk = disk_reads_named_in(workspace, &reachable);
     let input = EliminationRankInput {
         case,
         failure: reference,
+        failure_raw,
         graph,
         reachable_files: &reachable,
+        disk_reads: &disk,
         log_path_prs,
     };
     let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);

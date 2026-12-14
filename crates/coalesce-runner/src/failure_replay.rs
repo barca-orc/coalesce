@@ -420,11 +420,37 @@ pub fn replay_failure_case(
     Ok(row_from_pipeline(&pipeline, &answer, &meta))
 }
 
+fn validate_answer_key_root(root: &Path, case_dirs: &[PathBuf]) -> Result<(), FailureReplayError> {
+    if !root.is_dir() {
+        return Err(FailureReplayError::Corpus(format!(
+            "answer key root is not a directory: {}",
+            root.display()
+        )));
+    }
+    for case_dir in case_dirs {
+        let id = case_dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let override_path = root.join(&id).join("answer.json");
+        if !override_path.is_file() {
+            return Err(FailureReplayError::Corpus(format!(
+                "answer key missing override for case {id}: {}",
+                override_path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn replay_failure_corpus(
     corpus: &Path,
     config: &FailureReplayConfig,
 ) -> Result<FailureReplayReport, FailureReplayError> {
     let case_dirs = discover_corpus_cases(corpus)?;
+    if let Some(root) = &config.answer_key_root {
+        validate_answer_key_root(root, &case_dirs)?;
+    }
     let mut results = Vec::with_capacity(case_dirs.len());
     for case_dir in &case_dirs {
         match replay_failure_case(case_dir, config) {

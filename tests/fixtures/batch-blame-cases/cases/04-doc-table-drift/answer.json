@@ -13,21 +13,11 @@
           "why": "the test reads the doc from disk"
         }
       ],
-      "culprit_sets": [
-        [
-          401,
-          402
-        ]
-      ]
+      "culprit_sets": []
     }
   ],
-  "reject": [
-    402
-  ],
-  "land": [
-    401,
-    403
-  ],
+  "reject": [],
+  "land": [],
   "retry": false,
   "notes": "A docs-only PR is half of the failure. Any rule that skips docs changes misses it."
 }

@@ -100,6 +100,13 @@ pub struct InvisibleImport {
     pub file: PathBuf,
     #[serde(default)]
     pub why: String,
+    /// When false, import blame must not count this PR as an extra suspect (see fixture `answer.json`).
+    #[serde(default = "default_true")]
+    pub expect_suspect: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]

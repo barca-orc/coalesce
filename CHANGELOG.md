@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.15 (2026-12-14)
+
+- **Blame (bar A):** reject only on recorded solo-on-tip failure (or singleton culprit evidence); multi-PR culprit pairs defer rather than reject by PR id or arming index; import neighbour sets no longer imply reject.
+- **Graph:** eliminate unreachable suspects only when import closure is complete for the failure; dynamic disk reads (manifest, docs, new test files) keep PRs as suspects without name-based test-file heuristics.
+- **Fixtures:** `InvisibleImport::expect_suspect`; twelve-case answers defer when no isolating run is recorded; DAG `known-failures.json` refreshed (18/42 cases pass all checks).
+- **Replay:** `--answer-key` errors when the override directory is missing or lacks per-case `answer.json`.
+
 ## 0.0.14 (2026-12-13)
 
 - **Blame / graph:** transitive import closure drives PR elimination (unreachable static suspects dropped); hand-weighted suspect ranking with per-PR score reasons for bisect probe order; unmodeled paths (locks, CI config, migrations) and off-graph doc/manifest/shard edits stay suspects; replay reports breaker rank (top-1/top-3/mean), expected isolation vs halving runs, and eliminated-true-breaker count.

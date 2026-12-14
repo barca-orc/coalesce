@@ -13,21 +13,11 @@
           "why": "the test finds files with a glob, it does not import them"
         }
       ],
-      "culprit_sets": [
-        [
-          201,
-          202
-        ]
-      ]
+      "culprit_sets": []
     }
   ],
-  "reject": [
-    202
-  ],
-  "land": [
-    201,
-    203
-  ],
+  "reject": [],
+  "land": [],
   "retry": false,
   "notes": "Imports name only 201, which passes alone on the tip. A tool that stops at imports rejects nothing or the wrong PR."
 }

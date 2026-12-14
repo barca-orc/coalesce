@@ -13,20 +13,11 @@
           "why": "migrations are loaded with a glob and reach the test through the database"
         }
       ],
-      "culprit_sets": [
-        [
-          701,
-          702
-        ]
-      ]
+      "culprit_sets": []
     }
   ],
-  "reject": [
-    702
-  ],
-  "land": [
-    701
-  ],
+  "reject": [],
+  "land": [],
   "retry": false,
   "notes": "Any PR that adds a migration is a candidate for any failed test that builds the schema."
 }

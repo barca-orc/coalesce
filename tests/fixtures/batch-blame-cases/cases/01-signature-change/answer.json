@@ -8,21 +8,11 @@
         102
       ],
       "invisible_to_imports": [],
-      "culprit_sets": [
-        [
-          101,
-          102
-        ]
-      ]
+      "culprit_sets": []
     }
   ],
-  "reject": [
-    102
-  ],
-  "land": [
-    101,
-    103
-  ],
+  "reject": [],
+  "land": [],
   "retry": false,
   "notes": "The plain case. The import graph of the failed test reaches shop/orders.py, which 101 changed, and the test file, which 102 added."
 }

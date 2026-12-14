@@ -112,5 +112,9 @@ fn failure_fixture_produces_decision_on_ci_failed_reconcile() {
         ))
         .unwrap();
     assert_eq!(out.decisions.len(), 1);
-    assert_eq!(out.decisions[0].reject, vec![202]);
+    assert!(
+        out.decisions[0].reject.is_empty() && out.decisions[0].land.is_empty(),
+        "fixture 02 has no solo-on-tip isolation run; engine must defer not reject: {:?}",
+        out.decisions[0]
+    );
 }

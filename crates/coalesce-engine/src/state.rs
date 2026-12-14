@@ -744,7 +744,9 @@ impl Engine {
     /// Emit at most one land command per batch; only the earliest passed batch in queue order.
     fn dispatch_lands(&mut self, commands: &mut Vec<EngineCommand>) {
         self.close_terminal_passed_batches();
-        if self.target_known_red_by_run() {
+        // Advancing the target here would invalidate an isolated PR's pending proof.
+        // Passing siblings can keep their results until validation completes or expires.
+        if self.target_known_red_by_run() || !self.inner.awaiting_target_run.is_empty() {
             return;
         }
         let mut candidates: Vec<(usize, BatchId, Revision, Vec<PullRequestId>)> = self
@@ -3365,7 +3367,9 @@ impl Engine {
             if item.pr == head_pr {
                 break;
             }
-            if self.inner.held_until_target_moves.contains(&item.pr) {
+            if self.inner.held_until_target_moves.contains(&item.pr)
+                || self.inner.awaiting_target_run.contains(&item.pr)
+            {
                 continue;
             }
             match item.status {
@@ -4096,6 +4100,82 @@ mod tests {
         assert_eq!(status(2), Some(QueueItemStatus::BisectHeld));
         for pr in [1u64, 3, 4, 5] {
             assert_eq!(status(pr), Some(QueueItemStatus::Merged), "pr {pr}");
+        }
+    }
+
+    #[test]
+    fn siblings_wait_to_land_until_isolated_target_validation_finishes() {
+        for confirmed in [true, false] {
+            let mut engine = Engine::new(EngineConfig {
+                max_batch_size: 1,
+                max_parallel_batches: 2,
+                solo_unknown_tip_validation: true,
+                ..EngineConfig::default()
+            });
+            enqueue_two_parallel(2, &mut engine);
+            engine
+                .step(EngineEvent::BatchRevisionReady {
+                    batch: BatchId(0),
+                    revision: Revision("isolated-breaker".into()),
+                })
+                .unwrap();
+            engine
+                .step(EngineEvent::BatchCiFailed {
+                    batch: BatchId(0),
+                    reason: "repeated isolated failure".into(),
+                    kind: CiFailureKind::Unknown,
+                    culprit_belief: None,
+                    failure_evidence: None,
+                })
+                .unwrap();
+            assert!(engine
+                .snapshot()
+                .awaiting_target_run
+                .contains(&PullRequestId(2)));
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(1),
+                    priority: 1,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+            assert_eq!(engine.snapshot().queue[0].pr, PullRequestId(1));
+            assert!(engine.snapshot().batches[1].speculative_base.is_empty());
+            engine
+                .step(EngineEvent::BatchRevisionReady {
+                    batch: BatchId(1),
+                    revision: Revision("passing-sibling".into()),
+                })
+                .unwrap();
+            let pass = engine
+                .step(EngineEvent::BatchCiPassed { batch: BatchId(1) })
+                .unwrap();
+            assert!(!pass
+                .commands
+                .iter()
+                .any(|command| matches!(command, EngineCommand::LandTestedRevision { .. })));
+            let outcome = if confirmed {
+                EngineEvent::TipValidationComplete {
+                    batch: BatchId(0),
+                    batch_failed: vec!["tests/test_example.py::test_check".into()],
+                    tip_failed: vec![],
+                }
+            } else {
+                EngineEvent::TipValidationUnknown {
+                    batch: BatchId(0),
+                    reason: "target validation expired".into(),
+                }
+            };
+            let resolved = engine.step(outcome).unwrap();
+            assert_eq!(evicted(&engine), if confirmed { vec![2] } else { vec![] });
+            assert!(resolved.commands.iter().any(|command| matches!(command,
+                EngineCommand::LandTestedRevision { pull_requests, .. } if pull_requests == &[PullRequestId(1)]
+            )));
         }
     }
 

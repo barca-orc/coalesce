@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.62 (2026-12-14)
+
+- **Queue:** continue slower target-only rechecks when target health stays unknown, with one notice after five attempts. Unrelated batches can continue.
+
 ## 0.0.61 (2026-12-14)
 
 - **Queue:** warn when ordered target CI is missing and explain the setting in hold comments. Enabling it gives deferred PR heads one fresh validation attempt.

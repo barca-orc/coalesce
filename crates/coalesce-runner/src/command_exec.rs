@@ -11,7 +11,7 @@ use crate::host_sync::tip_failed_tests_from_store;
 use crate::isolation_evidence::{
     apply_evidence, deferred_failed_batches, evidence_from_journal, isolating_run_line,
     last_target_health, pending_tip_runs, target_run_line, PendingTipRun, RunResult,
-    TARGET_HEALTH_COMPLETE, TARGET_HEALTH_STARTED,
+    TARGET_HEALTH_COMPLETE, TARGET_HEALTH_DISPATCH_FAILED, TARGET_HEALTH_STARTED,
 };
 use crate::ordered_validation::{
     hold_for_order, order_prefix, order_receipt, verified_order, MISSING_ORDERED_WORKFLOW,
@@ -1211,6 +1211,10 @@ pub(crate) async fn start_target_health_check(
             Ok(run) => (run.0, unix_now()),
             Err(err) => {
                 tracing::warn!(%err, "could not start target-only CI");
+                store.append_journal(&JournalLine {
+                    kind: TARGET_HEALTH_DISPATCH_FAILED.into(),
+                    detail: serde_json::json!({ "revision": revision.0, "scheduled": scheduled }),
+                }).map_err(|e| EffectsError::Ci(e.to_string()))?;
                 return finish_target_health(store, revision, None);
             }
         }

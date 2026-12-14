@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.17 (2026-12-14)
+
+- **Graph:** treat any `*.lock` path as unmodeled (never graph-eliminated); fixes DAG case 11 and similar lock-only breakers.
+
 ## 0.0.16 (2026-12-14)
 
 - **DAG harness:** union graph survivors across batch failures; do not refill all PRs when elimination clears everyone.

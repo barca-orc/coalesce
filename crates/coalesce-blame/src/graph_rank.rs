@@ -192,7 +192,8 @@ pub fn is_unmodeled_change_path(path: &Path) -> bool {
             | "tox.ini"
             | "conftest.py"
             | ".gitlab-ci.yml"
-    ) || lossy.contains(".github/workflows/")
+    ) || name.ends_with(".lock")
+        || lossy.contains(".github/workflows/")
         || lossy.contains("/migrations/")
         || lossy.ends_with(".sql")
         || name.ends_with(".json") && path.starts_with("tests/")
@@ -308,6 +309,7 @@ mod tests {
     #[test]
     fn unmodeled_lock_file_not_eliminated() {
         assert!(is_unmodeled_change_path(Path::new("poetry.lock")));
+        assert!(is_unmodeled_change_path(Path::new("requirements.lock")));
     }
 
     #[test]

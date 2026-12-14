@@ -1,23 +1,80 @@
 {
-  "04-near-harmless-far-breaker": ["rank"],
-  "08-hub-is-the-breaker": ["rank"],
-  "10-large-pr-one-reachable-line": ["rank"],
-  "11-lock-file": ["keep", "rank"],
-  "13-fixture-plugin-named-by-string": ["keep", "rank"],
-  "15-generated-module-missing-from-tree": ["keep", "rank"],
-  "16-data-file-read-at-run-time": ["keep", "rank"],
-  "17-module-name-built-at-run-time": ["keep", "rank"],
-  "18-flag-default": ["keep", "rank"],
-  "19-plugin-found-by-folder-scan": ["keep", "rank"],
-  "20-state-left-by-another-test": ["keep", "rank"],
-  "23-docs-only-and-comment-only": ["rank"],
-  "24-deleted-module-behind-a-helper": ["rank"],
-  "26-barrel-file": ["keep", "rank"],
-  "28-python-test-over-a-typescript-emitter": ["keep", "rank"],
-  "29-python-test-over-a-rust-binary": ["keep", "rank"],
-  "30-workspace-package": ["keep", "rank"],
-  "31-same-module-name-in-two-projects": ["eliminate", "keep", "rank"],
-  "40-syntax-error-in-a-pr-file": ["eliminate", "final", "keep", "order", "rank"],
-  "41-unreadable-file-on-the-path": ["keep", "rank"],
-  "42-fifty-prs-deep-graph": ["rank"]
+  "04-near-harmless-far-breaker": [
+    "rank"
+  ],
+  "08-hub-is-the-breaker": [
+    "rank"
+  ],
+  "10-large-pr-one-reachable-line": [
+    "rank"
+  ],
+  "13-fixture-plugin-named-by-string": [
+    "keep",
+    "rank"
+  ],
+  "15-generated-module-missing-from-tree": [
+    "keep",
+    "rank"
+  ],
+  "16-data-file-read-at-run-time": [
+    "keep",
+    "rank"
+  ],
+  "17-module-name-built-at-run-time": [
+    "keep",
+    "rank"
+  ],
+  "18-flag-default": [
+    "keep",
+    "rank"
+  ],
+  "19-plugin-found-by-folder-scan": [
+    "keep",
+    "rank"
+  ],
+  "20-state-left-by-another-test": [
+    "keep",
+    "rank"
+  ],
+  "23-docs-only-and-comment-only": [
+    "rank"
+  ],
+  "24-deleted-module-behind-a-helper": [
+    "rank"
+  ],
+  "26-barrel-file": [
+    "keep",
+    "rank"
+  ],
+  "28-python-test-over-a-typescript-emitter": [
+    "keep",
+    "rank"
+  ],
+  "29-python-test-over-a-rust-binary": [
+    "keep",
+    "rank"
+  ],
+  "30-workspace-package": [
+    "keep",
+    "rank"
+  ],
+  "31-same-module-name-in-two-projects": [
+    "eliminate",
+    "keep",
+    "rank"
+  ],
+  "40-syntax-error-in-a-pr-file": [
+    "eliminate",
+    "final",
+    "keep",
+    "order",
+    "rank"
+  ],
+  "41-unreadable-file-on-the-path": [
+    "keep",
+    "rank"
+  ],
+  "42-fifty-prs-deep-graph": [
+    "rank"
+  ]
 }

@@ -2,7 +2,7 @@ use crate::attribution::{replan_after_probe_pass, resolve_batch_failure_with_att
 use crate::bisect::{bisect_pass_key, BisectState};
 use crate::deps::{
     batch_dependencies_satisfied, dependencies_ready_for_pending, evicted_dependency,
-    transitive_dependents, would_create_cycle,
+    stack_dependencies_satisfied, transitive_dependents, would_create_cycle,
 };
 use crate::error::EngineError;
 use crate::event::EngineEvent;
@@ -587,7 +587,6 @@ impl Engine {
         self.resume_primary_bisect_when_foreign_idle(&mut commands);
         self.dispatch_lands(&mut commands);
         self.refresh_land_merge_pending();
-        self.sweep_dependency_blocked_evictions(&mut commands)?;
 
         Ok(StepResult {
             snapshot: self.inner.clone(),
@@ -1083,43 +1082,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Evict queue items waiting on a dependency that is already `Evicted`.
-    fn sweep_dependency_blocked_evictions(
-        &mut self,
-        commands: &mut Vec<EngineCommand>,
-    ) -> Result<(), EngineError> {
-        loop {
-            let blocked: Vec<(PullRequestId, PullRequestId)> = self
-                .inner
-                .queue
-                .iter()
-                .filter_map(|q| {
-                    if !matches!(
-                        q.status,
-                        QueueItemStatus::WaitingForDependencies
-                            | QueueItemStatus::WaitingForPrerequisites
-                    ) {
-                        return None;
-                    }
-                    evicted_dependency(q, &self.inner.queue).map(|dep| (q.pr, dep))
-                })
-                .collect();
-            if blocked.is_empty() {
-                break;
-            }
-            for (pr, dep) in blocked {
-                let reason = format!("depends on evicted pull request {}", dep.0);
-                for (evicted_pr, eviction_reason) in self.evict(pr, reason)? {
-                    commands.push(EngineCommand::NotifyEvicted {
-                        pr: evicted_pr,
-                        reason: eviction_reason,
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn refresh_dependency_status(&mut self) {
         let queue = self.inner.queue.clone();
         for item in &mut self.inner.queue {
@@ -1363,6 +1325,23 @@ impl Engine {
         pr: PullRequestId,
         reason: String,
     ) -> Result<Vec<(PullRequestId, String)>, EngineError> {
+        self.evict_with_dependency_policy(pr, reason, true)
+    }
+
+    fn evict_confirmed_breaker(
+        &mut self,
+        pr: PullRequestId,
+        reason: String,
+    ) -> Result<Vec<(PullRequestId, String)>, EngineError> {
+        self.evict_with_dependency_policy(pr, reason, false)
+    }
+
+    fn evict_with_dependency_policy(
+        &mut self,
+        pr: PullRequestId,
+        reason: String,
+        evict_dependents: bool,
+    ) -> Result<Vec<(PullRequestId, String)>, EngineError> {
         if self.inner.queue.iter().all(|q| q.pr != pr) {
             return Err(EngineError::UnknownPullRequest(pr));
         }
@@ -1393,17 +1372,23 @@ impl Engine {
 
             let dependents = transitive_dependents(&self.inner.queue, target);
             for dependent in dependents {
-                if self.inner.queue.iter().any(|q| {
-                    q.pr == dependent
-                        && !matches!(
-                            q.status,
-                            QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
-                        )
-                }) {
+                if self.pr_is_terminal(dependent) {
+                    continue;
+                }
+                if evict_dependents {
                     pending.push((
                         dependent,
                         format!("depends on evicted pull request {}", target.0),
                     ));
+                    continue;
+                }
+                self.invalidate_batches_referencing_pr(dependent);
+                self.inner.awaiting_target_run.remove(&dependent);
+                self.drop_from_bisect(dependent);
+                if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == dependent) {
+                    if item.status != QueueItemStatus::WaitingForPrerequisites {
+                        item.status = QueueItemStatus::WaitingForDependencies;
+                    }
                 }
             }
         }
@@ -2344,7 +2329,16 @@ impl Engine {
                 let isolated = self.inner.batches.iter().any(|row| {
                     row.id == batch && row.speculative_base.is_empty() && row.pull_requests == prs
                 });
-                if !isolated {
+                let dependencies_landed = prs.iter().all(|pr| {
+                    self.inner
+                        .queue
+                        .iter()
+                        .find(|q| q.pr == *pr)
+                        .is_some_and(|item| {
+                            stack_dependencies_satisfied(item, &[], &self.inner.queue)
+                        })
+                });
+                if !isolated || !dependencies_landed {
                     self.start_probe_batch(prs.to_vec(), commands);
                     return Ok(());
                 }
@@ -2428,11 +2422,21 @@ impl Engine {
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
         let prs = self.batch_pull_requests(batch);
-        if !matches!(prs.as_slice(), [pr] if self.inner.awaiting_target_run.contains(pr)) {
+        let [pr] = prs.as_slice() else {
+            return Ok(());
+        };
+        if !self.inner.awaiting_target_run.remove(pr) {
             return Ok(());
         }
-        for pr in self.batch_pull_requests(batch) {
-            self.inner.awaiting_target_run.remove(&pr);
+        if self
+            .inner
+            .queue
+            .iter()
+            .find(|q| q.pr == *pr)
+            .is_some_and(|item| !stack_dependencies_satisfied(item, &[], &self.inner.queue))
+        {
+            self.start_probe_batch(prs, commands);
+            return Ok(());
         }
         let red_base = !batch_failed.is_empty()
             && batch_failed
@@ -2460,7 +2464,9 @@ impl Engine {
             let reason: String =
                 "tip validation: failure not reproduced on target branch alone".into();
             for pr in prs {
-                for (evicted_pr, cascade_reason) in self.evict(pr, reason.clone())? {
+                for (evicted_pr, cascade_reason) in
+                    self.evict_confirmed_breaker(pr, reason.clone())?
+                {
                     commands.push(EngineCommand::NotifyEvicted {
                         pr: evicted_pr,
                         reason: cascade_reason,
@@ -2714,6 +2720,12 @@ impl Engine {
         if self.pr_is_terminal(pr)
             || self.inner.held_until_target_moves.contains(&pr)
             || self.inner.awaiting_target_run.contains(&pr)
+            || self
+                .inner
+                .queue
+                .iter()
+                .find(|q| q.pr == pr)
+                .is_some_and(|item| evicted_dependency(item, &self.inner.queue).is_some())
         {
             return false;
         }
@@ -2968,10 +2980,35 @@ impl Engine {
         commands: &mut Vec<EngineCommand>,
     ) {
         let original = pull_requests.clone();
-        let pull_requests: Vec<PullRequestId> = pull_requests
-            .into_iter()
-            .filter(|pr| self.pr_may_enter_bisect_probe(*pr))
-            .collect();
+        let mut candidates = std::collections::BTreeSet::from_iter(pull_requests);
+        for &pr in &original {
+            let mut unresolved = vec![pr];
+            while let Some(candidate) = unresolved.pop() {
+                let Some(item) = self.inner.queue.iter().find(|q| q.pr == candidate) else {
+                    continue;
+                };
+                for &dependency in &item.depends_on {
+                    if !self.pr_is_terminal(dependency) && candidates.insert(dependency) {
+                        unresolved.push(dependency);
+                    }
+                }
+            }
+        }
+        let mut pull_requests = Vec::new();
+        for item in &self.inner.queue {
+            if !candidates.contains(&item.pr) || !self.pr_may_enter_bisect_probe(item.pr) {
+                continue;
+            }
+            if stack_dependencies_satisfied(item, &pull_requests, &self.inner.queue) {
+                // Keep a prerequisite probe isolated when the selected PR needs it.
+                if original.contains(&item.pr) {
+                    pull_requests.push(item.pr);
+                } else {
+                    pull_requests = vec![item.pr];
+                    break;
+                }
+            }
+        }
         if pull_requests.is_empty() {
             // Retry later only PRs still in the queue; an evicted or merged PR leaves the bisect.
             let waiting: Vec<PullRequestId> = original
@@ -2980,6 +3017,14 @@ impl Engine {
                     !self.pr_is_terminal(*pr)
                         && !self.inner.held_until_target_moves.contains(pr)
                         && !self.inner.awaiting_target_run.contains(pr)
+                        && self
+                            .inner
+                            .queue
+                            .iter()
+                            .find(|q| q.pr == *pr)
+                            .is_some_and(|item| {
+                                stack_dependencies_satisfied(item, &[], &self.inner.queue)
+                            })
                 })
                 .collect();
             if !waiting.is_empty() {
@@ -4238,6 +4283,54 @@ mod tests {
         for pr in [1u64, 3, 4, 5] {
             assert_eq!(status(pr), Some(QueueItemStatus::Merged), "pr {pr}");
         }
+    }
+
+    #[test]
+    fn ranked_dependent_probes_the_prerequisite_and_waits_if_it_is_evicted() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 5,
+            ..EngineConfig::default()
+        });
+        let prerequisite = PullRequestId(1);
+        let dependent = PullRequestId(2);
+        for (pr, depends_on) in [(prerequisite, vec![]), (dependent, vec![prerequisite])] {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr,
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on,
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        let shared = engine.snapshot().batches[0].id;
+        engine
+            .abort_batch_stale(shared, "shared CI failure")
+            .unwrap();
+        let mut commands = Vec::new();
+        engine.start_probe_batch(vec![dependent], &mut commands);
+        assert!(matches!(
+            commands.as_slice(),
+            [EngineCommand::StartBatch { pull_requests, .. }] if pull_requests == &[prerequisite]
+        ));
+        assert_eq!(
+            engine
+                .evict_confirmed_breaker(prerequisite, "confirmed".into())
+                .unwrap()
+                .len(),
+            1
+        );
+        let item = engine
+            .snapshot()
+            .queue
+            .iter()
+            .find(|q| q.pr == dependent)
+            .unwrap();
+        assert_eq!(item.status, QueueItemStatus::WaitingForDependencies);
     }
 
     #[test]

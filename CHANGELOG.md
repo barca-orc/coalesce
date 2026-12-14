@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.58 (2026-12-14)
+
+- **Queue:** wait for pending isolated target validation before landing siblings, then resume landing when a result arrives or expires.
+
 ## 0.0.57 (2026-12-14)
 
 - **Queue:** prioritize dependency graph ranking during live multi-PR isolation, including changed lines and symbols from GitHub patches where available. Keep graph-cleared PRs available to fallback probes and require isolated failure evidence for rejection.

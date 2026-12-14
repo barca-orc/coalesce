@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.45 (2026-12-14)
+
+- **Queue:** record intermittent tests against tested PR heads and hold isolated repeats. A named flake in a shared batch goes through isolation. Repeated named solo failures require two distinct passing target runs before rejection.
+
 ## 0.0.44 (2026-12-14)
 
 - **Runner:** retry failed target status reads with backoff within the target run deadline. Batches checking the same revision share the pending target run.

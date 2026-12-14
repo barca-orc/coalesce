@@ -119,7 +119,13 @@ pub fn decision_still_applies(snapshot: &EngineSnapshot, batch: BatchId) -> bool
         .batches
         .iter()
         .find(|b| b.id == batch)
-        .is_some_and(|b| !matches!(b.status, coalesce_engine::BatchStatus::Passed { .. }))
+        .is_some_and(|b| {
+            !matches!(b.status, coalesce_engine::BatchStatus::Passed { .. })
+                && !b
+                    .pull_requests
+                    .iter()
+                    .any(|pr| snapshot.flake_held.contains(pr))
+        })
 }
 
 fn json_u64_vec(value: Option<&serde_json::Value>) -> Vec<u64> {

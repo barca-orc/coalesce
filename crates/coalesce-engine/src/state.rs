@@ -163,6 +163,9 @@ pub struct EngineSnapshot {
     /// PRs whose target run showed the target red; held until the target revision changes.
     #[serde(default)]
     pub held_until_target_moves: BTreeSet<PullRequestId>,
+    /// Recurring flakes remain held until the PR head changes or the PR is closed.
+    #[serde(default)]
+    pub flake_held: BTreeSet<PullRequestId>,
     /// Target revision our own target run found red. On it, a host "green" report (which may
     /// mean no data) does not lift the halt, and no further target run is started.
     #[serde(default)]
@@ -200,6 +203,7 @@ impl Default for EngineSnapshot {
             target_red_revision: None,
             awaiting_target_run: BTreeSet::new(),
             held_until_target_moves: BTreeSet::new(),
+            flake_held: BTreeSet::new(),
             target_red_by_run: None,
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
@@ -360,6 +364,7 @@ impl Engine {
                 }
             }
             EngineEvent::HeldPullRequestUpdated { pr } => {
+                self.inner.flake_held.remove(&pr);
                 if self.inner.held_until_target_moves.remove(&pr) {
                     if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
                         if item.status == QueueItemStatus::BisectHeld {
@@ -419,13 +424,39 @@ impl Engine {
             }
             EngineEvent::TargetRecheckDue => {
                 let had_red_target_run = self.inner.target_red_by_run.take().is_some();
-                if had_red_target_run || !self.inner.held_until_target_moves.is_empty() {
+                if had_red_target_run
+                    || self
+                        .inner
+                        .held_until_target_moves
+                        .iter()
+                        .any(|pr| !self.inner.flake_held.contains(pr))
+                {
                     self.release_held_for_red_target();
                     self.clear_target_red();
                 }
             }
             EngineEvent::TipValidationUnknown { batch, .. } => {
                 self.tip_validation_unknown(batch);
+                run_maybe_start_batch = self.bisect_idle_for_formation();
+            }
+            EngineEvent::BatchFlakeHeld { batch, reason } => {
+                if self.inner.batches.iter().any(|row| {
+                    row.id == batch
+                        && row.pull_requests.len() == 1
+                        && row.speculative_base.is_empty()
+                        && (matches!(row.status, BatchStatus::Testing { .. })
+                            || self
+                                .inner
+                                .awaiting_target_run
+                                .contains(&row.pull_requests[0]))
+                }) {
+                    let pr = self.batch_pull_requests(batch)[0];
+                    self.invalidate_batches_referencing_pr(pr);
+                    self.abort_batch_stale(batch, &reason)?;
+                    self.inner.ci_attempts.remove(&batch);
+                    self.tip_validation_unknown(batch);
+                    self.inner.flake_held.insert(pr);
+                }
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::MergeSucceeded { pr } => {
@@ -1238,6 +1269,7 @@ impl Engine {
         let mut pending: Vec<(PullRequestId, String)> = vec![(pr, reason)];
         while let Some((target, target_reason)) = pending.pop() {
             self.inner.held_until_target_moves.remove(&target);
+            self.inner.flake_held.remove(&target);
             let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == target) else {
                 continue;
             };
@@ -2116,12 +2148,17 @@ impl Engine {
     /// PRs whose own target run found the target red wait for a new target revision.
     fn release_held_for_red_target(&mut self) {
         self.inner.target_red_revision = None;
-        let held = std::mem::take(&mut self.inner.held_until_target_moves);
         for item in &mut self.inner.queue {
-            if held.contains(&item.pr) && matches!(item.status, QueueItemStatus::BisectHeld) {
+            if !self.inner.flake_held.contains(&item.pr)
+                && self.inner.held_until_target_moves.contains(&item.pr)
+                && item.status == QueueItemStatus::BisectHeld
+            {
                 item.status = QueueItemStatus::Pending;
             }
         }
+        self.inner
+            .held_until_target_moves
+            .retain(|pr| self.inner.flake_held.contains(pr));
     }
 
     /// An evicted PR leaves every bisect segment; with no segment left and no probe running,
@@ -2673,6 +2710,7 @@ impl Engine {
             .ok_or(EngineError::UnknownPullRequest(pr))?;
         item.status = QueueItemStatus::Merged;
         self.inner.held_until_target_moves.remove(&pr);
+        self.inner.flake_held.remove(&pr);
         self.inner.awaiting_target_run.remove(&pr);
         self.refresh_dependency_status();
         self.finish_landed_batch_if_complete(pr);
@@ -3819,6 +3857,45 @@ mod tests {
             EngineCommand::LandTestedRevision { pull_requests, .. } if pull_requests == &[PullRequestId(2)]
         )));
         assert!(engine.snapshot().held_until_target_moves.contains(&held));
+    }
+
+    #[test]
+    fn flake_hold_survives_target_rechecks_and_releases_on_new_pr_head() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
+        let pr = PullRequestId(1);
+        enqueue_two_parallel(pr.0, &mut engine);
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: BatchId(0),
+                revision: Revision("pr-tree".into()),
+            })
+            .unwrap();
+        engine
+            .step(EngineEvent::BatchFlakeHeld {
+                batch: BatchId(0),
+                reason: "test flaked again".into(),
+            })
+            .unwrap();
+        engine.step(EngineEvent::TargetRecheckDue).unwrap();
+        engine
+            .step(EngineEvent::TargetBranchAdvanced {
+                revision: Revision("new-tip".into()),
+                force: false,
+            })
+            .unwrap();
+        assert!(engine.snapshot().flake_held.contains(&pr));
+        assert_eq!(
+            engine.snapshot().queue[0].status,
+            QueueItemStatus::BisectHeld
+        );
+        engine
+            .step(EngineEvent::HeldPullRequestUpdated { pr })
+            .unwrap();
+        assert!(!engine.snapshot().flake_held.contains(&pr));
+        assert_eq!(engine.snapshot().queue[0].status, QueueItemStatus::Pending);
     }
 
     #[test]

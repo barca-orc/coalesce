@@ -416,6 +416,145 @@ async fn ci_observed_failure(
     Ok((observed, log_text))
 }
 
+fn named_batch_tests(log: &str) -> Vec<String> {
+    coalesce_parser::digest_ci_log(log)
+        .primary_failures
+        .iter()
+        .filter(|reference| coalesce_parser::failure_entry_file(reference).is_some())
+        .map(coalesce_parser::failure_reference_id)
+        .collect()
+}
+
+pub(crate) fn flake_confirmation_tests(
+    lines: &[JournalLine],
+    batch: BatchId,
+) -> Option<Vec<String>> {
+    let line = lines.iter().rev().find(|line| {
+        line.kind == "flake_target_confirmation_required"
+            && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+    })?;
+    Some(
+        line.detail["tests"]
+            .as_array()?
+            .iter()
+            .filter_map(|test| test.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+fn recurring_flake(
+    lines: &[JournalLine],
+    batch: BatchId,
+    heads: &HashMap<u64, Revision>,
+    tests: &[String],
+) -> bool {
+    lines
+        .iter()
+        .filter(|line| {
+            line.kind == "flake_rerun_passed"
+                && line.detail["batch"].as_u64() != Some(u64::from(batch.0))
+        })
+        .any(|line| {
+            let same_head = heads.iter().any(|(pr, head)| {
+                line.detail["heads"][pr.to_string()].as_str() == Some(head.0.as_str())
+            });
+            same_head
+                && line.detail["tests"].as_array().is_some_and(|previous| {
+                    previous
+                        .iter()
+                        .filter_map(|test| test.as_str())
+                        .any(|test| tests.iter().any(|current| current == test))
+                })
+        })
+}
+
+async fn comment_on_flake(
+    store: &StateStore,
+    github: &GitHubConnector,
+    opts: &RunOptions<'_>,
+    pr: u64,
+    tests: &[String],
+    journal: &[JournalLine],
+) -> Result<(), EffectsError> {
+    if !opts.write_mode.writes_github_outcomes()
+        || tests.is_empty()
+        || journal.iter().any(|line| {
+            line.kind == "flake_comment_attempted" && line.detail["pr"].as_u64() == Some(pr)
+        })
+    {
+        return Ok(());
+    }
+    // Mark the attempt before posting so a retry after an ambiguous response cannot double-post.
+    store
+        .append_journal(&JournalLine {
+            kind: "flake_comment_attempted".into(),
+            detail: serde_json::json!({ "pr": pr, "tests": tests }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    if let Err(error) = github.post_flake_comment(PullRequestId(pr), tests).await {
+        tracing::warn!(pr, %error, "could not confirm flake comment");
+    }
+    Ok(())
+}
+
+async fn test_linked_to_batch(
+    github: &GitHubConnector,
+    engine: &Engine,
+    batch: BatchId,
+    observed: &coalesce_connectors::ObservedCiFailure,
+    tests: &[String],
+    workspace: Option<&std::path::Path>,
+) -> bool {
+    if tests.is_empty() {
+        return false;
+    }
+    let Ok(case) = crate::failure_attribution::build_blame_case_for_batch(
+        github,
+        engine.snapshot(),
+        batch,
+        observed,
+        &[],
+        workspace,
+    )
+    .await
+    else {
+        return false;
+    };
+    let touches_test = tests.iter().any(|name| {
+        let reference = coalesce_parser::parse_failure_reference(name);
+        let Some(path) = coalesce_parser::failure_entry_file(&reference) else {
+            return false;
+        };
+        case.prs
+            .iter()
+            .flat_map(|pr| &pr.changed_files)
+            .any(|file| file.ends_with(path))
+    });
+    if touches_test {
+        return true;
+    }
+    workspace.is_some_and(|root| {
+        coalesce_blame::blame_by_imports(root, &case).is_ok_and(|rows| {
+            rows.iter().any(|row| {
+                tests.contains(&row.failure) && row.rank_details.iter().any(|rank| rank.score > 0.0)
+            })
+        })
+    })
+}
+
+pub(crate) fn flake_retry_pending(journal: &[JournalLine], batch: BatchId) -> bool {
+    journal
+        .iter()
+        .rev()
+        .find(|line| {
+            matches!(
+                line.kind.as_str(),
+                "ci_retry_started" | "ci_retry_passed" | "ci_retry_failed" | "ci_retry_cancelled"
+            ) && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+        })
+        .is_some_and(|line| line.kind == "ci_retry_started")
+}
+
 /// One same-tree CI redispatch after failure (checklist B8).
 #[allow(clippy::too_many_arguments)]
 async fn maybe_redispatch_for_flake(
@@ -423,24 +562,37 @@ async fn maybe_redispatch_for_flake(
     ci: &HostCi<'_>,
     batch: coalesce_engine::BatchId,
     revision: Revision,
-    opts: &RunOptions<'_>,
+    retry_allowed: bool,
     run: CiRunId,
     observed: coalesce_connectors::ObservedCiFailure,
     log_text: String,
-) -> Result<(coalesce_connectors::ObservedCiFailure, String, CiRunId), EffectsError> {
-    if !opts.flake_redispatch {
-        return Ok((observed, log_text, run));
+) -> Result<Option<(coalesce_connectors::ObservedCiFailure, String, CiRunId)>, EffectsError> {
+    if !retry_allowed {
+        return Ok(Some((observed, log_text, run)));
     }
-    let retry_run = ci.trigger_batch(batch, revision).await?;
-    store
-        .append_journal(&JournalLine {
-            kind: "ci_retry_started".into(),
-            detail: serde_json::json!({
-                "batch": batch.0,
-                "run": retry_run.0,
-            }),
-        })
+    let journal = store
+        .read_journal()
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let retry_run = if let Some(existing) = journal.iter().rev().find_map(|line| {
+        (line.kind == "ci_retry_started"
+            && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+            && line.detail["revision"]
+                .as_str()
+                .is_none_or(|sha| sha == revision.0))
+        .then(|| line.detail["run"].as_str())
+        .flatten()
+    }) {
+        CiRunId(existing.into())
+    } else {
+        let retry_run = ci.trigger_batch(batch, revision.clone()).await?;
+        store
+            .append_journal(&JournalLine {
+                kind: "ci_retry_started".into(),
+                detail: serde_json::json!({ "batch": batch.0, "run": retry_run.0, "revision": revision.0 }),
+            })
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        retry_run
+    };
 
     match ci.poll_until_complete(&retry_run).await? {
         coalesce_effects::CiStatus::Passed => {
@@ -450,7 +602,7 @@ async fn maybe_redispatch_for_flake(
                     detail: serde_json::json!({ "batch": batch.0 }),
                 })
                 .map_err(|e| EffectsError::Ci(e.to_string()))?;
-            Ok((observed_with_retry_pass(observed), log_text, run))
+            Ok(Some((observed_with_retry_pass(observed), log_text, run)))
         }
         coalesce_effects::CiStatus::Failed { .. } => {
             store
@@ -460,9 +612,24 @@ async fn maybe_redispatch_for_flake(
                 })
                 .map_err(|e| EffectsError::Ci(e.to_string()))?;
             let (retry_observed, retry_log) = ci_observed_failure(ci, &retry_run).await?;
-            Ok((retry_observed, retry_log, retry_run))
+            Ok(Some((retry_observed, retry_log, retry_run)))
         }
-        _ => Ok((observed, log_text, run)),
+        CiStatus::Transient { reason } => {
+            store.append_journal(&JournalLine {
+                kind: "ci_poll_deferred".into(),
+                detail: serde_json::json!({ "batch": batch.0, "run": retry_run.0, "reason": reason }),
+            }).map_err(|e| EffectsError::Ci(e.to_string()))?;
+            Ok(None)
+        }
+        CiStatus::Cancelled { .. } => {
+            store
+                .append_journal(&JournalLine {
+                    kind: "ci_retry_cancelled".into(),
+                    detail: serde_json::json!({ "batch": batch.0 }),
+                })
+                .map_err(|e| EffectsError::Ci(e.to_string()))?;
+            Ok(Some((observed, log_text, run)))
+        }
     }
 }
 
@@ -651,17 +818,46 @@ async fn dispatch_run_ci(
         }
         coalesce_effects::CiStatus::Failed { reason } => {
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;
-            let (observed, log_text, active_run) = maybe_redispatch_for_flake(
+            let tests = named_batch_tests(&log_text);
+            let heads = batch_pr_heads_from_journal(store, batch)?;
+            let journal = store
+                .read_journal()
+                .map_err(|e| EffectsError::Ci(e.to_string()))?;
+            let recurring = recurring_flake(&journal, batch, &heads, &tests);
+            if recurring {
+                if let Some(pr) = isolated_pr(engine, batch) {
+                    comment_on_flake(store, github, opts, pr, &tests, &journal).await?;
+                    return Ok(vec![EngineEvent::BatchFlakeHeld {
+                        batch,
+                        reason: format!("intermittent CI failure repeated: {}", tests.join(", ")),
+                    }]);
+                }
+            }
+            let retry_allowed = opts.flake_redispatch
+                && !recurring
+                && !test_linked_to_batch(
+                    github,
+                    engine,
+                    batch,
+                    &observed,
+                    &tests,
+                    opts.failure_workspace,
+                )
+                .await;
+            let Some((observed, log_text, active_run)) = maybe_redispatch_for_flake(
                 store,
                 ci,
                 batch,
                 revision,
-                opts,
+                retry_allowed,
                 run.clone(),
                 observed,
                 log_text,
             )
-            .await?;
+            .await?
+            else {
+                return Ok(vec![]);
+            };
             journal_failure_observed(store, batch, &active_run, &observed)?;
             if observed.deterministic == Some(false) {
                 // The same tree passed on the rerun: the batch passed. Nothing is blamed, no
@@ -669,11 +865,55 @@ async fn dispatch_run_ci(
                 store
                     .append_journal(&JournalLine {
                         kind: "flake_rerun_passed".into(),
-                        detail: serde_json::json!({ "batch": batch.0, "run": active_run.0 }),
+                        detail: serde_json::json!({ "batch": batch.0, "run": active_run.0, "heads": heads, "tests": tests }),
                     })
                     .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                if let Some(pr) = isolated_pr(engine, batch) {
+                    comment_on_flake(store, github, opts, pr, &tests, &journal).await?;
+                }
+                if isolated_pr(engine, batch).is_none() && !tests.is_empty() {
+                    return Ok(vec![EngineEvent::BatchCiFailed {
+                        batch,
+                        reason: format!(
+                            "intermittent CI failure in shared batch: {}",
+                            tests.join(", ")
+                        ),
+                        kind: coalesce_engine::CiFailureKind::Unknown,
+                        culprit_belief: None,
+                        failure_evidence: None,
+                    }]);
+                }
                 journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
                 return Ok(vec![EngineEvent::BatchCiPassed { batch }]);
+            }
+            if active_run != run && isolated_pr(engine, batch).is_some() {
+                let repeated: Vec<_> = tests
+                    .iter()
+                    .filter(|name| observed.batch_failed.contains(name))
+                    .collect();
+                if repeated.is_empty() && !tests.is_empty() {
+                    let retry_tests = named_batch_tests(&log_text);
+                    if let Some(pr) = isolated_pr(engine, batch).filter(|_| !retry_tests.is_empty())
+                    {
+                        let all_tests: Vec<_> = tests.into_iter().chain(retry_tests).collect();
+                        comment_on_flake(store, github, opts, pr, &all_tests, &journal).await?;
+                        return Ok(vec![EngineEvent::BatchFlakeHeld {
+                            batch,
+                            reason: format!(
+                                "CI runs failed on different tests: {}",
+                                all_tests.join(", ")
+                            ),
+                        }]);
+                    }
+                }
+                if !repeated.is_empty() {
+                    store
+                        .append_journal(&JournalLine {
+                            kind: "flake_target_confirmation_required".into(),
+                            detail: serde_json::json!({ "batch": batch.0, "tests": repeated }),
+                        })
+                        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                }
             }
             journal_isolating_run(
                 store,
@@ -836,6 +1076,17 @@ async fn dispatch_run_tip_checks(
         return Ok(vec![]);
     }
 
+    let pending = start_tip_run(store, ci, batch, base_revision).await?;
+    let poll = poll_tip_status(store, ci, &pending, target_run_limit(opts)).await?;
+    apply_tip_poll(store, github, ci, engine, opts, &pending, poll).await
+}
+
+async fn start_tip_run(
+    store: &StateStore,
+    ci: &HostCi<'_>,
+    batch: BatchId,
+    base_revision: Revision,
+) -> Result<PendingTipRun, EffectsError> {
     store
         .append_journal(&JournalLine {
             kind: "tip_validation_started".into(),
@@ -856,16 +1107,14 @@ async fn dispatch_run_tip_checks(
             }),
         })
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
-    let pending = PendingTipRun {
+    Ok(PendingTipRun {
         batch: batch.0,
         run: run.0,
         revision: base_revision.0,
         started_at,
         status_errors: 0,
         retry_at: 0,
-    };
-    let poll = poll_tip_status(store, ci, &pending, target_run_limit(opts)).await?;
-    apply_tip_poll(store, github, ci, engine, opts, &pending, poll).await
+    })
 }
 
 pub(crate) const TIP_RUN_STARTED: &str = "tip_run_started";
@@ -940,7 +1189,7 @@ async fn apply_tip_poll(
 ) -> Result<Vec<EngineEvent>, EffectsError> {
     let batch = BatchId(pending.batch);
     let run = CiRunId(pending.run.clone());
-    match poll {
+    let mut events = match poll {
         TipPoll::Pending => Ok(vec![]),
         TipPoll::Expired => tip_validation_unknown(
             store,
@@ -962,7 +1211,23 @@ async fn apply_tip_poll(
             )
             .await
         }
+    }?;
+    if let [EngineEvent::TipValidationUnknown { reason, .. }] = events.as_slice() {
+        let journal = store
+            .read_journal()
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        if let (Some(pr), Some(tests)) = (
+            isolated_pr(engine, batch),
+            flake_confirmation_tests(&journal, batch),
+        ) {
+            comment_on_flake(store, github, opts, pr, &tests, &journal).await?;
+            events = vec![EngineEvent::BatchFlakeHeld {
+                batch,
+                reason: reason.clone(),
+            }];
+        }
     }
+    Ok(events)
 }
 
 fn unix_now() -> u64 {
@@ -988,6 +1253,75 @@ fn tip_validation_unknown(
         batch,
         reason: reason.into(),
     }])
+}
+
+async fn confirm_repeated_failure_on_target(
+    store: &StateStore,
+    ci: &HostCi<'_>,
+    batch: BatchId,
+    base_revision: &Revision,
+    run: &CiRunId,
+    result: &RunResult,
+    reproduced_on_target: bool,
+) -> Result<Option<Vec<EngineEvent>>, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let belongs_to_batch =
+        |line: &JournalLine| line.detail["batch"].as_u64() == Some(u64::from(batch.0));
+    if reproduced_on_target || flake_confirmation_tests(&journal, batch).is_none() {
+        return Ok(None);
+    }
+    if *result != RunResult::Passed {
+        return tip_validation_unknown(
+            store,
+            batch,
+            run,
+            "repeated failure needs two passing runs of the target",
+        )
+        .map(Some);
+    }
+    let first_pass = journal.iter().find(|line| {
+        line.kind == "flake_target_first_pass"
+            && belongs_to_batch(line)
+            && line.detail["revision"].as_str() == Some(base_revision.0.as_str())
+    });
+    if let Some(first) = first_pass {
+        if first.detail["run"].as_str().is_some_and(|id| id != run.0) {
+            return Ok(None);
+        }
+    } else {
+        store.append_journal(&JournalLine {
+            kind: "flake_target_first_pass".into(),
+            detail: serde_json::json!({ "batch": batch.0, "revision": base_revision.0, "run": run.0 }),
+        }).map_err(|e| EffectsError::Ci(e.to_string()))?;
+    }
+    if let Some(other) = pending_tip_runs(&journal)
+        .into_iter()
+        .find(|pending| pending.revision == base_revision.0 && pending.run != run.0)
+    {
+        store
+            .append_journal(&JournalLine {
+                kind: "tip_run_joined".into(),
+                detail: serde_json::json!({
+                    "batch": batch.0,
+                    "run": other.run,
+                    "revision": other.revision,
+                    "started_at": other.started_at,
+                }),
+            })
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    } else if let Err(error) = start_tip_run(store, ci, batch, base_revision.clone()).await {
+        tracing::warn!(%error, "could not start a second target validation run");
+        return tip_validation_unknown(
+            store,
+            batch,
+            run,
+            "second target validation could not be started",
+        )
+        .map(Some);
+    }
+    Ok(Some(vec![]))
 }
 
 /// Turn a target run's status into the engine event; a run still going stays pending.
@@ -1046,12 +1380,13 @@ async fn finish_tip_run(
         RunResult::Passed => Vec::new(),
         RunResult::Failed(tests) => tests.clone(),
     };
-    if let Some(pr) = isolated_pr(engine, batch) {
-        let all_failed_on_target = batch_failed.iter().all(|failed| {
+    let all_failed_on_target = !batch_failed.is_empty()
+        && batch_failed.iter().all(|failed| {
             tip_failed
                 .iter()
                 .any(|tip| pytest_node_ids_match(tip, failed))
         });
+    if let Some(pr) = isolated_pr(engine, batch) {
         if !all_failed_on_target && graph_cleared_isolated_failure(store, batch, pr, &batch_failed)?
         {
             return tip_validation_unknown(
@@ -1061,6 +1396,19 @@ async fn finish_tip_run(
                 "the graph cleared the PR and CI did not verify the tests in the PR's order",
             );
         }
+    }
+    if let Some(events) = confirm_repeated_failure_on_target(
+        store,
+        ci,
+        batch,
+        base_revision,
+        run,
+        &result,
+        all_failed_on_target,
+    )
+    .await?
+    {
+        return Ok(events);
     }
     store
         .append_journal(&JournalLine {
@@ -1415,6 +1763,84 @@ mod tests {
     use coalesce_engine::EngineConfig;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn flake_history_is_scoped_to_the_test_and_tested_pr_head() {
+        let journal = [JournalLine {
+            kind: "flake_rerun_passed".into(),
+            detail: serde_json::json!({"batch": 8, "heads": {"1": "old"}, "tests": ["tests/example.py::test_a"]}),
+        }];
+        let heads = HashMap::from([(1, Revision("old".into()))]);
+        let tests = ["tests/example.py::test_a".into()];
+        assert!(recurring_flake(&journal, BatchId(9), &heads, &tests));
+        assert!(!recurring_flake(
+            &journal,
+            BatchId(9),
+            &heads,
+            &["tests/example.py::test_b".into()]
+        ));
+        assert!(!recurring_flake(&journal, BatchId(8), &heads, &tests));
+        let new_heads = HashMap::from([(1, Revision("new".into())), (2, Revision("old".into()))]);
+        assert!(!recurring_flake(&journal, BatchId(9), &new_heads, &tests));
+    }
+
+    #[tokio::test]
+    async fn repeated_failure_requires_distinct_passing_target_runs() {
+        let server = MockServer::start().await;
+        let mut config =
+            coalesce_connectors::DepotConfig::new("proj", "acme", "queue").with_token("test-token");
+        config.api_base = server.uri();
+        let depot = DepotConnector::new(config).unwrap();
+        let ci = HostCi::Depot(&depot);
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/DispatchWorkflow"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"runId": "second"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path());
+        store.ensure_dir().unwrap();
+        let batch = BatchId(7);
+        let tip = Revision("tip".into());
+        store.append_journal(&JournalLine {
+            kind: "flake_target_confirmation_required".into(),
+            detail: serde_json::json!({"batch": batch.0, "tests": ["tests/example.py::test_a"]}),
+        }).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                confirm_repeated_failure_on_target(
+                    &store,
+                    &ci,
+                    batch,
+                    &tip,
+                    &CiRunId("depot-run-first".into()),
+                    &RunResult::Passed,
+                    false
+                )
+                .await
+                .unwrap(),
+                Some(vec![]),
+            );
+        }
+        assert_eq!(
+            confirm_repeated_failure_on_target(
+                &store,
+                &ci,
+                batch,
+                &tip,
+                &CiRunId("depot-run-second".into()),
+                &RunResult::Passed,
+                false
+            )
+            .await
+            .unwrap(),
+            None
+        );
+        server.verify().await;
+    }
 
     #[tokio::test]
     async fn target_status_error_retries_the_same_run_for_each_waiting_batch() {

@@ -231,6 +231,10 @@ impl GitHubConnector {
             .await
     }
 
+    pub async fn file_exists_on_target(&self, path: &str) -> Result<bool, EffectsError> {
+        self.client.file_exists_on_target(path).await
+    }
+
     pub async fn trigger_ordered_tip_check(
         &self,
         revision: Revision,

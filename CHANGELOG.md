@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.68 (2026-12-14)
+
+- **CI:** discover coalesce-ordered-target.yml on the target branch for the active CI provider. An explicit workflow setting still overrides discovery.
+
 ## 0.0.67 (2026-12-14)
 
 - **Queue:** keep isolated PRs out of further bisect probes during target validation. Rebuild the isolated test on the new target if the target moves during validation.

@@ -52,12 +52,16 @@ impl DepotConnector {
         Ok(CiRunId(ci_run_id(&run_id)))
     }
 
-    pub fn has_ordered_ci_workflow(&self) -> bool {
+    pub fn ordered_ci_workflow(&self) -> Option<&str> {
         self.client
             .config()
             .ordered_ci_workflow
             .as_deref()
-            .is_some_and(|workflow| !workflow.trim().is_empty())
+            .filter(|workflow| !workflow.trim().is_empty())
+    }
+
+    pub fn has_ordered_ci_workflow(&self) -> bool {
+        self.ordered_ci_workflow().is_some()
     }
 
     pub async fn trigger_ordered_tip_check(
@@ -65,9 +69,20 @@ impl DepotConnector {
         revision: Revision,
         order: &str,
     ) -> Result<Option<CiRunId>, EffectsError> {
-        let Some(workflow) = self.client.config().ordered_ci_workflow.as_deref() else {
+        let Some(workflow) = self.ordered_ci_workflow() else {
             return Ok(None);
         };
+        self.trigger_ordered_workflow(workflow, revision, order)
+            .await
+            .map(Some)
+    }
+
+    pub async fn trigger_ordered_workflow(
+        &self,
+        workflow: &str,
+        revision: Revision,
+        order: &str,
+    ) -> Result<CiRunId, EffectsError> {
         let id = self
             .client
             .dispatch_workflow_with_inputs(
@@ -77,7 +92,7 @@ impl DepotConnector {
                 Some(("coalesce_test_order", order)),
             )
             .await?;
-        Ok(Some(CiRunId(ci_run_id(&id))))
+        Ok(CiRunId(ci_run_id(&id)))
     }
 
     /// Ordered target runs can prove success only through a receipt in their CI output.

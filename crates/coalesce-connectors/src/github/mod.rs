@@ -259,9 +259,19 @@ impl GitHubConnector {
         let Some(workflow) = self.config.ordered_ci_workflow.as_deref() else {
             return Ok(None);
         };
-        self.trigger_tip_workflow(workflow, revision, Some(order))
+        self.trigger_ordered_workflow(workflow, revision, order)
             .await
             .map(Some)
+    }
+
+    pub async fn trigger_ordered_workflow(
+        &self,
+        workflow: &str,
+        revision: Revision,
+        order: &str,
+    ) -> Result<CiRunId, EffectsError> {
+        self.trigger_tip_workflow(workflow, revision, Some(order))
+            .await
     }
 
     async fn trigger_tip_workflow(

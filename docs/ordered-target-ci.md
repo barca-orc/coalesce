@@ -10,7 +10,7 @@ Coalesce selects the prefix through the last failing file. An ambiguous path or 
 
 ## Enable the target workflow
 
-Install `coalesce-ordered-target.yml` in `.github/workflows/` for GitHub Actions or `.depot/workflows/` for Depot. Coalesce discovers the file on the configured target branch at startup. If you use a different name, set `ordered_ci_workflow` in the active provider configuration to override discovery. The workflow must accept a string input named `coalesce_test_order`. Coalesce dispatches it against the target revision. It passes a JSON object with the requested `files` and `tests`.
+Install `coalesce-ordered-target.yml` in `.github/workflows/` for GitHub Actions or `.depot/workflows/` for Depot. Coalesce discovers the file on the configured target branch at startup. If it could not find the workflow, it checks again when it needs ordered validation or revisits a hold. If you use a different name, set `ordered_ci_workflow` in the active provider configuration to override discovery. The workflow must accept a string input named `coalesce_test_order`. Coalesce dispatches it against the target revision. It passes a JSON object with the requested `files` and `tests`.
 
 For GitHub Actions, declare the input under `workflow_dispatch` and pass it through the environment. [GitHub workflow dispatch documentation](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
 

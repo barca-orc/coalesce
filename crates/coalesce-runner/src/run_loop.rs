@@ -404,11 +404,13 @@ pub async fn run_tick(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            let ordered_available = !engine.snapshot().order_held.is_empty()
+                && rt.ci().ordered_workflow(&rt.github).await.is_some();
             let due = crate::ordered_validation::release_due_orders(
                 store,
                 engine.snapshot(),
                 now,
-                rt.ci().has_ordered_ci_workflow(),
+                ordered_available,
             )?;
             for event in due {
                 let step = engine.step(event)?;

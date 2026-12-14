@@ -747,13 +747,20 @@ async fn dispatch_run_tip_checks(
     let batch_failed = batch_failed_from_journal(store, batch)?;
     let run = ci.trigger_tip_check(base_revision.clone()).await?;
     let status = ci.poll_until_complete(&run).await?;
-    let tip_passed = matches!(status, coalesce_effects::CiStatus::Passed);
-    let tip_failed = match status {
-        coalesce_effects::CiStatus::Failed { .. }
-        | coalesce_effects::CiStatus::Cancelled { .. } => {
-            let (observed, _) = ci_observed_failure(ci, &run).await?;
-            observed.batch_failed
+    let outcome = match status {
+        coalesce_effects::CiStatus::Passed => Some(RunResult::Passed),
+        coalesce_effects::CiStatus::Failed { .. } => {
+            // Test names only from the log's summary lines: a failed job's name is not a test.
+            let (_, log_text) = ci_observed_failure(ci, &run).await?;
+            let named: Vec<String> = coalesce_parser::digest_ci_log(&log_text)
+                .primary_failures
+                .iter()
+                .map(coalesce_parser::failure_reference_id)
+                .filter(|id| !id.is_empty())
+                .collect();
+            RunResult::from_failed_tests(false, &named)
         }
+        coalesce_effects::CiStatus::Cancelled { .. } => None,
         coalesce_effects::CiStatus::Transient { reason } => {
             store
                 .append_journal(&JournalLine {
@@ -766,7 +773,24 @@ async fn dispatch_run_tip_checks(
                 .map_err(|e| EffectsError::Ci(e.to_string()))?;
             return Ok(vec![]);
         }
-        coalesce_effects::CiStatus::Passed => Vec::new(),
+    };
+    // Only a passed run, or a failed run that names its tests, says anything about a test.
+    let Some(result) = outcome else {
+        let reason = "target run gave no test result (failed without names, or cancelled)";
+        store
+            .append_journal(&JournalLine {
+                kind: "tip_validation_unknown".into(),
+                detail: serde_json::json!({ "batch": batch.0, "run": run.0, "reason": reason }),
+            })
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        return Ok(vec![EngineEvent::TipValidationUnknown {
+            batch,
+            reason: reason.into(),
+        }]);
+    };
+    let tip_failed = match &result {
+        RunResult::Passed => Vec::new(),
+        RunResult::Failed(tests) => tests.clone(),
     };
     store
         .append_journal(&JournalLine {
@@ -778,14 +802,12 @@ async fn dispatch_run_tip_checks(
             }),
         })
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
-    if let Some(result) = RunResult::from_failed_tests(tip_passed, &tip_failed) {
-        store
-            .append_journal(&target_run_line(&base_revision.0, &result))
-            .map_err(|e| EffectsError::Ci(e.to_string()))?;
-        redecide_deferred_batches(store, github, engine, opts)
-            .await
-            .map_err(|e| EffectsError::Ci(e.to_string()))?;
-    }
+    store
+        .append_journal(&target_run_line(&base_revision.0, &result))
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    redecide_deferred_batches(store, github, engine, opts)
+        .await
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
 
     Ok(vec![EngineEvent::TipValidationComplete {
         batch,

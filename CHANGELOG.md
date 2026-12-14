@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.33 (2026-12-14)
+
+- **Engine/runner (item 76):** a target run with no usable result evicts nobody. Only a passed target run, or a failed one whose log names its tests, is a target result. A cancelled run, or a failed run whose log names no test (a failed job's name is not a test), sends the new `TipValidationUnknown` event. The PR that failed alone leaves the bisect and waits for a new target revision, without being retested on the same tip, while the rest of the batch continues. Before, an empty list read as "these tests passed on the target" and evicted healthy PRs (1 of 1 and 5 of 5 in the audit).
+
 ## 0.0.32 (2026-12-14)
 
 - **Engine (item 74, regression since 0.0.26):** after the bad PR was evicted the queue could stop for good. When a PR was evicted while another probe ran, the next replan still counted it as the last suspect, and `start_probe_batch` pushed it back into `bisect_segments`, so the bisect never ended and new batches never formed. Now an evicted or merged PR leaves every bisect segment, is dropped from the session belief before a replan, and is never re-queued as a probe. The session closes once no segment is left and no probe runs.

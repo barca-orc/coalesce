@@ -21,27 +21,17 @@ fn job_label(job: &JobStatus) -> String {
     }
 }
 
+/// Failing tests named by the log's summary lines. Traceback frames are locations, never
+/// failing tests.
 fn failures_from_log(log_text: &str) -> Vec<String> {
-    let digest = digest_ci_log(log_text);
-    let mut out: Vec<String> = digest
+    let mut out: Vec<String> = Vec::new();
+    for id in digest_ci_log(log_text)
         .primary_failures
         .iter()
         .map(failure_reference_id)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if !out.is_empty() {
-        return out;
-    }
-    for loc in &digest.locations {
-        if loc
-            .path
-            .extension()
-            .is_some_and(|e| e == "py" || e == "ts" || e == "rs")
-        {
-            let id = loc.path.to_string_lossy().into_owned();
-            if !out.contains(&id) {
-                out.push(id);
-            }
+    {
+        if !id.is_empty() && !out.contains(&id) {
+            out.push(id);
         }
     }
     out

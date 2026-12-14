@@ -29,6 +29,9 @@ batch_revision_ready = { batch = 1, revision = "probe-3" }
 batch_ci_failed = { batch = 1, reason = "pr3 broken", kind = "unknown" }
 
 [[step]]
+tip_validation_complete = { batch = 1, batch_failed = [], tip_failed = [] }
+
+[[step]]
 batch_revision_ready = { batch = 2, revision = "probe-1-2-4" }
 
 [[step]]

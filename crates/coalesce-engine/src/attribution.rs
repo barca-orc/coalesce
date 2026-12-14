@@ -56,7 +56,6 @@ pub fn resolve_batch_failure_with_attribution(
     config: &AttributionConfig,
     solo_unknown_tip_validation: bool,
 ) -> (BatchFailureAction, CulpritBelief) {
-    let standard_policy = matches!(policy, BatchFailurePolicy::Standard);
     let favor_interaction = matches!(
         policy,
         BatchFailurePolicy::Standard | BatchFailurePolicy::FavorQueueHeadOnInteraction
@@ -92,11 +91,7 @@ pub fn resolve_batch_failure_with_attribution(
     }
 
     let b = belief_from_event(pull_requests, belief, evidence, CulpritSupport::Unknown);
-    if solo_unknown_tip_validation
-        && standard_policy
-        && pull_requests.len() == 1
-        && matches!(kind, CiFailureKind::Unknown)
-    {
+    if solo_unknown_tip_validation && pull_requests.len() == 1 {
         return (BatchFailureAction::ValidateTip, b);
     }
     (

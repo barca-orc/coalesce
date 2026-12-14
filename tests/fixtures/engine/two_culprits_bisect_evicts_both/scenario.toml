@@ -23,10 +23,16 @@ batch_revision_ready = { batch = 1, revision = "pr1" }
 batch_ci_failed = { batch = 1, reason = "pr1 broken", kind = "unknown" }
 
 [[step]]
+tip_validation_complete = { batch = 1, batch_failed = [], tip_failed = [] }
+
+[[step]]
 batch_revision_ready = { batch = 2, revision = "pr2" }
 
 [[step]]
 batch_ci_failed = { batch = 2, reason = "pr2 broken", kind = "unknown" }
+
+[[step]]
+tip_validation_complete = { batch = 2, batch_failed = [], tip_failed = [] }
 
 [expect]
 pr_1 = "evicted"

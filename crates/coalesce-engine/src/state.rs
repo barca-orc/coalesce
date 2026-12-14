@@ -11,7 +11,7 @@ use crate::machine::{BatchFailureAction, BatchFailurePolicy, CiFailureKind};
 use crate::queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
 use coalesce_attribution::{observe_probe_fail, observe_probe_pass, AttributionConfig};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
 fn pytest_node_ids_equal(a: &str, b: &str) -> bool {
     fn pytest_base_id(node_id: &str) -> &str {
@@ -154,6 +154,15 @@ pub struct EngineSnapshot {
     /// When true, batch CI failures must not evict queued PRs (catalog #41).
     #[serde(default)]
     pub target_branch_red: bool,
+    /// Target revision on which the target was seen red; the halt lifts only once it moves.
+    #[serde(default)]
+    pub target_red_revision: Option<Revision>,
+    /// PRs that failed alone and wait for the target run on the same tests; held, not retested.
+    #[serde(default)]
+    pub awaiting_target_run: BTreeSet<PullRequestId>,
+    /// PRs whose target run showed the target red; held until the target revision changes.
+    #[serde(default)]
+    pub held_until_target_moves: BTreeSet<PullRequestId>,
     pub target_head_revision: crate::ids::Revision,
     pub last_tested_target_revision: Option<crate::ids::Revision>,
     /// Revision last CI-tested per batch (for flake retry after bisect).
@@ -184,6 +193,9 @@ impl Default for EngineSnapshot {
             ci_available: true,
             queue_halted: false,
             target_branch_red: false,
+            target_red_revision: None,
+            awaiting_target_run: BTreeSet::new(),
+            held_until_target_moves: BTreeSet::new(),
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
             last_batch_test_revision: std::collections::BTreeMap::new(),
@@ -373,6 +385,9 @@ impl Engine {
                 }
             }
             EngineEvent::TargetBranchAdvanced { revision, force } => {
+                if self.inner.target_red_revision.as_ref() != Some(&revision) {
+                    self.release_held_for_red_target();
+                }
                 self.inner.target_head_revision = revision;
                 if force {
                     self.evict_all_on_force_push(&mut commands)?;
@@ -382,9 +397,10 @@ impl Engine {
                 }
             }
             EngineEvent::TargetBranchHealth { red } => {
-                self.inner.target_branch_red = red;
-                if !red {
-                    self.inner.queue_halted = false;
+                if red {
+                    self.mark_target_red();
+                } else {
+                    self.clear_target_red();
                 }
             }
         }
@@ -1585,8 +1601,7 @@ impl Engine {
         if kind == CiFailureKind::BrokenBase || self.inner.target_branch_red {
             self.abort_batch_stale(batch, "target branch red; not blaming queued pull requests")?;
             self.inner.ci_attempts.remove(&batch);
-            self.inner.target_branch_red = true;
-            self.inner.queue_halted = true;
+            self.mark_target_red();
             return Ok(());
         }
 
@@ -1782,9 +1797,10 @@ impl Engine {
                 .find(|b| b.id == id)
                 .is_some_and(|b| b.is_bisect_probe)
         });
-        let tip_validation = self.inner.config.solo_unknown_tip_validation
-            && !is_probe
-            && self.inner.config.max_parallel_batches <= 1;
+        // A PR is evicted only after it failed alone and the target passed that test: a
+        // one-PR batch or probe always runs the target first.
+        let _ = is_probe;
+        let tip_validation = self.inner.config.solo_unknown_tip_validation;
         let (action, belief) = resolve_batch_failure_with_attribution(
             prs,
             &reason,
@@ -1891,6 +1907,20 @@ impl Engine {
                         commands,
                     );
                 };
+                // Nothing built on the failed PR may land, and the PR is not retested, while the
+                // target run is pending.
+                for pr in prs {
+                    self.invalidate_batches_referencing_pr(*pr);
+                    if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
+                        if !matches!(
+                            item.status,
+                            QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                        ) {
+                            item.status = QueueItemStatus::BisectHeld;
+                        }
+                    }
+                    self.inner.awaiting_target_run.insert(*pr);
+                }
                 let base = self.inner.target_head_revision.clone();
                 commands.push(EngineCommand::RunTipChecks {
                     batch,
@@ -1909,6 +1939,9 @@ impl Engine {
         tip_failed: Vec<String>,
         commands: &mut Vec<EngineCommand>,
     ) -> Result<(), EngineError> {
+        for pr in self.batch_pull_requests(batch) {
+            self.inner.awaiting_target_run.remove(&pr);
+        }
         let red_base = !batch_failed.is_empty()
             && batch_failed
                 .iter()
@@ -1916,8 +1949,18 @@ impl Engine {
         if red_base {
             self.abort_batch_stale(batch, "tip validation: failures also on target branch")?;
             self.inner.ci_attempts.remove(&batch);
-            self.inner.target_branch_red = true;
-            self.inner.queue_halted = true;
+            self.mark_target_red();
+            for pr in self.batch_pull_requests(batch) {
+                if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
+                    if !matches!(
+                        item.status,
+                        QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                    ) {
+                        item.status = QueueItemStatus::BisectHeld;
+                        self.inner.held_until_target_moves.insert(pr);
+                    }
+                }
+            }
             return Ok(());
         }
         let prs = self.batch_pull_requests(batch);
@@ -1935,6 +1978,35 @@ impl Engine {
             self.record_batch_failure_outcome(true);
         }
         Ok(())
+    }
+
+    /// Halt on a red target until the target revision changes; nobody in the bisect is to
+    /// blame, so the session ends and held PRs return to the queue.
+    fn mark_target_red(&mut self) {
+        self.inner.target_branch_red = true;
+        self.inner.queue_halted = true;
+        self.inner.target_red_revision = Some(self.inner.target_head_revision.clone());
+        if self.inner.bisect.session.is_some() && self.bisect_testing_batch_count() == 0 {
+            self.inner.bisect.clear_session();
+            self.clear_bisect_segments();
+            self.inner.foreign_bisect_segments.clear();
+        }
+    }
+
+    fn clear_target_red(&mut self) {
+        self.inner.target_branch_red = false;
+        self.inner.queue_halted = false;
+    }
+
+    /// PRs whose own target run found the target red wait for a new target revision.
+    fn release_held_for_red_target(&mut self) {
+        self.inner.target_red_revision = None;
+        let held = std::mem::take(&mut self.inner.held_until_target_moves);
+        for item in &mut self.inner.queue {
+            if held.contains(&item.pr) && matches!(item.status, QueueItemStatus::BisectHeld) {
+                item.status = QueueItemStatus::Pending;
+            }
+        }
     }
 
     fn bisect_probe_in_active_session(&self, prs: &[PullRequestId]) -> bool {
@@ -2395,6 +2467,8 @@ impl Engine {
         for item in &mut self.inner.queue {
             if matches!(item.status, QueueItemStatus::BisectHeld)
                 && !session_originals.contains(&item.pr)
+                && !self.inner.awaiting_target_run.contains(&item.pr)
+                && !self.inner.held_until_target_moves.contains(&item.pr)
             {
                 item.status = QueueItemStatus::Pending;
                 promoted = true;
@@ -2432,6 +2506,11 @@ impl Engine {
         }
         let mut promoted = false;
         for item in &mut self.inner.queue {
+            if self.inner.awaiting_target_run.contains(&item.pr)
+                || self.inner.held_until_target_moves.contains(&item.pr)
+            {
+                continue;
+            }
             match item.status {
                 QueueItemStatus::ReadyToMerge | QueueItemStatus::BisectHeld => {
                     item.status = QueueItemStatus::Pending;
@@ -3195,6 +3274,155 @@ mod tests {
         );
     }
 
+    /// The target run for a failed one-PR batch passes: the failure is the PR's own.
+    fn target_passes(engine: &mut Engine, batch: BatchId) -> StepResult {
+        engine
+            .step(EngineEvent::TipValidationComplete {
+                batch,
+                batch_failed: vec![],
+                tip_failed: vec![],
+            })
+            .unwrap()
+    }
+
+    /// Five PRs in one failed batch; `probe_fails` decides each probe; returns probes run.
+    fn drive_bisect_of_five(
+        engine: &mut Engine,
+        probe_fails: impl Fn(&[PullRequestId]) -> bool,
+        tip_failed: Vec<String>,
+    ) -> usize {
+        for pr in 1u64..=5 {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(pr),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        engine.step(EngineEvent::FlushBatchFormation).unwrap();
+        let first = engine.snapshot().batches[0].id;
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: first,
+                revision: Revision("all".into()),
+            })
+            .unwrap();
+        let failed = |batch| EngineEvent::BatchCiFailed {
+            batch,
+            reason: "tests/t.py::t".into(),
+            kind: CiFailureKind::Unknown,
+            culprit_belief: None,
+            failure_evidence: None,
+        };
+        engine.step(failed(first)).unwrap();
+        let mut probes = 0;
+        loop {
+            let next = engine
+                .snapshot()
+                .batches
+                .iter()
+                .find(|b| b.is_bisect_probe && matches!(b.status, BatchStatus::Forming))
+                .map(|b| (b.id, b.pull_requests.clone()));
+            let Some((probe, prs)) = next else {
+                break;
+            };
+            assert!(probes < 12, "bisect must stay bounded");
+            probes += 1;
+            engine
+                .step(EngineEvent::BatchRevisionReady {
+                    batch: probe,
+                    revision: Revision(format!("probe-{probes}")),
+                })
+                .unwrap();
+            if probe_fails(&prs) {
+                engine.step(failed(probe)).unwrap();
+                if prs.len() == 1 {
+                    engine
+                        .step(EngineEvent::TipValidationComplete {
+                            batch: probe,
+                            batch_failed: vec!["tests/t.py::t".into()],
+                            tip_failed: tip_failed.clone(),
+                        })
+                        .unwrap();
+                }
+            } else {
+                engine
+                    .step(EngineEvent::BatchCiPassed { batch: probe })
+                    .unwrap();
+            }
+        }
+        probes
+    }
+
+    fn evicted(engine: &Engine) -> Vec<u64> {
+        engine
+            .snapshot()
+            .queue
+            .iter()
+            .filter(|q| matches!(q.status, QueueItemStatus::Evicted { .. }))
+            .map(|q| q.pr.0)
+            .collect()
+    }
+
+    #[test]
+    fn red_target_evicts_nobody_and_waits_for_the_target_to_move() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 5,
+            max_parallel_batches: 1,
+            ..EngineConfig::default()
+        });
+        let probes = drive_bisect_of_five(&mut engine, |_| true, vec!["tests/t.py::t".into()]);
+        assert!(probes >= 1);
+        assert!(
+            evicted(&engine).is_empty(),
+            "evicted {:?}",
+            evicted(&engine)
+        );
+        assert!(engine.snapshot().queue_halted);
+        let held = |e: &Engine| {
+            e.snapshot()
+                .queue
+                .iter()
+                .filter(|q| matches!(q.status, QueueItemStatus::BisectHeld))
+                .count()
+        };
+        engine
+            .step(EngineEvent::TargetBranchHealth { red: false })
+            .unwrap();
+        assert!(
+            held(&engine) >= 1,
+            "same tip: the PR that ran alone stays held"
+        );
+        engine
+            .step(EngineEvent::TargetBranchAdvanced {
+                revision: Revision("tip-fixed".into()),
+                force: false,
+            })
+            .unwrap();
+        assert_eq!(held(&engine), 0, "target moved: retest");
+    }
+
+    #[test]
+    fn one_flake_evicts_nobody_not_even_the_last_pr() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 5,
+            max_parallel_batches: 1,
+            ..EngineConfig::default()
+        });
+        drive_bisect_of_five(&mut engine, |_| false, vec![]);
+        assert!(
+            evicted(&engine).is_empty(),
+            "evicted {:?}",
+            evicted(&engine)
+        );
+    }
+
     #[test]
     fn misleading_prior_falls_back_to_halving_after_the_probe_budget() {
         let config = EngineConfig {
@@ -3272,6 +3500,9 @@ mod tests {
                 EngineEvent::BatchCiPassed { batch: probe }
             };
             engine.step(event).unwrap();
+            if prs == vec![PullRequestId(6)] {
+                target_passes(&mut engine, probe);
+            }
             if let Some(session) = &engine.snapshot().bisect.session {
                 if session.ranked_probes >= budget {
                     assert!(session.belief.is_uniform(), "halving after the budget");
@@ -3371,6 +3602,7 @@ mod tests {
                 failure_evidence: None,
             })
             .unwrap();
+        target_passes(&mut engine, BatchId(2));
         assert!(matches!(
             engine.snapshot().queue[0].status,
             QueueItemStatus::Evicted { .. }
@@ -3413,6 +3645,7 @@ mod tests {
                 failure_evidence: None,
             })
             .unwrap();
+        target_passes(&mut engine, BatchId(0));
         let err = engine
             .step(EngineEvent::Enqueue {
                 pr: PullRequestId(5),
@@ -3558,7 +3791,7 @@ mod tests {
             "later batch must not land while earlier still testing"
         );
 
-        let pass_early = engine
+        engine
             .step(EngineEvent::BatchCiFailed {
                 batch: BatchId(0),
                 reason: "red".into(),
@@ -3567,6 +3800,7 @@ mod tests {
                 failure_evidence: None,
             })
             .unwrap();
+        let pass_early = target_passes(&mut engine, BatchId(0));
         assert!(
             pass_early
                 .commands
@@ -3674,7 +3908,7 @@ mod tests {
             .unwrap();
         let snap = engine.snapshot();
         assert!(matches!(snap.batches[1].status, BatchStatus::Passed { .. }));
-        let fail = engine
+        engine
             .step(EngineEvent::BatchCiFailed {
                 batch: BatchId(0),
                 reason: "bad".into(),
@@ -3683,6 +3917,7 @@ mod tests {
                 failure_evidence: None,
             })
             .unwrap();
+        let fail = target_passes(&mut engine, BatchId(0));
         let after = engine.snapshot();
         assert!(matches!(
             after.queue[0].status,
@@ -3779,6 +4014,7 @@ mod tests {
                 failure_evidence: None,
             })
             .unwrap();
+        target_passes(&mut engine, base_batch);
         assert!(matches!(
             engine.snapshot().queue[1].status,
             QueueItemStatus::Evicted { .. }

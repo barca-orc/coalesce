@@ -15,6 +15,9 @@ batch_revision_ready = { batch = 0, revision = "f1" }
 batch_ci_failed = { batch = 0, reason = "fail 1", kind = "unknown" }
 
 [[step]]
+tip_validation_complete = { batch = 0, batch_failed = [], tip_failed = [] }
+
+[[step]]
 enqueue = 2
 
 [[step]]
@@ -24,6 +27,9 @@ batch_revision_ready = { batch = 1, revision = "f2" }
 batch_ci_failed = { batch = 1, reason = "fail 2", kind = "unknown" }
 
 [[step]]
+tip_validation_complete = { batch = 1, batch_failed = [], tip_failed = [] }
+
+[[step]]
 enqueue = 3
 
 [[step]]
@@ -31,6 +37,9 @@ batch_revision_ready = { batch = 2, revision = "f3" }
 
 [[step]]
 batch_ci_failed = { batch = 2, reason = "fail 3", kind = "unknown" }
+
+[[step]]
+tip_validation_complete = { batch = 2, batch_failed = [], tip_failed = [] }
 
 [[step]]
 enqueue = 4

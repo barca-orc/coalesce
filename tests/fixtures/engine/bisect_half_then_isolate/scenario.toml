@@ -37,6 +37,10 @@ batch_revision_ready = { batch = 3, revision = "probe-2" }
 [[step]]
 batch_ci_failed = { batch = 3, reason = "pr2 bad", kind = "unknown" }
 
+# PR 2 failed alone; the target passes the same tests, so the failure is PR 2's own.
+[[step]]
+tip_validation_complete = { batch = 3, batch_failed = [], tip_failed = [] }
+
 [[step]]
 batch_revision_ready = { batch = 4, revision = "probe-3" }
 

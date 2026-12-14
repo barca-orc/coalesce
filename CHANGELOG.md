@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.28 (2026-12-14)
+
+- **Engine (bar A, live eviction):** a PR is evicted only after it failed alone and the target passed the same tests. Every failed one-PR batch or probe, whatever the failure kind and degree of parallelism, now runs the target first (`ValidateTip`). While that run is pending the PR is held (not retested), and nothing built on it may land. Previously probes skipped the target run, so a red target could evict most of a batch.
+- **Engine:** the last suspect left by elimination runs alone before any eviction. Previously, after the other probes passed, it was evicted without a run (one flake could evict a healthy PR).
+- **Engine:** when a PR's own target run shows the target red, the PR is held until the target revision changes (no new batch and target run on every tick). The red-target halt ends the bisect session once no probe is in flight.
+- **Fixtures:** engine scenarios whose PR failed alone now include the target pass that the rule requires before eviction.
+
 ## 0.0.27 (2026-12-14)
 
 - **Run loop (fixes a #23 regression):** after one flake, the queue started a CI run on every tick. A batch is now retried at most once: a later retry decision for the same batch is never pending. A decision for a batch that is gone or has passed is skipped (journaled as skipped). The re-decision after an isolating run journals only rejects or lands, never a retry.

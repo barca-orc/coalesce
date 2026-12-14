@@ -29,6 +29,9 @@ batch_revision_ready = { batch = 2, revision = "bad-tail" }
 batch_ci_failed = { batch = 2, reason = "pr20 broken", kind = "unknown" }
 
 [[step]]
+tip_validation_complete = { batch = 2, batch_failed = [], tip_failed = [] }
+
+[[step]]
 merge_succeeded = 10
 
 [expect]

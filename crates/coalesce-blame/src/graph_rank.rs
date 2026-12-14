@@ -1,6 +1,7 @@
 //! Graph elimination and suspect ranking (probe order only; not sufficient to reject alone).
 
 use crate::case::{BatchBlameCase, PullRequestMeta};
+use crate::test_id::pytest_node_ids_match;
 use coalesce_parser::failure_entry_file;
 use coalesce_parser::{FailureKind, FailureReference, ImportGraph};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -12,6 +13,8 @@ const W_SHORTEST_PATH: f64 = 8.0;
 const W_TOUCHES_FAILING_TEST: f64 = 40.0;
 const W_LOG_PATH_OWNER: f64 = 35.0;
 const W_UNMODELED_CHANGE: f64 = 6.0;
+const W_UNPARSEABLE_FILE: f64 = 45.0;
+const W_HUB_INBOUND: f64 = 4.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrRankDetail {
@@ -23,6 +26,7 @@ pub struct PrRankDetail {
 pub struct EliminationRankInput<'a> {
     pub case: &'a BatchBlameCase,
     pub failure: &'a FailureReference,
+    pub failure_raw: &'a str,
     pub graph: &'a ImportGraph,
     pub reachable_files: &'a BTreeSet<PathBuf>,
     pub log_path_prs: &'a [u64],
@@ -74,10 +78,13 @@ fn should_eliminate_pr(
     if meta.changed_files.is_empty() {
         return false;
     }
+    if solo_on_tip_failed_for(meta.number, input) {
+        return false;
+    }
     if meta
         .changed_files
         .iter()
-        .any(|f| is_unmodeled_change_path(f))
+        .any(|f| is_unmodeled_change_path(f) || input.graph.unparseable.contains(f))
     {
         return false;
     }
@@ -128,9 +135,6 @@ fn keep_pr_off_import_graph(
         {
             return true;
         }
-        if f.starts_with("src/") && failure_scans_sources_from_disk(entry) {
-            return true;
-        }
         if entry.starts_with("tests/smoke/") {
             let ext = f.extension().and_then(|e| e.to_str()).unwrap_or_default();
             if f.starts_with("proxy/") || matches!(ext, "conf" | "yaml" | "yml" | "json") {
@@ -147,11 +151,17 @@ fn keep_pr_off_import_graph(
     })
 }
 
-fn failure_scans_sources_from_disk(entry: &Path) -> bool {
-    entry
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|n| n.contains("pin"))
+fn solo_on_tip_failed_for(pr: u64, input: &EliminationRankInput<'_>) -> bool {
+    input
+        .case
+        .observed
+        .solo_on_tip_failed
+        .get(&pr)
+        .is_some_and(|failures| {
+            failures
+                .iter()
+                .any(|f| pytest_node_ids_match(f, input.failure_raw))
+        })
 }
 
 fn lossy_manifest_failure(entry: &Path) -> bool {
@@ -216,6 +226,18 @@ fn score_pr(
             score += W_UNMODELED_CHANGE;
             reasons.push(format!("unmodeled change: {}", file.display()));
         }
+        if input.graph.unparseable.contains(file) {
+            score += W_UNPARSEABLE_FILE;
+            reasons.push(format!("unparseable source: {}", file.display()));
+        }
+        let inbound = inbound_importer_count(input.graph, file);
+        if inbound > 0 {
+            let bonus = W_HUB_INBOUND * inbound as f64;
+            score += bonus;
+            reasons.push(format!(
+                "{inbound} file(s) import this module (+{bonus:.0})"
+            ));
+        }
         if entry.is_some_and(|e| file == e) {
             score += W_TOUCHES_FAILING_TEST;
             reasons.push(format!("changes failing test file {}", file.display()));
@@ -244,6 +266,14 @@ fn score_pr(
         reasons.push("kept as suspect (not eliminated); no positive signals".into());
     }
     (score, reasons)
+}
+
+fn inbound_importer_count(graph: &ImportGraph, target: &Path) -> usize {
+    graph
+        .edges
+        .iter()
+        .filter(|(_, deps)| deps.contains(target))
+        .count()
 }
 
 fn shortest_path_len(

@@ -115,6 +115,7 @@ fn refresh_blame_ranks_from_log(
         let input = EliminationRankInput {
             case,
             failure: &reference,
+            failure_raw: &row.failure,
             graph,
             reachable_files: &reach,
             log_path_prs: &log_prs,
@@ -144,6 +145,7 @@ fn blame_row_for_failure(
             let input = EliminationRankInput {
                 case,
                 failure: reference,
+                failure_raw,
                 graph,
                 reachable_files: &reachable,
                 log_path_prs,
@@ -169,6 +171,7 @@ fn blame_row_for_failure(
     let input = EliminationRankInput {
         case,
         failure: reference,
+        failure_raw,
         graph,
         reachable_files: &reachable,
         log_path_prs,

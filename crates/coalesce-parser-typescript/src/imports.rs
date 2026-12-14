@@ -1,4 +1,4 @@
-use coalesce_parser::{ImportGraph, ParseError, WorkspaceRoot};
+use coalesce_parser::{normalize_path, ImportGraph, ParseError, WorkspaceRoot};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Statement;
 use oxc_parser::Parser;
@@ -18,14 +18,22 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
         if !matches!(ext, Some("ts") | Some("tsx") | Some("mts")) {
             continue;
         }
-        let rel = path
-            .strip_prefix(&root.0)
-            .map_err(|e| ParseError::IoMessage(e.to_string()))?
-            .to_path_buf();
+        let rel = normalize_path(
+            path.strip_prefix(&root.0)
+                .map_err(|e| ParseError::IoMessage(e.to_string()))?,
+        );
         let source =
             std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
-        let imported = imports_in_typescript_source(&rel, &source)?;
+        let imported = match imports_in_typescript_source(&rel, &source) {
+            Ok(imported) => imported,
+            Err(ParseError::SyntaxMessage(_)) => {
+                graph.unparseable.insert(rel);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         if !imported.is_empty() {
+            let imported = imported.into_iter().map(|p| normalize_path(&p)).collect();
             graph.edges.insert(rel, imported);
         }
     }
@@ -44,20 +52,35 @@ pub fn imports_in_typescript_source(
     }
     let mut out = BTreeSet::new();
     for stmt in &parsed.program.body {
-        if let Statement::ImportDeclaration(decl) = stmt {
-            let spec = decl.source.value.as_str();
-            if let Some(resolved) = resolve_ts_specifier(relative_file, spec) {
-                out.insert(resolved);
+        match stmt {
+            Statement::ImportDeclaration(decl) => {
+                add_ts_specifier(&mut out, relative_file, decl.source.value.as_str());
             }
+            Statement::ExportNamedDeclaration(decl) => {
+                if let Some(source) = &decl.source {
+                    add_ts_specifier(&mut out, relative_file, source.value.as_str());
+                }
+            }
+            Statement::ExportAllDeclaration(decl) => {
+                add_ts_specifier(&mut out, relative_file, decl.source.value.as_str());
+            }
+            _ => {}
         }
     }
     Ok(out)
 }
 
+fn add_ts_specifier(out: &mut BTreeSet<PathBuf>, relative_file: &Path, spec: &str) {
+    if let Some(resolved) = resolve_ts_specifier(relative_file, spec) {
+        out.insert(resolved);
+    }
+}
+
 fn resolve_ts_specifier(from_file: &Path, spec: &str) -> Option<PathBuf> {
     if spec.starts_with('.') {
         let base = from_file.parent()?.join(spec);
-        return Some(with_ts_extension(base));
+        let resolved = with_ts_extension(base);
+        return Some(normalize_path(&resolved));
     }
     None
 }

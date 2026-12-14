@@ -265,6 +265,33 @@ fn latest_ci_run_for_batch(
     Ok(last)
 }
 
+fn graph_cleared_isolated_failure(
+    store: &StateStore,
+    batch: BatchId,
+    pr: u64,
+    failures: &[String],
+) -> Result<bool, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    Ok(!failures.is_empty()
+        && failures.iter().all(|failure| {
+            journal
+                .iter()
+                .rev()
+                .find(|line| {
+                    line.kind == "graph_suspect_rank"
+                        && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+                        && line.detail["failed"].as_str() == Some(failure.as_str())
+                })
+                .is_some_and(|line| {
+                    line.detail["eliminated_prs"].as_array().is_some_and(|prs| {
+                        prs.iter().any(|candidate| candidate.as_u64() == Some(pr))
+                    })
+                })
+        }))
+}
+
 fn batch_failed_from_journal(
     store: &StateStore,
     batch: coalesce_engine::BatchId,
@@ -865,6 +892,22 @@ async fn finish_tip_run(
         RunResult::Passed => Vec::new(),
         RunResult::Failed(tests) => tests.clone(),
     };
+    if let Some(pr) = isolated_pr(engine, batch) {
+        let all_failed_on_target = batch_failed.iter().all(|failed| {
+            tip_failed
+                .iter()
+                .any(|tip| pytest_node_ids_match(tip, failed))
+        });
+        if !all_failed_on_target && graph_cleared_isolated_failure(store, batch, pr, &batch_failed)?
+        {
+            return tip_validation_unknown(
+                store,
+                batch,
+                run,
+                "the graph cleared the PR and CI did not verify the tests in the PR's order",
+            );
+        }
+    }
     store
         .append_journal(&JournalLine {
             kind: "tip_validation_complete".into(),

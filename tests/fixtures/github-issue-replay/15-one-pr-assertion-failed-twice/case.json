@@ -19,6 +19,10 @@
     "batch_failed": [
       "tests/test_probe.py::test_probe_salt",
       "tests/test_probe.py::test_probe_light"
+    ],
+    "target_passed_in_pr_order": [
+      "tests/test_probe.py::test_probe_salt",
+      "tests/test_probe.py::test_probe_light"
     ]
   }
 }

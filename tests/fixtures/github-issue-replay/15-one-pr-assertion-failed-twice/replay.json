@@ -1,4 +1,4 @@
 {
   "no_fix": false,
-  "notes": "The batch of one PR failed twice and the target passed the same tests: the PR is at fault. The graph clears the PR, but the graph only orders probes; it cannot overrule a repeated failure with a target pass."
+  "notes": "The isolated PR failed twice, and both tests passed on the target in the PR suite\u2019s order."
 }

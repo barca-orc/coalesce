@@ -1,0 +1,30 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_probe.py::test_probe_salt",
+      "cause": "own_failure",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          31
+        ]
+      ]
+    },
+    {
+      "failed": "tests/test_probe.py::test_probe_light",
+      "cause": "own_failure",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          31
+        ]
+      ]
+    }
+  ],
+  "reject": [],
+  "land": [],
+  "retry": false,
+  "notes": "The target reproduces the failures in the PR suite\u2019s order. Hold the PR."
+}

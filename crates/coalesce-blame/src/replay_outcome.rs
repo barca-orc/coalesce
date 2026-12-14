@@ -167,6 +167,20 @@ fn decide_unguarded(
 ) -> BatchOutcomeDecision {
     if case.arming_order.len() == 1 {
         if let Some(d) = single_pr_batch_outcome(case, analyses, blamed) {
+            if !d.reject.is_empty()
+                && graph_clears_pr(case, blamed, case.arming_order[0])
+                && !case
+                    .observed
+                    .batch_failed
+                    .iter()
+                    .all(|failed| case.observed.target_passed_in_pr_order_for(failed))
+            {
+                return BatchOutcomeDecision {
+                    reject: vec![],
+                    land: vec![],
+                    retry: false,
+                };
+            }
             let d = strip_order_dependent_target_rejects(case, &d);
             return sanitize_batch_outcome(d, &case.arming_order);
         }
@@ -314,6 +328,16 @@ fn multi_pr_outcome_from_isolating_runs(
     None
 }
 
+fn graph_clears_pr(case: &BatchBlameCase, blamed: &[BlameResult], pr: u64) -> bool {
+    !case.observed.batch_failed.is_empty()
+        && case.observed.batch_failed.iter().all(|failed| {
+            blamed
+                .iter()
+                .find(|row| row.failure == *failed)
+                .is_some_and(|row| row.eliminated_prs.contains(&pr))
+        })
+}
+
 fn single_pr_batch_outcome(
     case: &BatchBlameCase,
     analyses: &[FailureAnalysis],
@@ -346,8 +370,8 @@ fn single_pr_batch_outcome(
         });
     }
 
-    // A one-PR batch that failed twice, with a target result for the failing tests, is the
-    // PR's own failure: reject it. The graph only orders probes; it cannot overrule this.
+    // Repeated failure and a target result make this a candidate for rejection.
+    // When the graph clears the PR, the caller also requires an order-matched pass.
     if case.observed.repeat_failed && case.observed.target_known() {
         return Some(BatchOutcomeDecision {
             reject: vec![pr],
@@ -356,16 +380,8 @@ fn single_pr_batch_outcome(
         });
     }
 
-    // With one failed run and a target result, a PR the graph clears for every failing test
-    // may have hit a flake: run again once. A second failure then rejects it (above). With no
-    // target result, the next step is the target run, not a retry.
-    let graph_clears_pr = failures.iter().all(|f| {
-        blamed
-            .iter()
-            .find(|b| b.failure == *f)
-            .is_some_and(|b| b.eliminated_prs.contains(&pr))
-    });
-    if graph_clears_pr && case.observed.target_known() {
+    // With one failure and a target result, retry a PR cleared by the graph once.
+    if graph_clears_pr(case, blamed, pr) && case.observed.target_known() {
         return Some(BatchOutcomeDecision {
             reject: vec![],
             land: vec![],
@@ -664,8 +680,8 @@ mod tests {
     }
 
     #[test]
-    fn a_second_failure_with_a_target_pass_rejects_even_when_the_graph_clears() {
-        let case = minimal_case(
+    fn graph_cleared_repeat_failure_requires_an_order_matched_target_pass() {
+        let mut case = minimal_case(
             ObservedFailures {
                 target: crate::case::TargetResult::Passed,
                 batch_failed: vec!["tests/a.py::test_x".into()],
@@ -682,7 +698,19 @@ mod tests {
         }];
         let analyses = analyses_from_blame(&case, &blamed);
         let d = decide_with_replay_rules(&case, &analyses, &blamed);
+        assert!(is_defer(&d), "{d:?}");
+
+        case.observed.target_passed_in_pr_order = vec!["tests/other.py::test_x".into()];
+        let d = decide_with_replay_rules(&case, &analyses, &blamed);
+        assert!(is_defer(&d), "{d:?}");
+
+        case.observed.target_passed_in_pr_order = vec!["tests/a.py::test_x".into()];
+        let d = decide_with_replay_rules(&case, &analyses, &blamed);
         assert_eq!(d.reject, vec![101], "{d:?}");
+
+        case.observed.target_failed_in_pr_order = vec!["tests/a.py::test_x".into()];
+        let d = decide_with_replay_rules(&case, &analyses, &blamed);
+        assert!(is_defer(&d), "{d:?}");
     }
 
     #[test]

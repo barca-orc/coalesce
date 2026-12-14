@@ -77,6 +77,8 @@ pub struct FailureReplayCaseRow {
     pub expected_reject: Vec<u64>,
     pub expected_land: Vec<u64>,
     pub expected_retry: bool,
+    pub breaker_prs: Vec<u64>,
+    pub multi_pr: bool,
     pub matches_answer: bool,
     pub expected_outcome: FailureOutcomeKind,
     pub no_fix: bool,
@@ -99,8 +101,52 @@ pub struct FailureReplayCaseRow {
     pub runs: RunAccounting,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct BreakerIdentification {
+    pub real_breakers: usize,
+    pub real_breakers_named: usize,
+    pub wrong_prs_named: usize,
+    pub breakers_landed: usize,
+    pub cases_with_breaker_named: usize,
+    /// CI runs accounted for through the decision, including projections where needed.
+    pub mean_accounted_runs_to_name: Option<f64>,
+}
+
+fn breaker_identification<'a>(
+    rows: impl Iterator<Item = &'a FailureReplayCaseRow>,
+) -> BreakerIdentification {
+    let mut result = BreakerIdentification::default();
+    let mut runs = 0u64;
+    for row in rows.filter(|row| row.error.is_none()) {
+        result.real_breakers += row.breaker_prs.len();
+        let named = row
+            .reject
+            .iter()
+            .filter(|pr| row.breaker_prs.contains(pr))
+            .count();
+        result.real_breakers_named += named;
+        result.wrong_prs_named += row.reject.len() - named;
+        result.breakers_landed += row
+            .land
+            .iter()
+            .filter(|pr| row.breaker_prs.contains(pr))
+            .count();
+        if named > 0 {
+            result.cases_with_breaker_named += 1;
+            runs += u64::from(row.runs.total_runs);
+        }
+    }
+    if result.cases_with_breaker_named > 0 {
+        result.mean_accounted_runs_to_name =
+            Some(runs as f64 / result.cases_with_breaker_named as f64);
+    }
+    result
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct FailureReplayReport {
+    pub identification: BreakerIdentification,
+    pub multi_pr_identification: BreakerIdentification,
     pub corpus: String,
     pub cases_run: usize,
     pub passed: usize,
@@ -302,6 +348,15 @@ fn row_from_pipeline(
     let no_fix_violation = meta.no_fix && !reject.is_empty();
     let (breaker_rank, eliminated_true_breaker, expected_isolation_runs, expected_halving_runs) =
         graph_rank_metrics(pipeline, answer);
+    let mut breaker_prs = if meta.no_fix {
+        vec![]
+    } else if answer.at_fault.is_empty() {
+        expected_reject.clone()
+    } else {
+        answer.at_fault.clone()
+    };
+    breaker_prs.sort_unstable();
+    breaker_prs.dedup();
     FailureReplayCaseRow {
         id: pipeline.case.id.clone(),
         outcome,
@@ -311,6 +366,8 @@ fn row_from_pipeline(
         expected_reject,
         expected_land,
         expected_retry: answer.retry,
+        breaker_prs,
+        multi_pr: pipeline.case.arming_order.len() > 1,
         matches_answer: matches_answer && !no_fix_violation,
         expected_outcome,
         no_fix: meta.no_fix,
@@ -632,6 +689,8 @@ pub fn replay_failure_corpus(
                     expected_reject: vec![],
                     expected_land: vec![],
                     expected_retry: false,
+                    breaker_prs: vec![],
+                    multi_pr: false,
                     matches_answer: false,
                     expected_outcome: FailureOutcomeKind::Defer,
                     no_fix: false,
@@ -685,6 +744,8 @@ pub fn replay_failure_corpus(
     let total_minutes: f64 = scored.iter().filter_map(|r| r.minutes).sum();
     let cases_without_minutes = scored.iter().filter(|r| r.minutes.is_none()).count();
     Ok(FailureReplayReport {
+        identification: breaker_identification(results.iter()),
+        multi_pr_identification: breaker_identification(results.iter().filter(|row| row.multi_pr)),
         corpus: corpus.display().to_string(),
         cases_run: results.len(),
         passed,
@@ -709,6 +770,28 @@ mod tests {
     use super::*;
 
     const REFUSED: &str = "FAILED tests/t.py::t - ConnectionRefusedError: Connection refused";
+
+    #[test]
+    fn identification_counts_correct_and_wrong_names_and_uses_one_run_cost_per_case() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/github-issue-replay");
+        let mut wrong = replay_failure_case(
+            &root.join("15-one-pr-assertion-failed-twice"),
+            &FailureReplayConfig::default(),
+        )
+        .unwrap();
+        let correct = wrong.clone();
+        let breaker = correct.breaker_prs[0];
+        wrong.reject = vec![breaker + 1];
+        wrong.land = vec![breaker];
+        let summary = breaker_identification([&correct, &wrong].into_iter());
+        assert_eq!(summary.real_breakers, 2);
+        assert_eq!(summary.real_breakers_named, 1);
+        assert_eq!(summary.wrong_prs_named, 1);
+        assert_eq!(summary.breakers_landed, 1);
+        assert_eq!(summary.cases_with_breaker_named, 1);
+        assert_eq!(summary.mean_accounted_runs_to_name, Some(4.0));
+    }
 
     #[test]
     fn infra_string_alone_suggests_flake() {

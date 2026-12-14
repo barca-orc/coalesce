@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.56 (2026-12-14)
+
+- **Replay:** report breakers named, wrong PRs named, breakers landed, and CI runs accounted for through a correct identification. Include the same counts for multi-PR batches.
+
 ## 0.0.55 (2026-12-14)
 
 - **Queue:** an isolated PR with a failing run needs two distinct passing reruns before landing. If flake verification fails, the PR is held. GitHub PRs can declare same-repository stack dependencies with `Depends-On: #123` in the PR description.

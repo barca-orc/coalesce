@@ -892,7 +892,7 @@ mod tests {
             status: "failed".into(),
         });
 
-        assert!(job_repeated_test(&jobs, &[named.clone()]));
+        assert!(job_repeated_test(&jobs, std::slice::from_ref(&named)));
         assert!(!job_repeated_test(&jobs, &[named, other]));
     }
 

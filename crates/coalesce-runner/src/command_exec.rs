@@ -936,6 +936,7 @@ fn is_ci_definition(path: &std::path::Path) -> bool {
 async fn scoped_probe_checks(
     store: &StateStore,
     github: &GitHubConnector,
+    ci: &HostCi<'_>,
     engine: &Engine,
     batch: BatchId,
 ) -> Option<Vec<String>> {
@@ -952,6 +953,8 @@ async fn scoped_probe_checks(
     let origin = snapshot.batches.iter().rev().find(|row| {
         row.id.0 < batch.0
             && !row.is_bisect_probe
+            && matches!(row.status, coalesce_engine::BatchStatus::Failed { .. })
+            && row.tested_base_revision.is_some()
             && row.tested_base_revision == probe.tested_base_revision
             && row.pull_requests.len() == session.original_prs.len()
             && row
@@ -959,19 +962,8 @@ async fn scoped_probe_checks(
                 .iter()
                 .all(|pr| session.original_prs.contains(pr))
     })?;
-    let journal = store.read_journal().ok()?;
-    let checks: Vec<String> = serde_json::from_value(
-        journal
-            .iter()
-            .rev()
-            .find(|line| {
-                line.kind == "failed_check_keys"
-                    && line.detail["batch"].as_u64() == Some(u64::from(origin.id.0))
-            })?
-            .detail["checks"]
-            .clone(),
-    )
-    .ok()?;
+    let failed_run = latest_ci_run_for_batch(store, origin.id).ok()??;
+    let checks = ci.failed_check_keys(&failed_run).await.ok()?;
     if checks.is_empty()
         || checks
             .iter()
@@ -984,6 +976,7 @@ async fn scoped_probe_checks(
         .queue_scope_prs()
         .into_iter()
         .chain(probe.queue_scope_prs())
+        .collect::<std::collections::BTreeSet<_>>()
     {
         let head = heads.get(&pr.0)?;
         if github.pull_head_sha(pr).await.ok().as_ref() != Some(head)
@@ -1048,7 +1041,7 @@ async fn scoped_probe_run(
         let run = CiRunId(line.detail["run"].as_str().unwrap_or_default().to_owned());
         (probe, run)
     } else {
-        let Some(checks) = scoped_probe_checks(store, github, engine, batch).await else {
+        let Some(checks) = scoped_probe_checks(store, github, ci, engine, batch).await else {
             return Ok(ScopedRun::Unavailable);
         };
         let probe = ScopedProbe {
@@ -1225,16 +1218,6 @@ async fn dispatch_run_ci(
                             .map_err(|e| EffectsError::Ci(e.to_string()))?;
                         return start_target_health_check(store, ci, tip, false).await;
                     }
-                }
-            }
-            if first_batch_failure && github.config().scoped_ci.is_some() {
-                if let Ok(checks) = ci.failed_check_keys(&run).await {
-                    store
-                        .append_journal(&JournalLine {
-                            kind: "failed_check_keys".into(),
-                            detail: serde_json::json!({"batch": batch.0, "checks": checks}),
-                        })
-                        .map_err(|error| EffectsError::Ci(error.to_string()))?;
                 }
             }
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;

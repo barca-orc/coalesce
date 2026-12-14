@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.22 (2026-12-14)
+
+- **Blame (bar A):** when several PRs each failed alone on the same test, every one is rejected. Previously one was picked from a HashMap at random and the other landed. Culprit sets list each solo-failed PR as its own set in arming order, and both decision paths reject every singleton set.
+- **Blame (bar A):** a PR lands only when every real failure (not target-red, not flake) has a culprit set that was rejected in full. Otherwise the reject stands and the rest of the batch lands nobody, so it is tested again. Applies to `decide_batch_outcome` and the replay decision.
+
 ## 0.0.21 (2026-12-14)
 
 - **Blame (bar A, unknown target):** observations carry an explicit `target` (`unknown` by default, `passed`, `failed`). An empty `develop_failed` no longer means the target passed. With no known target result, the replay decision rejects and lands nobody (a retry may stand); the next step is a target run. Per-job tip records set the target only when every batch failure has an explicit tip `passed`/`failed` (a skipped or missing tip job stays unknown). `observed_depot.json` may carry `target`.

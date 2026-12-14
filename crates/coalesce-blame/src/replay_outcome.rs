@@ -124,7 +124,27 @@ pub fn decide_with_replay_rules(
     analyses: &[FailureAnalysis],
     blamed: &[BlameResult],
 ) -> BatchOutcomeDecision {
-    require_known_target(case, decide_unguarded(case, analyses, blamed))
+    let d = require_known_target(case, decide_unguarded(case, analyses, blamed));
+    land_only_when_every_failure_is_explained(analyses, d)
+}
+
+/// A reject does not clear the rest of the batch while some real failure has no rejected
+/// culprit: land nobody, so the others are tested again.
+fn land_only_when_every_failure_is_explained(
+    analyses: &[FailureAnalysis],
+    mut d: BatchOutcomeDecision,
+) -> BatchOutcomeDecision {
+    if d.land.is_empty() || d.reject.is_empty() {
+        return d;
+    }
+    let reject: BTreeSet<u64> = d.reject.iter().copied().collect();
+    let unexplained = analyses
+        .iter()
+        .any(|a| !a.needs_no_culprit() && !a.explained_by(&reject));
+    if unexplained {
+        d.land.clear();
+    }
+    d
 }
 
 /// With no recorded target result, a batch failure may be the target's own: reject and land
@@ -261,10 +281,9 @@ fn multi_pr_outcome_from_isolating_runs(
             })
             .map(|(p, _)| *p)
             .collect();
-        if solo_on_tip.len() != 1 {
+        if solo_on_tip.is_empty() {
             continue;
         }
-        let reject_pr = solo_on_tip[0];
         let analysis = analyses.get(idx);
         let cause = analysis
             .map(|a| a.cause)
@@ -278,11 +297,13 @@ fn multi_pr_outcome_from_isolating_runs(
                 retry: true,
             });
         }
-        if reject_confirmed_for_failure(case, blamed, failed, reject_pr, cause, analysis) {
-            reject.insert(reject_pr);
+        for reject_pr in solo_on_tip {
+            if reject_confirmed_for_failure(case, blamed, failed, reject_pr, cause, analysis) {
+                reject.insert(reject_pr);
+            }
         }
     }
-    if reject.len() == 1 {
+    if !reject.is_empty() {
         let reject: Vec<u64> = reject.into_iter().collect();
         return Some(BatchOutcomeDecision {
             reject,
@@ -528,6 +549,67 @@ mod tests {
         }];
         let analyses = analyses_from_blame(&case, &blamed);
         decide_with_replay_rules(&case, &analyses, &blamed)
+    }
+
+    fn three_pr_case(
+        batch_failed: &[&str],
+        solo: &[(u64, &str)],
+    ) -> (BatchBlameCase, Vec<FailureAnalysis>, Vec<BlameResult>) {
+        let mut solo_on_tip_failed = std::collections::HashMap::new();
+        for (pr, f) in solo {
+            solo_on_tip_failed
+                .entry(*pr)
+                .or_insert_with(Vec::new)
+                .push(f.to_string());
+        }
+        let case = BatchBlameCase {
+            id: "three".into(),
+            language: "python".into(),
+            summary: String::new(),
+            arming_order: vec![1, 2, 3],
+            prs: vec![],
+            observed: ObservedFailures {
+                target: crate::case::TargetResult::Passed,
+                batch_failed: batch_failed.iter().map(|s| s.to_string()).collect(),
+                solo_on_tip_failed,
+                ..Default::default()
+            },
+            materialize: Default::default(),
+            base_fixture_files: Default::default(),
+        };
+        let blamed: Vec<BlameResult> = batch_failed
+            .iter()
+            .map(|f| BlameResult {
+                failure: f.to_string(),
+                implicated_prs: vec![1, 2, 3],
+                eliminated_prs: vec![],
+                rank_details: vec![],
+            })
+            .collect();
+        let analyses = analyses_from_blame(&case, &blamed);
+        (case, analyses, blamed)
+    }
+
+    #[test]
+    fn two_prs_that_each_failed_alone_are_both_rejected() {
+        for _ in 0..32 {
+            let (case, analyses, blamed) = three_pr_case(
+                &["tests/a.py::t"],
+                &[(1, "tests/a.py::t"), (2, "tests/a.py::t")],
+            );
+            let d = decide_with_replay_rules(&case, &analyses, &blamed);
+            assert_eq!(d.reject, vec![1, 2], "{d:?}");
+            assert_eq!(d.land, vec![3], "{d:?}");
+        }
+    }
+
+    #[test]
+    fn pr_behind_an_unexplained_failure_does_not_land() {
+        let (case, analyses, blamed) =
+            three_pr_case(&["tests/a.py::t", "tests/b.py::u"], &[(1, "tests/a.py::t")]);
+        let d = decide_with_replay_rules(&case, &analyses, &blamed);
+        assert_eq!(d.reject, vec![1], "{d:?}");
+        assert!(d.land.is_empty(), "{d:?}");
     }
 
     #[test]

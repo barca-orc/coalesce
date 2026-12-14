@@ -36,6 +36,23 @@ pub struct FailureAnalysis {
     pub culprit_sets: Vec<Vec<u64>>,
 }
 
+impl FailureAnalysis {
+    /// Nothing PR-specific to explain: the target fails it too, or it is a flake.
+    pub fn needs_no_culprit(&self) -> bool {
+        matches!(
+            self.cause,
+            FailureCauseTag::DevelopRed | FailureCauseTag::Flake
+        ) || self.class == FailureClass::Flake
+    }
+
+    /// Some culprit set lies wholly inside `reject`.
+    pub fn explained_by(&self, reject: &BTreeSet<u64>) -> bool {
+        self.culprit_sets
+            .iter()
+            .any(|set| !set.is_empty() && set.iter().all(|pr| reject.contains(pr)))
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BatchOutcomeDecision {
     pub reject: Vec<u64>,
@@ -111,11 +128,10 @@ pub fn decide_batch_outcome(
         if f.cause == FailureCauseTag::DevelopRed {
             continue;
         }
-        let Some(set) = f.culprit_sets.first() else {
-            continue;
-        };
-        if let Some(pr) = reject_from_culprit_set(set, arming_order) {
-            reject.insert(pr);
+        for set in &f.culprit_sets {
+            if let Some(pr) = reject_from_culprit_set(set, arming_order) {
+                reject.insert(pr);
+            }
         }
     }
 
@@ -132,6 +148,18 @@ pub fn decide_batch_outcome(
     {
         return BatchOutcomeDecision {
             reject: Vec::new(),
+            land: Vec::new(),
+            retry: false,
+        };
+    }
+
+    let rejected: BTreeSet<u64> = reject.iter().copied().collect();
+    if failures
+        .iter()
+        .any(|f| !f.needs_no_culprit() && !f.explained_by(&rejected))
+    {
+        return BatchOutcomeDecision {
+            reject,
             land: Vec::new(),
             retry: false,
         };
@@ -192,6 +220,28 @@ mod tests {
         assert!(!d.retry);
         assert!(d.reject.is_empty());
         assert!(d.land.is_empty());
+    }
+
+    fn real(culprit_sets: Vec<Vec<u64>>) -> FailureAnalysis {
+        FailureAnalysis {
+            class: FailureClass::Real,
+            cause: FailureCauseTag::OwnFailure,
+            culprit_sets,
+        }
+    }
+
+    #[test]
+    fn every_pr_that_failed_alone_is_rejected() {
+        let d = decide_batch_outcome(&[1, 2, 3], &[real(vec![vec![1], vec![2]])]);
+        assert_eq!(d.reject, vec![1, 2]);
+        assert_eq!(d.land, vec![3]);
+    }
+
+    #[test]
+    fn unexplained_failure_lands_nobody() {
+        let d = decide_batch_outcome(&[1, 2, 3], &[real(vec![vec![1]]), real(vec![])]);
+        assert_eq!(d.reject, vec![1]);
+        assert!(d.land.is_empty(), "{d:?}");
     }
 
     #[test]

@@ -10,16 +10,18 @@ fn arming_index(order: &[u64], pr: u64) -> usize {
     order.iter().position(|p| *p == pr).unwrap_or(0)
 }
 
-fn solo_tip_pr_for_signal(case: &BatchBlameCase, failed: &str) -> Option<u64> {
-    case.observed
-        .solo_on_tip_failed
+/// Every batch PR whose solo-on-tip run failed this signal, in arming order.
+fn solo_tip_prs_for_signal(case: &BatchBlameCase, failed: &str) -> Vec<u64> {
+    case.arming_order
         .iter()
-        .find_map(|(pr, failures)| {
-            failures
-                .iter()
-                .any(|f| pytest_node_ids_match(f, failed))
-                .then_some(*pr)
-        })
+        .copied()
+        .filter(|pr| solo_on_tip_lists_failure(case, *pr, failed))
+        .collect()
+}
+
+/// The first PR (arming order) that failed this signal alone on the tip.
+fn solo_tip_pr_for_signal(case: &BatchBlameCase, failed: &str) -> Option<u64> {
+    solo_tip_prs_for_signal(case, failed).first().copied()
 }
 
 fn solo_on_tip_lists_failure(case: &BatchBlameCase, pr: u64, failed: &str) -> bool {
@@ -129,10 +131,9 @@ fn infer_culprit_sets(
     if let Some(pr) = leg_not_run_on_pr(case, failed) {
         return vec![vec![pr]];
     }
-    if let Some(pr) = solo_tip_pr_for_signal(case, failed) {
-        if case.arming_order.contains(&pr) {
-            return vec![vec![pr]];
-        }
+    let solo = solo_tip_prs_for_signal(case, failed);
+    if !solo.is_empty() {
+        return solo.into_iter().map(|pr| vec![pr]).collect();
     }
     if implicated.len() >= 2 {
         if let Some(set) = pair_culprit_with_recorded_runs(case, failed, implicated) {

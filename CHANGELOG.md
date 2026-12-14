@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.73 (2026-12-14)
+
+- **Queue:** finish running CI after dependency edits and use the result only if the tested merge stack satisfies the current dependencies.
+
 ## 0.0.72 (2026-12-14)
 
 - **Queue:** hold a positively ranked PR on its tested head when isolated CI passes after an earlier failure implicated that head.

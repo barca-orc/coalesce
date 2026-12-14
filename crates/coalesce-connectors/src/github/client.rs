@@ -182,6 +182,33 @@ impl GitHubClient {
         Ok(Revision(r.object.sha))
     }
 
+    pub async fn file_exists_on_target(&self, path: &str) -> Result<bool, EffectsError> {
+        #[derive(Deserialize)]
+        struct Entry {
+            #[serde(rename = "type")]
+            kind: String,
+        }
+        let url = self.api_url(&format!("/contents/{path}"));
+        let res = retry::send_with_retry(
+            || {
+                self.authed(
+                    self.http
+                        .get(&url)
+                        .query(&[("ref", &self.config.target_branch)]),
+                )
+            },
+            "GET",
+        )
+        .await?;
+        if res.status() == StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        res.json::<Entry>()
+            .await
+            .map(|entry| entry.kind == "file")
+            .map_err(|error| EffectsError::Vcs(error.to_string()))
+    }
+
     pub async fn pull_merged_on_target(&self, pr: u64) -> Result<bool, EffectsError> {
         #[derive(Deserialize)]
         struct Pull {

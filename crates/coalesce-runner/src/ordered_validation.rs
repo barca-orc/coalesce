@@ -10,8 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 const MARKER: &str = "COALESCE_TEST_ORDER_V1 ";
-pub(crate) const MISSING_ORDERED_WORKFLOW: &str =
+const LEGACY_MISSING_ORDERED_WORKFLOW: &str =
     "The dependency graph cleared this PR and the active CI provider is missing `ordered_ci_workflow` (see docs/ordered-target-ci.md)";
+pub(crate) const MISSING_ORDERED_WORKFLOW: &str =
+    "The dependency graph cleared this PR and ordered target CI is unavailable. Install coalesce-ordered-target.yml or set ordered_ci_workflow (see docs/ordered-target-ci.md)";
 const MAX_FILES: usize = 128;
 const MAX_BYTES: usize = 16 * 1024;
 
@@ -217,7 +219,10 @@ pub(crate) fn release_due_orders(
         if let Some(held) = latest.get(pr).filter(|held| {
             ordered_workflow_configured
                 && held.retry_at.is_none()
-                && held.reason == MISSING_ORDERED_WORKFLOW
+                && matches!(
+                    held.reason.as_str(),
+                    MISSING_ORDERED_WORKFLOW | LEGACY_MISSING_ORDERED_WORKFLOW
+                )
         }) {
             let previous = journal.iter().find(|line| {
                 line.kind == "order_hold_workflow_retry" && same_head(line, *pr, &held.head)

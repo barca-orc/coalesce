@@ -2,6 +2,8 @@
 //! a webhook receiver.
 
 use clap::{Parser, Subcommand};
+use coalesce_connectors::GitHubConnector;
+use coalesce_effects::EffectsError;
 use coalesce_engine::{Engine, EngineConfig, EngineEvent, PullRequestId};
 use coalesce_parser::WorkspaceRoot;
 use coalesce_runner::parser_registry::default_registry;
@@ -13,6 +15,26 @@ use replay::{format_scoreboard_delta, format_scoreboard_markdown, scoreboard_fro
 use run_loop::{HostObserve, HostRuntime, RunOptions};
 use state_store::{load_host_file, StateStore};
 use std::path::PathBuf;
+
+const ORDERED_TARGET_WORKFLOW: &str = "coalesce-ordered-target.yml";
+
+async fn discover_ordered_workflow(
+    github: &GitHubConnector,
+    workflow_directory: &str,
+    configured: Option<String>,
+) -> Result<Option<String>, EffectsError> {
+    if configured
+        .as_ref()
+        .is_some_and(|name| !name.trim().is_empty())
+    {
+        return Ok(configured);
+    }
+    let path = format!("{workflow_directory}/{ORDERED_TARGET_WORKFLOW}");
+    Ok(github
+        .file_exists_on_target(&path)
+        .await?
+        .then(|| ORDERED_TARGET_WORKFLOW.into()))
+}
 
 #[derive(Parser)]
 #[command(name = "coalesce", about = "Open-source merge queue engine", version)]
@@ -244,16 +266,47 @@ fn main() {
             let mut host_observe = None;
             if let Some(gh_path) = &github_config {
                 let gh_text = std::fs::read_to_string(gh_path).expect("github config");
-                let gh_cfg: coalesce_connectors::GitHubConfig =
+                let mut gh_cfg: coalesce_connectors::GitHubConfig =
                     serde_json::from_str(&gh_text).expect("parse github config");
-                let github =
-                    coalesce_connectors::GitHubConnector::new(gh_cfg.clone()).expect("github");
+                let mut github = GitHubConnector::new(gh_cfg.clone()).expect("github");
                 let depot = depot_config.as_ref().map(|depot_path| {
                     let depot_text = std::fs::read_to_string(depot_path).expect("depot config");
-                    let depot_cfg: coalesce_connectors::DepotConfig =
+                    let mut depot_cfg: coalesce_connectors::DepotConfig =
                         serde_json::from_str(&depot_text).expect("parse depot config");
+                    if write_mode.dispatches_ci() {
+                        depot_cfg.ordered_ci_workflow = rt
+                            .block_on(discover_ordered_workflow(
+                                &github,
+                                ".depot/workflows",
+                                depot_cfg.ordered_ci_workflow.take(),
+                            ))
+                            .unwrap_or_else(|error| {
+                                eprintln!("warning: could not discover ordered target CI: {error}");
+                                None
+                            });
+                    }
                     coalesce_connectors::DepotConnector::new(depot_cfg).expect("depot")
                 });
+                if depot.is_none()
+                    && gh_cfg.ci_workflow.is_some()
+                    && write_mode.dispatches_ci()
+                    && gh_cfg
+                        .ordered_ci_workflow
+                        .as_ref()
+                        .is_none_or(|name| name.trim().is_empty())
+                {
+                    gh_cfg.ordered_ci_workflow = rt
+                        .block_on(discover_ordered_workflow(
+                            &github,
+                            ".github/workflows",
+                            None,
+                        ))
+                        .unwrap_or_else(|error| {
+                            eprintln!("warning: could not discover ordered target CI: {error}");
+                            None
+                        });
+                    github = GitHubConnector::new(gh_cfg.clone()).expect("github");
+                }
                 host_observe = Some(HostObserve::new(github.clone(), depot.clone()));
                 if matches!(
                     write_mode,
@@ -281,7 +334,7 @@ fn main() {
                     .as_ref()
                     .is_some_and(|runtime| !runtime.ci().has_ordered_ci_workflow())
             {
-                eprintln!("warning: ordered_ci_workflow is missing from the active CI provider configuration. Graph-cleared failures may require manual review after one ordinary retry. See docs/ordered-target-ci.md.");
+                eprintln!("warning: ordered target CI is unavailable for the active provider. Install coalesce-ordered-target.yml or set ordered_ci_workflow. Graph-cleared failures may require manual review after one ordinary retry. See docs/ordered-target-ci.md.");
             }
             if budget_secs > 0 {
                 let gh_cfg_path = github_config.clone();
@@ -425,5 +478,53 @@ fn main() {
             ))
             .expect("depot smoke");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use coalesce_connectors::GitHubConfig;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn ordered_target_workflow_is_discovered_on_the_configured_target() {
+        let server = MockServer::start().await;
+        let github = GitHubConnector::new(GitHubConfig {
+            api_base: server.uri(),
+            token: Some("test-token".into()),
+            target_branch: "integration/next".into(),
+            ..GitHubConfig::new("acme", "queue")
+        })
+        .unwrap();
+        for (directory, response, expected) in [
+            (
+                ".github/workflows",
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"type": "file"})),
+                Some(ORDERED_TARGET_WORKFLOW),
+            ),
+            (".depot/workflows", ResponseTemplate::new(404), None),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!(
+                    "/repos/acme/queue/contents/{directory}/{ORDERED_TARGET_WORKFLOW}"
+                )))
+                .and(query_param("ref", "integration/next"))
+                .respond_with(response)
+                .expect(1)
+                .mount(&server)
+                .await;
+            let discovered = discover_ordered_workflow(&github, directory, None)
+                .await
+                .unwrap();
+            assert_eq!(discovered.as_deref(), expected);
+            let explicit =
+                discover_ordered_workflow(&github, directory, Some("custom-order.yml".into()))
+                    .await
+                    .unwrap();
+            assert_eq!(explicit.as_deref(), Some("custom-order.yml"));
+        }
+        server.verify().await;
     }
 }

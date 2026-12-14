@@ -166,6 +166,29 @@ impl GitHubConnector {
             .await
     }
 
+    pub async fn post_flake_comment(
+        &self,
+        pr: PullRequestId,
+        tests: &[String],
+    ) -> Result<(), EffectsError> {
+        let names = tests
+            .iter()
+            .map(|name| {
+                format!(
+                    "`{}`",
+                    name.replace('`', "'").replace(char::is_control, " ")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.client
+            .post_issue_comment(
+                pr.0,
+                &format!("**Merge queue:** CI flagged {names} for flake verification."),
+            )
+            .await
+    }
+
     fn batch_ref_name(&self, batch: BatchId) -> String {
         format!("{}{}", self.config.batch_ref_prefix, batch.0)
     }

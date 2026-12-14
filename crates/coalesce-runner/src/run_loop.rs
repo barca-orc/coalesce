@@ -341,8 +341,12 @@ pub async fn run_tick(
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             let interval = opts.target_recheck_secs.unwrap_or(15 * 60);
-            if (!engine.snapshot().held_until_target_moves.is_empty()
-                || engine.snapshot().target_red_by_run.is_some())
+            if (engine.snapshot().target_red_by_run.is_some()
+                || engine
+                    .snapshot()
+                    .held_until_target_moves
+                    .iter()
+                    .any(|pr| !engine.snapshot().flake_held.contains(pr)))
                 && crate::isolation_evidence::recheck_due(&store.read_journal()?, now, interval)
             {
                 store.append_journal(&JournalLine {
@@ -366,7 +370,19 @@ pub async fn run_tick(
 
     let journal = store.read_journal()?;
     for pending in pending_decisions_from_journal(&journal) {
-        if !decision_still_applies(engine.snapshot(), pending.batch) {
+        if !decision_still_applies(engine.snapshot(), pending.batch)
+            || crate::command_exec::flake_confirmation_tests(&journal, pending.batch).is_some()
+            || pending.decision.reject.iter().any(|pr| {
+                engine
+                    .snapshot()
+                    .awaiting_target_run
+                    .contains(&coalesce_engine::PullRequestId(*pr))
+                    || engine
+                        .snapshot()
+                        .flake_held
+                        .contains(&coalesce_engine::PullRequestId(*pr))
+            })
+        {
             store.append_journal(&JournalLine {
                 kind: "decision_applied".into(),
                 detail: serde_json::json!({
@@ -421,6 +437,13 @@ pub async fn run_tick(
     })?;
 
     for event in &plan.events {
+        if opts.write_mode.dispatches_ci() {
+            if let EngineEvent::BatchCiFailed { batch, .. } = event {
+                if crate::command_exec::flake_retry_pending(&store.read_journal()?, *batch) {
+                    continue;
+                }
+            }
+        }
         let event = if let Some(obs) = observe.as_ref() {
             enrich_batch_ci_failed_from_host(store, event.clone(), host, obs, &engine, opts).await?
         } else {

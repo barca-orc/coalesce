@@ -2,7 +2,7 @@
 //! `analyse` is the one place that calls graph elimination and hand-weighted ranking.
 
 use coalesce_blame::{
-    apply_log_to_blame_ranks, base_fixture_files, blame_by_imports, materialize_batch_tree,
+    apply_log_to_blame_ranks, blame_by_imports, materialize_batch_tree, prepare_fixture_case,
     BatchBlameCase,
 };
 use coalesce_runner::failure_pipeline::run_failure_pipeline_on_case;
@@ -45,7 +45,7 @@ struct Analysis {
 }
 
 fn prepare_case(case_dir: &Path, mut case: BatchBlameCase) -> BatchBlameCase {
-    case.base_fixture_files = base_fixture_files(case_dir);
+    prepare_fixture_case(case_dir, &mut case);
     case.observed.log_excerpt = fs::read_to_string(case_dir.join("log.txt")).unwrap_or_default();
     case.observed.deterministic = Some(true);
     case

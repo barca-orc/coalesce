@@ -1,7 +1,7 @@
-use crate::case::BatchBlameCase;
+use crate::case::{BatchBlameCase, FileChange};
 use crate::failure_paths::file_index_for_case;
 use coalesce_parser::ParseError;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -229,6 +229,147 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), ParseError> {
     Ok(())
 }
 
+/// Fill fixture-only fields: files on the base tree and code lines each PR changed.
+pub fn prepare_fixture_case(case_dir: &Path, case: &mut BatchBlameCase) {
+    case.base_fixture_files = base_fixture_files(case_dir);
+    case.file_changes = file_changes(case_dir, case);
+}
+
+fn code_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"))
+        .collect()
+}
+
+/// Name a code line defines, if any: `X = `, `X: T = `, `def X`, `class X`, `fn X`,
+/// `function X`, `const X`, `let X` (with `export`/`pub`/`async` stripped).
+fn defined_name(line: &str) -> Option<&str> {
+    let mut l = line;
+    for prefix in ["export ", "pub ", "async ", "default "] {
+        l = l.strip_prefix(prefix).unwrap_or(l);
+    }
+    let ident_end = |r: &str| {
+        r.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(r.len())
+    };
+    for kw in [
+        "def ",
+        "class ",
+        "fn ",
+        "function ",
+        "const ",
+        "let ",
+        "var ",
+    ] {
+        if let Some(r) = l.strip_prefix(kw) {
+            let end = ident_end(r);
+            return (end > 0).then(|| &r[..end]);
+        }
+    }
+    let end = ident_end(l);
+    let rest = l[end..].trim_start();
+    let assigns = rest.starts_with('=') && !rest.starts_with("==")
+        || rest.starts_with(':') && rest.contains('=') && !rest.contains("==");
+    (end > 0
+        && l.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && assigns)
+        .then(|| &l[..end])
+}
+
+/// What changed between two versions, as multisets of code lines (moves count zero).
+fn file_change(before: &str, after: &str) -> FileChange {
+    let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
+    for l in code_lines(before) {
+        *counts.entry(l).or_default() += 1;
+    }
+    for l in code_lines(after) {
+        *counts.entry(l).or_default() -= 1;
+    }
+    let mut change = FileChange::default();
+    for (line, n) in counts.into_iter().filter(|(_, n)| *n != 0) {
+        change.code_lines += n.unsigned_abs() as usize;
+        match defined_name(line) {
+            Some(name) => {
+                change.names.insert(name.to_string());
+            }
+            None => change.body_edit = true,
+        }
+    }
+    change
+}
+
+fn git_show(repo: &Path, sha: &str, rel: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .args([
+            "-C",
+            repo.to_str()?,
+            "show",
+            &format!("{sha}:{}", rel.display()),
+        ])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// What each PR changed per file, from `base/` + `prs/<n>/` or from the git commits.
+/// Files whose versions cannot be read are left out (unknown, not unchanged).
+pub fn file_changes(
+    case_dir: &Path,
+    case: &BatchBlameCase,
+) -> BTreeMap<u64, BTreeMap<PathBuf, FileChange>> {
+    let git = match (
+        case.materialize.git_repo.as_deref(),
+        case.materialize.base_sha.as_deref(),
+    ) {
+        (Some(repo), Some(base)) => Some((resolve_git_repo(case_dir, repo), base.to_string())),
+        _ => None,
+    };
+    let mut out = BTreeMap::new();
+    for pr in &case.prs {
+        let key = pr.number.to_string();
+        let mut files = BTreeMap::new();
+        for rel in &pr.changed_files {
+            let versions = match &git {
+                Some((repo, base)) => {
+                    let head = case
+                        .materialize
+                        .pr_commit_sequences
+                        .get(&key)
+                        .and_then(|s| s.last())
+                        .or_else(|| case.materialize.pr_commits.get(&key));
+                    head.map(|head| {
+                        (
+                            git_show(repo, base, rel).unwrap_or_default(),
+                            git_show(repo, head, rel).unwrap_or_default(),
+                        )
+                    })
+                }
+                None => {
+                    let after = case_dir.join("prs").join(&key).join(rel);
+                    after.is_file().then(|| {
+                        (
+                            fs::read_to_string(case_dir.join("base").join(rel)).unwrap_or_default(),
+                            fs::read_to_string(after).unwrap_or_default(),
+                        )
+                    })
+                }
+            };
+            if let Some((before, after)) = versions {
+                files.insert(rel.clone(), file_change(&before, &after));
+            }
+        }
+        if !files.is_empty() {
+            out.insert(pr.number, files);
+        }
+    }
+    out
+}
+
 pub fn base_fixture_files(case_dir: &Path) -> BTreeSet<PathBuf> {
     let base = case_dir.join("base");
     if !base.is_dir() {
@@ -245,4 +386,25 @@ pub fn file_to_pr_map(case: &BatchBlameCase) -> std::collections::BTreeMap<PathB
         }
     }
     map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comment_only_and_moved_lines_count_zero() {
+        assert_eq!(
+            file_change("A = 1\nB = 2\n", "# note\nB = 2\nA = 1\n"),
+            FileChange::default()
+        );
+        let c = file_change("A = 1\n", "A = 2\nMAX_NET = 10_000\n");
+        assert_eq!(c.code_lines, 3);
+        assert_eq!(
+            c.names,
+            ["A", "MAX_NET"].iter().map(|s| s.to_string()).collect()
+        );
+        assert!(!c.body_edit);
+        assert!(file_change("def f():\n    return 1\n", "def f():\n    return 2\n").body_edit);
+    }
 }

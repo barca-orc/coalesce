@@ -528,6 +528,7 @@ mod tests {
             observed,
             materialize: Default::default(),
             base_fixture_files: Default::default(),
+            file_changes: Default::default(),
         }
     }
 
@@ -576,6 +577,7 @@ mod tests {
             },
             materialize: Default::default(),
             base_fixture_files: Default::default(),
+            file_changes: Default::default(),
         };
         let blamed: Vec<BlameResult> = batch_failed
             .iter()
@@ -659,6 +661,7 @@ mod tests {
             },
             materialize: Default::default(),
             base_fixture_files: Default::default(),
+            file_changes: Default::default(),
         };
         let blamed = vec![BlameResult {
             failure: "tests/a.py::test_x".into(),
@@ -710,6 +713,7 @@ mod tests {
             },
             materialize: Default::default(),
             base_fixture_files: Default::default(),
+            file_changes: Default::default(),
         };
         let d = strip_order_dependent_target_rejects(
             &case,
@@ -736,6 +740,7 @@ mod tests {
             },
             materialize: Default::default(),
             base_fixture_files: Default::default(),
+            file_changes: Default::default(),
         };
         let blamed = vec![BlameResult {
             failure: "tests/a.py::test_x".into(),

@@ -1,6 +1,7 @@
 //! Graph elimination and suspect ranking (probe order only; not sufficient to reject alone).
 
-use crate::case::{BatchBlameCase, PullRequestMeta};
+use crate::case::{BatchBlameCase, FileChange, PullRequestMeta};
+use crate::log_blame::{called_names, defines};
 use crate::path_literals::DiskReads;
 use crate::test_id::pytest_node_ids_match;
 use coalesce_parser::failure_entry_file;
@@ -16,6 +17,10 @@ const W_LOG_PATH_OWNER: f64 = 35.0;
 const W_UNMODELED_CHANGE: f64 = 6.0;
 const W_UNPARSEABLE_FILE: f64 = 45.0;
 const W_HUB_INBOUND: f64 = 4.0;
+const W_REACHABLE_LINE: f64 = 2.0;
+/// A changed file defines a function an error line calls, and the change can affect it.
+const W_CALLED_SYMBOL: f64 = 30.0;
+const MAX_COUNTED_LINES: usize = 10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrRankDetail {
@@ -25,6 +30,8 @@ pub struct PrRankDetail {
 }
 
 pub struct EliminationRankInput<'a> {
+    /// The batch tree.
+    pub workspace: &'a Path,
     pub case: &'a BatchBlameCase,
     pub failure: &'a FailureReference,
     pub failure_raw: &'a str,
@@ -33,6 +40,8 @@ pub struct EliminationRankInput<'a> {
     /// What reachable sources read from disk by path literal or glob.
     pub disk_reads: &'a DiskReads,
     pub log_path_prs: &'a [u64],
+    /// Innermost-frame and missing-module owners from the log, with weights.
+    pub log_strong: &'a BTreeMap<u64, f64>,
 }
 
 /// PRs the graph cannot rule out, ordered by descending score.
@@ -40,6 +49,23 @@ pub fn rank_suspects_after_elimination(
     input: &EliminationRankInput<'_>,
 ) -> (Vec<u64>, Vec<u64>, Vec<PrRankDetail>) {
     let entry = failure_entry_file(input.failure).map(|p| p.to_path_buf());
+    let reach_text: Vec<(PathBuf, String)> = input
+        .reachable_files
+        .iter()
+        .filter_map(|f| {
+            std::fs::read_to_string(input.workspace.join(f))
+                .ok()
+                .map(|t| (f.clone(), t))
+        })
+        .collect();
+    let called: BTreeSet<String> = input
+        .case
+        .observed
+        .log_excerpt
+        .lines()
+        .filter(|l| l.starts_with("E "))
+        .flat_map(|l| called_names(l).into_iter().map(str::to_string))
+        .collect();
     let mut eliminated = Vec::new();
     let mut scores: HashMap<u64, (f64, Vec<String>)> = HashMap::new();
 
@@ -51,7 +77,7 @@ pub fn rank_suspects_after_elimination(
             eliminated.push(pr);
             continue;
         }
-        let (score, reasons) = score_pr(meta, input, entry.as_deref());
+        let (score, reasons) = score_pr(meta, input, entry.as_deref(), &reach_text, &called);
         scores.insert(pr, (score, reasons));
     }
 
@@ -204,22 +230,101 @@ pub fn is_unmodeled_change_path(path: &Path) -> bool {
         || name.ends_with(".json") && path.starts_with("tests/")
 }
 
+fn has_word(text: &str, word: &str) -> usize {
+    text.match_indices(word)
+        .filter(|(i, _)| {
+            let before = text[..*i].chars().next_back();
+            let after = text[i + word.len()..].chars().next();
+            let ident = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            !ident(before) && !ident(after)
+        })
+        .count()
+}
+
+/// `Some(false)` when the change cannot affect the failing test's code: no code lines, or it
+/// only defines names that nothing reachable uses. `None` when the change is not known.
+fn change_is_effective(
+    change: Option<&FileChange>,
+    file: &Path,
+    reach_text: &[(PathBuf, String)],
+) -> Option<bool> {
+    let change = change?;
+    if change.code_lines == 0 {
+        return Some(false);
+    }
+    if change.body_edit || change.names.is_empty() {
+        return Some(true);
+    }
+    let used = |name: &String| {
+        reach_text.iter().any(|(f, text)| {
+            let n = has_word(text, name);
+            if f == file {
+                n >= 2
+            } else {
+                n >= 1
+            }
+        })
+    };
+    Some(change.names.iter().any(used))
+}
+
 fn score_pr(
     meta: &PullRequestMeta,
     input: &EliminationRankInput<'_>,
     entry: Option<&Path>,
+    reach_text: &[(PathBuf, String)],
+    called: &BTreeSet<String>,
 ) -> (f64, Vec<String>) {
     let mut score = 0.0;
     let mut reasons = Vec::new();
     let mut reachable_hits = 0u32;
+    let changes = input.case.file_changes.get(&meta.number);
+    let mut symbol_credited = false;
     for file in &meta.changed_files {
+        let change = changes.and_then(|m| m.get(file));
+        let effective = change_is_effective(change, file, reach_text);
         if input.reachable_files.contains(file) {
-            reachable_hits += 1;
-            score += W_REACHABLE_FILE;
+            match (effective, change) {
+                (Some(false), _) => reasons.push(format!(
+                    "{} changes nothing reachable code uses",
+                    file.display()
+                )),
+                (_, Some(c)) => {
+                    reachable_hits += 1;
+                    let bonus = W_REACHABLE_LINE * c.code_lines.min(MAX_COUNTED_LINES) as f64;
+                    score += W_REACHABLE_FILE + bonus;
+                    reasons.push(format!(
+                        "{} code line(s) changed in reachable {} (+{bonus:.0})",
+                        c.code_lines,
+                        file.display()
+                    ));
+                }
+                (_, None) => {
+                    reachable_hits += 1;
+                    score += W_REACHABLE_FILE;
+                }
+            }
+        }
+        if !symbol_credited && effective != Some(false) && !called.is_empty() {
+            let source = std::fs::read_to_string(input.workspace.join(file)).unwrap_or_default();
+            if let Some(name) = called.iter().find(|n| defines(&source, n)) {
+                symbol_credited = true;
+                score += W_CALLED_SYMBOL;
+                reasons.push(format!(
+                    "defines {name}(), which the error line calls (+30)"
+                ));
+            }
         }
         if is_unmodeled_change_path(file) {
             score += W_UNMODELED_CHANGE;
             reasons.push(format!("unmodeled change: {}", file.display()));
+        }
+        if entry.is_some_and(|e| file != e) && is_test_file(file) && shares_a_module(input, file) {
+            score += W_REACHABLE_FILE;
+            reasons.push(format!(
+                "test {} shares a module with the failing test",
+                file.display()
+            ));
         }
         if input.graph.unparseable.contains(file) {
             score += W_UNPARSEABLE_FILE;
@@ -247,6 +352,10 @@ fn score_pr(
     if input.log_path_prs.contains(&meta.number) {
         score += W_LOG_PATH_OWNER;
         reasons.push("log names a path owned by this PR".into());
+    }
+    if let Some(w) = input.log_strong.get(&meta.number) {
+        score += w;
+        reasons.push(format!("log points at this PR directly (+{w:.0})"));
     }
     if let Some(entry) = entry {
         if let Some(dist) = shortest_path_len(&input.graph.edges, entry, meta) {

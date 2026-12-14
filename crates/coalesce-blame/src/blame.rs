@@ -1,7 +1,7 @@
 use crate::case::BatchBlameCase;
 use crate::failure_paths::file_index_for_case;
 use crate::graph_rank::{rank_suspects_after_elimination, EliminationRankInput, PrRankDetail};
-use crate::log_blame::log_implicated_prs;
+use crate::log_blame::{log_implicated_prs, log_strong_prs};
 use crate::path_literals::{disk_reads_named_in, DiskReads};
 use coalesce_parser::failure_entry_file;
 use coalesce_parser::parse_failure_reference;
@@ -37,6 +37,7 @@ pub fn blame_by_imports(
     } else {
         log_implicated_prs(&case.observed.log_excerpt, case)
     };
+    let log_strong = log_strong_prs(&case.observed.log_excerpt, case);
     let mut results = Vec::new();
     for raw in &case.observed.batch_failed {
         let reference = parse_failure_reference(raw);
@@ -49,6 +50,7 @@ pub fn blame_by_imports(
             raw,
             &file_index,
             &log_prs,
+            &log_strong,
         )?);
     }
     Ok(results)
@@ -81,6 +83,7 @@ fn refresh_blame_ranks_from_log(
     }
     let file_index = file_index_for_case(workspace);
     let log_prs = log_implicated_prs(log_text, case);
+    let log_strong = log_strong_prs(log_text, case);
     for row in blamed {
         let reference = parse_failure_reference(&row.failure);
         let entry = failure_entry_file(&reference);
@@ -89,6 +92,7 @@ fn refresh_blame_ranks_from_log(
         };
         let (reach, disk) = reach_and_disk_reads(workspace, graph, entry, &file_index);
         let input = EliminationRankInput {
+            workspace,
             case,
             failure: &reference,
             failure_raw: &row.failure,
@@ -96,6 +100,7 @@ fn refresh_blame_ranks_from_log(
             reachable_files: &reach,
             disk_reads: &disk,
             log_path_prs: &log_prs,
+            log_strong: &log_strong,
         };
         let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);
         row.implicated_prs = suspects;
@@ -114,11 +119,13 @@ fn blame_row_for_failure(
     failure_raw: &str,
     file_index: &std::collections::BTreeMap<std::path::PathBuf, ()>,
     log_path_prs: &[u64],
+    log_strong: &std::collections::BTreeMap<u64, f64>,
 ) -> Result<BlameResult, coalesce_parser::ParseError> {
     let Some(entry) = failure_entry_file(reference) else {
         if reference.kind == FailureKind::Shard {
             let reachable = BTreeSet::new();
             let input = EliminationRankInput {
+                workspace,
                 case,
                 failure: reference,
                 failure_raw,
@@ -126,6 +133,7 @@ fn blame_row_for_failure(
                 reachable_files: &reachable,
                 disk_reads: &DiskReads::default(),
                 log_path_prs,
+                log_strong,
             };
             let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);
             return Ok(BlameResult {
@@ -145,6 +153,7 @@ fn blame_row_for_failure(
     let _ = language;
     let (reachable, disk) = reach_and_disk_reads(workspace, graph, entry, file_index);
     let input = EliminationRankInput {
+        workspace,
         case,
         failure: reference,
         failure_raw,
@@ -152,6 +161,7 @@ fn blame_row_for_failure(
         reachable_files: &reachable,
         disk_reads: &disk,
         log_path_prs,
+        log_strong,
     };
     let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);
     Ok(BlameResult {
@@ -266,6 +276,7 @@ mod tests {
             },
             materialize: Default::default(),
             base_fixture_files: Default::default(),
+            file_changes: Default::default(),
         };
         let blamed = blame_by_imports(root, &case).expect("blame");
         assert!(blamed[0].implicated_prs.contains(&96));

@@ -5,8 +5,8 @@ use crate::failure_pipeline::{
 };
 use crate::run_accounting::{account_runs, RunAccounting, RunAccountingInput};
 use coalesce_blame::{
-    base_fixture_files, expected_halving_runs, expected_isolation_runs, materialize_batch_tree,
-    merge_job_observations, merge_solo_from_job_records, normalize_failure_ids, BatchBlameAnswer,
+    expected_halving_runs, expected_isolation_runs, materialize_batch_tree, merge_job_observations,
+    merge_solo_from_job_records, normalize_failure_ids, prepare_fixture_case, BatchBlameAnswer,
     BatchBlameCase, JobObservationFile, TargetResult,
 };
 use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
@@ -460,7 +460,7 @@ pub fn replay_failure_case(
 ) -> Result<FailureReplayCaseRow, FailureReplayError> {
     let case_json = fs::read_to_string(case_dir.join("case.json"))?;
     let mut case: BatchBlameCase = serde_json::from_str(&case_json)?;
-    case.base_fixture_files = base_fixture_files(case_dir);
+    prepare_fixture_case(case_dir, &mut case);
     overlay_production_observation(case_dir, &mut case)?;
     let use_overlay = case_dir.join("observed_depot.json").is_file()
         || case_dir.join("log.txt").is_file()

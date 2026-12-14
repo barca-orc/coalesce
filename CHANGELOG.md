@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.77 (2026-12-14)
+
+- **Queue:** hold the batches waiting for an inconclusive target check, freeing CI capacity for unrelated PRs.
+
 ## 0.0.76 (2026-12-14)
 
 - **CI:** rediscover ordered target CI without a runner restart and explain when batch CI omitted its test-order record.

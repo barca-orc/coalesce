@@ -1842,7 +1842,12 @@ async fn apply_tip_poll(
         let passed = match poll {
             TipPoll::Pending | TipPoll::Complete(CiStatus::Transient { .. }) => return Ok(vec![]),
             TipPoll::Complete(CiStatus::Passed) => Some(true),
-            TipPoll::Complete(CiStatus::Failed { .. }) => Some(false),
+            TipPoll::Complete(CiStatus::Failed { .. }) => ci
+                .fetch_run_log(&CiRunId(pending.run.clone()))
+                .await
+                .ok()
+                .filter(|log| !named_batch_tests(&log.text).is_empty())
+                .map(|_| false),
             TipPoll::Expired | TipPoll::Complete(CiStatus::Cancelled { .. }) => None,
         };
         return finish_target_health(store, &Revision(pending.revision.clone()), passed);
@@ -3242,16 +3247,30 @@ mod tests {
             ("target-0", "failed"),
             ("target-1", "finished"),
         ] {
+            let response = if run == "target-0" {
+                serde_json::json!({
+                    "status": status, "workflows": [{"jobs": [{"jobId": "failed-job", "status": "failed"}]}],
+                })
+            } else {
+                serde_json::json!({"status": status})
+            };
             Mock::given(method("POST"))
                 .and(path("/depot.ci.v1.CIService/GetRunStatus"))
                 .and(body_json(serde_json::json!({"runId": run})))
-                .respond_with(
-                    ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": status})),
-                )
-                .expect(1)
+                .respond_with(ResponseTemplate::new(200).set_body_json(response))
+                .expect(if run == "target-0" { 2 } else { 1 })
                 .mount(&server)
                 .await;
         }
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/GetJobAttemptLogs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "lines": [{"body": "FAILED tests/test_example.py::test_failure - AssertionError"}],
+                "hasMore": false,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
 
         let tip = Revision("tip".into());
         let mut engine = Engine::new(EngineConfig {
@@ -3343,6 +3362,12 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_target_health_holds_only_the_failed_shared_batch() {
+        for status in ["cancelled", "failed"] {
+            assert_unknown_target_health_holds_only_the_failed_shared_batch(status).await;
+        }
+    }
+
+    async fn assert_unknown_target_health_holds_only_the_failed_shared_batch(status: &str) {
         let server = MockServer::start().await;
         let mut config =
             coalesce_connectors::DepotConfig::new("proj", "acme", "queue").with_token("test-token");
@@ -3358,9 +3383,9 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/depot.ci.v1.CIService/GetRunStatus"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "status": "cancelled"
+                "status": status
             })))
-            .expect(1)
+            .expect(if status == "failed" { 2 } else { 1 })
             .mount(&server)
             .await;
 

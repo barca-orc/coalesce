@@ -322,10 +322,31 @@ impl Engine {
                 cycles,
                 updated_dependencies,
             } => {
+                let changed = !updated_dependencies.is_empty();
                 for (pr, dependencies) in updated_dependencies {
-                    self.invalidate_batches_referencing_pr(pr);
                     if let Some(item) = self.inner.queue.iter_mut().find(|item| item.pr == pr) {
                         item.depends_on = dependencies;
+                    }
+                }
+                if changed {
+                    let stale: Vec<_> = self
+                        .inner
+                        .batches
+                        .iter()
+                        .filter(|row| {
+                            matches!(
+                                row.status,
+                                BatchStatus::Forming | BatchStatus::Passed { .. }
+                            )
+                        })
+                        .filter(|row| !self.batch_dependencies_satisfied(row.id))
+                        .map(|row| row.id)
+                        .collect();
+                    for batch in stale {
+                        self.abort_batch_stale(
+                            batch,
+                            "updated dependencies were absent from the batch",
+                        )?;
                     }
                 }
                 self.update_dependency_cycles(cycles, &mut commands);
@@ -1476,6 +1497,14 @@ impl Engine {
         {
             return Ok(());
         }
+        if !self.batch_dependencies_satisfied(batch) {
+            self.abort_batch_stale(
+                batch,
+                "updated dependencies were absent from the tested tree",
+            )?;
+            self.refresh_dependency_status();
+            return Ok(());
+        }
         if self.inner.confirming_isolated_failures.remove(&batch)
             && self
                 .inner
@@ -2072,6 +2101,14 @@ impl Engine {
             return Ok(());
         }
 
+        if !self.batch_dependencies_satisfied(batch) {
+            self.abort_batch_stale(
+                batch,
+                "updated dependencies were absent from the tested tree",
+            )?;
+            self.refresh_dependency_status();
+            return Ok(());
+        }
         if self.batch_merge_stack_has_evicted(batch) {
             self.abort_batch_stale(
                 batch,
@@ -2913,6 +2950,19 @@ impl Engine {
             .filter(|q| in_batch.contains(&q.pr) && !self.pr_is_terminal(q.pr))
             .map(|q| q.pr)
             .collect()
+    }
+
+    fn batch_dependencies_satisfied(&self, batch: BatchId) -> bool {
+        let stack = self.batch_merge_stack(batch);
+        stack.iter().enumerate().all(|(index, pr)| {
+            self.inner
+                .queue
+                .iter()
+                .find(|item| item.pr == *pr)
+                .is_some_and(|item| {
+                    stack_dependencies_satisfied(item, &stack[..index], &self.inner.queue)
+                })
+        })
     }
 
     fn batch_references_pr(batch: &Batch, pr: PullRequestId) -> bool {
@@ -4445,6 +4495,47 @@ mod tests {
         );
         assert!(commands.is_empty(), "validation already owns the PR");
         assert!(engine.inner.bisect_segments.is_empty());
+    }
+
+    #[test]
+    fn dependency_edits_keep_ci_running_until_the_result_can_be_validated() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
+        let pr = PullRequestId(5);
+        enqueue_two_parallel(pr.0, &mut engine);
+        let batch = engine.snapshot().batches[0].id;
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch,
+                revision: Revision("tested-tree".into()),
+            })
+            .unwrap();
+        for dependency in [50, 51, 50] {
+            let step = engine
+                .step(EngineEvent::HostDependencyCycles {
+                    cycles: vec![],
+                    updated_dependencies: vec![(pr, vec![PullRequestId(dependency)])],
+                })
+                .unwrap();
+            assert!(matches!(
+                engine.snapshot().batches[0].status,
+                BatchStatus::Testing { .. }
+            ));
+            assert!(!step.commands.iter().any(|command| matches!(command,
+                EngineCommand::StartBatch { pull_requests, .. } if pull_requests.contains(&pr)
+            )));
+        }
+        let step = engine.step(EngineEvent::BatchCiPassed { batch }).unwrap();
+        assert!(!step
+            .commands
+            .iter()
+            .any(|command| matches!(command, EngineCommand::LandTestedRevision { .. })));
+        assert!(matches!(
+            engine.snapshot().batches[0].status,
+            BatchStatus::Failed { .. }
+        ));
     }
 
     #[test]

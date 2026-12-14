@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.65 (2026-12-14)
+
+- **Queue:** confirm consecutive failures with one more isolated CI run before checking the target for rejection evidence. A passing confirmation holds the PR without rejection.
+
 ## 0.0.64 (2026-12-14)
 
 - **Queue:** retry cancelled isolated CI once. When a rerun cannot confirm a named test failure, explain the hold and include matching failed job names when available.

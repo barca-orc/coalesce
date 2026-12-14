@@ -459,6 +459,9 @@ pub(crate) fn flake_confirmation_tests(
     let line = lines.iter().rev().find(|line| {
         line.kind == "flake_target_confirmation_required"
             && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+            && line.detail["solo_failures"]
+                .as_u64()
+                .is_some_and(|count| count >= 3)
     })?;
     let tests: Vec<_> = line.detail["tests"]
         .as_array()?
@@ -938,7 +941,7 @@ async fn dispatch_run_ci(
             }
             let solo = isolated_pr(engine, batch);
             let retry_allowed = solo.is_some() || (opts.flake_redispatch && !recurring);
-            let Some((mut observed, log_text, active_run)) = maybe_redispatch_for_flake(
+            let Some((mut observed, mut log_text, mut active_run)) = maybe_redispatch_for_flake(
                 store,
                 ci,
                 batch,
@@ -1051,9 +1054,53 @@ async fn dispatch_run_ci(
                             .into(),
                     }]);
                 }
-                observed.batch_failed.clone_from(&repeated);
+                // A test can flake on consecutive runs. Confirm once more before asking the
+                // target to distinguish an isolated break from an intermittent test.
+                let Some((confirmation, confirmation_log, confirmation_run)) =
+                    maybe_redispatch_for_flake(
+                        store,
+                        ci,
+                        batch,
+                        revision.clone(),
+                        true,
+                        2,
+                        run.clone(),
+                        observed,
+                        log_text,
+                    )
+                    .await?
+                else {
+                    return Ok(vec![]);
+                };
+                let confirmed = if confirmation_run == run
+                    || confirmation_run == active_run
+                    || confirmation.deterministic == Some(false)
+                {
+                    vec![]
+                } else {
+                    repeated_test_failures(&repeated, &named_batch_tests(&confirmation_log))
+                };
+                if confirmed.is_empty() {
+                    if confirmation.deterministic == Some(false) {
+                        store.append_journal(&JournalLine {
+                            kind: "flake_rerun_passed".into(),
+                            detail: serde_json::json!({ "batch": batch.0, "run": active_run.0, "heads": heads, "tests": repeated }),
+                        }).map_err(|e| EffectsError::Ci(e.to_string()))?;
+                    }
+                    comment_on_flake(store, github, opts, pr, &repeated, &journal).await?;
+                    return Ok(vec![EngineEvent::BatchFlakeHeld {
+                        batch,
+                        reason:
+                            "a third isolated run did not reproduce the same named test failure"
+                                .into(),
+                    }]);
+                }
+                observed = confirmation;
+                log_text = confirmation_log;
+                active_run = confirmation_run;
+                observed.batch_failed.clone_from(&confirmed);
                 if let Some(files) = order_receipt(&log_text, &revision)
-                    .and_then(|files| order_prefix(files, &repeated))
+                    .and_then(|files| order_prefix(files, &confirmed))
                 {
                     store
                         .append_journal(&JournalLine {
@@ -1065,7 +1112,7 @@ async fn dispatch_run_ci(
                 store
                     .append_journal(&JournalLine {
                         kind: "flake_target_confirmation_required".into(),
-                        detail: serde_json::json!({ "batch": batch.0, "tests": repeated }),
+                        detail: serde_json::json!({ "batch": batch.0, "tests": confirmed, "solo_failures": 3 }),
                     })
                     .map_err(|e| EffectsError::Ci(e.to_string()))?;
             }
@@ -2462,7 +2509,7 @@ mod tests {
         assert!(repeated_test_failures(&file_only, &file_only).is_empty());
         let journal = [JournalLine {
             kind: "flake_target_confirmation_required".into(),
-            detail: serde_json::json!({"batch": 1, "tests": file_only}),
+            detail: serde_json::json!({"batch": 1, "tests": file_only, "solo_failures": 3}),
         }];
         assert!(flake_confirmation_tests(&journal, BatchId(1)).is_none());
     }
@@ -2489,15 +2536,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_named_flake_can_land_after_two_passing_reruns() {
-        check_named_flake_confirmation("finished").await;
+        check_named_flake_confirmation("finished", "finished").await;
     }
 
     #[tokio::test]
     async fn a_repeated_flake_holds_the_pr_and_its_stack() {
-        check_named_flake_confirmation("failed").await;
+        check_named_flake_confirmation("finished", "failed").await;
     }
 
-    async fn check_named_flake_confirmation(final_status: &str) {
+    #[tokio::test]
+    async fn two_consecutive_flakes_do_not_authorize_rejection() {
+        check_named_flake_confirmation("failed", "finished").await;
+    }
+
+    #[tokio::test]
+    async fn three_identical_isolated_failures_start_target_validation() {
+        check_named_flake_confirmation("failed", "failed").await;
+    }
+
+    async fn check_named_flake_confirmation(first_retry_status: &str, final_status: &str) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use wiremock::matchers::body_json;
         let server = MockServer::start().await;
@@ -2547,7 +2604,7 @@ mod tests {
             .expect(2)
             .mount(&server)
             .await;
-        for (id, status) in [("retry-0", "finished"), ("retry-1", final_status)] {
+        for (id, status) in [("retry-0", first_retry_status), ("retry-1", final_status)] {
             Mock::given(method("POST"))
                 .and(path("/depot.ci.v1.CIService/GetRunStatus"))
                 .and(body_json(serde_json::json!({"runId": id})))
@@ -2558,15 +2615,17 @@ mod tests {
                 .mount(&server)
                 .await;
         }
+        let repeated_break = first_retry_status == "failed" && final_status == "failed";
         Mock::given(method("POST"))
             .and(path("/repos/acme/queue/issues/1/comments"))
             .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
-            .expect(1)
+            .expect(u64::from(!repeated_break))
             .mount(&server)
             .await;
 
         let mut engine = Engine::new(EngineConfig {
             max_batch_size: 1,
+            solo_unknown_tip_validation: true,
             ..EngineConfig::default()
         });
         let pr = PullRequestId(1);
@@ -2612,12 +2671,27 @@ mod tests {
             .unwrap();
         assert_eq!(events.len(), 1);
         let step = engine.step(events.into_iter().next().unwrap()).unwrap();
+        if repeated_break {
+            assert!(step
+                .commands
+                .iter()
+                .any(|command| matches!(command, EngineCommand::RunTipChecks { .. })));
+            assert_eq!(
+                flake_confirmation_tests(&store.read_journal().unwrap(), batch),
+                Some(vec!["tests/test_linked.py::test_owned".into()])
+            );
+            server.verify().await;
+            return;
+        }
         let lands = step
             .commands
             .iter()
             .any(|command| matches!(command, EngineCommand::LandTestedRevision { .. }));
-        assert_eq!(lands, final_status == "finished");
-        if final_status == "failed" {
+        assert_eq!(
+            lands,
+            first_retry_status == "finished" && final_status == "finished"
+        );
+        if first_retry_status == "failed" || final_status == "failed" {
             assert!(step.snapshot.flake_held.contains(&pr));
             for (number, depends_on) in [(2, vec![pr]), (3, vec![])] {
                 engine
@@ -2698,7 +2772,7 @@ mod tests {
         let tip = Revision("tip".into());
         store.append_journal(&JournalLine {
             kind: "flake_target_confirmation_required".into(),
-            detail: serde_json::json!({"batch": batch.0, "tests": ["tests/example.py::test_a"]}),
+            detail: serde_json::json!({"batch": batch.0, "tests": ["tests/example.py::test_a"], "solo_failures": 3}),
         }).unwrap();
         for _ in 0..2 {
             assert_eq!(
@@ -3109,7 +3183,7 @@ mod tests {
                 ),
                 (
                     "flake_target_confirmation_required",
-                    serde_json::json!({"batch": batch.0, "tests": [test]}),
+                    serde_json::json!({"batch": batch.0, "tests": [test], "solo_failures": 3}),
                 ),
                 (
                     "graph_suspect_rank",

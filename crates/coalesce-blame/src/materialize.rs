@@ -263,19 +263,48 @@ fn target_tree_files(case_dir: &Path, case: &BatchBlameCase) -> BTreeSet<PathBuf
         .collect()
 }
 
-/// A failing test whose file is not on the target tree cannot have a target result: the
-/// batch adds it. Record it as absent rather than passed.
+fn is_test_file_name(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let code = matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("py" | "ts" | "tsx" | "mts" | "js" | "mjs" | "rs")
+    );
+    code && (name.starts_with("test_")
+        || name.ends_with("_test.py")
+        || name.contains(".test.")
+        || name.contains(".spec."))
+}
+
+/// A failing test the batch adds cannot have a target result. It is absent only when its
+/// name is a test file, no file on the target ends with that path (pytest may print it
+/// below a project folder), and a PR in the batch adds a file that does. A job name such as
+/// `unit (shard 1/4)` is never a test file.
 fn mark_tests_absent_on_target(case_dir: &Path, case: &mut BatchBlameCase) {
     let tree = target_tree_files(case_dir, case);
     if tree.is_empty() {
         return;
     }
+    let added: Vec<&PathBuf> = case
+        .prs
+        .iter()
+        .flat_map(|pr| pr.changed_files.iter())
+        .filter(|f| !tree.contains(*f))
+        .collect();
     for failed in case.observed.batch_failed.clone() {
         let reference = coalesce_parser::parse_failure_reference(&failed);
         let Some(file) = coalesce_parser::failure_entry_file(&reference) else {
             continue;
         };
-        if !tree.contains(file) && !case.observed.target_absent.contains(&failed) {
+        let on_target = tree.iter().any(|t| t.ends_with(file));
+        let batch_adds = added.iter().any(|a| a.ends_with(file));
+        if is_test_file_name(file)
+            && !on_target
+            && batch_adds
+            && !case.observed.target_absent.contains(&failed)
+        {
             case.observed.target_absent.push(failed);
         }
     }
@@ -437,6 +466,58 @@ pub fn file_to_pr_map(case: &BatchBlameCase) -> std::collections::BTreeMap<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::case::{ObservedFailures, PullRequestMeta};
+
+    fn case_with(failed: &str, pr_files: &[&str]) -> BatchBlameCase {
+        BatchBlameCase {
+            id: "t".into(),
+            language: "python".into(),
+            summary: String::new(),
+            arming_order: vec![1],
+            prs: vec![PullRequestMeta {
+                number: 1,
+                title: String::new(),
+                changed_files: pr_files.iter().map(PathBuf::from).collect(),
+            }],
+            observed: ObservedFailures {
+                batch_failed: vec![failed.into()],
+                ..Default::default()
+            },
+            materialize: Default::default(),
+            base_fixture_files: [
+                "app/tests/test_x.py",
+                "app/src/x.py",
+                ".github/workflows/ci.yml",
+            ]
+            .iter()
+            .map(PathBuf::from)
+            .collect(),
+            file_changes: Default::default(),
+        }
+    }
+
+    #[test]
+    fn absent_only_for_a_test_file_the_batch_adds() {
+        let dir = Path::new("/nonexistent");
+        let mut job = case_with("unit (shard 1/4)", &[".github/workflows/ci.yml"]);
+        mark_tests_absent_on_target(dir, &mut job);
+        assert!(
+            job.observed.target_absent.is_empty(),
+            "a job name is not a test"
+        );
+        let mut below = case_with("tests/test_x.py::test_a", &["app/src/x.py"]);
+        mark_tests_absent_on_target(dir, &mut below);
+        assert!(
+            below.observed.target_absent.is_empty(),
+            "on the target below a folder"
+        );
+        let mut added = case_with("tests/test_new.py::test_a", &["app/tests/test_new.py"]);
+        mark_tests_absent_on_target(dir, &mut added);
+        assert_eq!(
+            added.observed.target_absent,
+            vec!["tests/test_new.py::test_a"]
+        );
+    }
 
     #[test]
     fn comment_only_and_moved_lines_count_zero() {

@@ -120,6 +120,9 @@ pub struct RunOptions<'a> {
     pub failure_workspace: Option<&'a Path>,
     /// Re-dispatch batch CI once on failure; pass on retry ⇒ flake (checklist B8).
     pub flake_redispatch: bool,
+    /// How long to keep reading an unfinished target run before its result counts as
+    /// unknown (evict nobody). `None`: 30 minutes.
+    pub target_run_limit_secs: Option<u64>,
 }
 
 impl<'a> RunOptions<'a> {
@@ -291,6 +294,32 @@ pub async fn run_tick(
         formation_step.commands,
     )
     .await?;
+
+    if let Some(rt) = runtime {
+        if opts.write_mode.dispatches_ci() {
+            let events = crate::command_exec::resume_pending_tip_runs(
+                store,
+                &rt.github,
+                &rt.ci(),
+                &engine,
+                opts,
+            )
+            .await?;
+            for event in events {
+                let step = engine.step(event)?;
+                command_count += drain_after_step(
+                    &mut engine,
+                    store,
+                    host,
+                    opts,
+                    runtime,
+                    observe,
+                    step.commands,
+                )
+                .await?;
+            }
+        }
+    }
 
     let journal = store.read_journal()?;
     for pending in pending_decisions_from_journal(&journal) {

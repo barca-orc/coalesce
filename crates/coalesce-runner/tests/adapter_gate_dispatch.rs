@@ -51,6 +51,7 @@ async fn start_batch_deferred_until_merge_ack() {
         failure_fixture: None,
         failure_workspace: None,
         flake_redispatch: true,
+        target_run_limit_secs: None,
     };
     let n = drain_memory_command_queue(&mut engine, &store, &memory, &opts, vec![blocked.clone()])
         .await

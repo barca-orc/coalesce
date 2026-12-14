@@ -63,6 +63,10 @@ enum Commands {
         shadow_simulate: bool,
         #[arg(long, default_value_t = true)]
         flake_redispatch: bool,
+        /// Seconds to keep reading an unfinished target run before its result counts as
+        /// unknown (nobody is evicted). Default: 1800.
+        #[arg(long, value_name = "SECONDS")]
+        target_run_limit_secs: Option<u64>,
         /// Wall-clock budget; `0` runs a single tick (default).
         #[arg(long, default_value_t = 0)]
         budget_secs: u64,
@@ -196,6 +200,7 @@ fn main() {
             shadow,
             shadow_simulate,
             flake_redispatch,
+            target_run_limit_secs,
             budget_secs,
             poll_interval_secs,
         } => {
@@ -262,6 +267,7 @@ fn main() {
                 failure_fixture: failure_fixture.as_deref(),
                 failure_workspace: failure_workspace.as_deref(),
                 flake_redispatch: write_mode == RunWriteMode::Live && flake_redispatch,
+                target_run_limit_secs,
             };
             if budget_secs > 0 {
                 let gh_cfg_path = github_config.clone();

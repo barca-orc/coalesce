@@ -57,6 +57,7 @@ fn decision_from_journal_applies_on_following_tick() {
                 failure_fixture: None,
                 failure_workspace: None,
                 flake_redispatch: true,
+                target_run_limit_secs: None,
             },
             None,
             None,

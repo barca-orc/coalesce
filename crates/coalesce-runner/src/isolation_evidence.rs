@@ -199,6 +199,55 @@ pub fn deferred_failed_batches(lines: &[JournalLine]) -> Vec<(BatchId, ObservedC
         .collect()
 }
 
+/// A target run that started and has no result in the journal yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingTipRun {
+    pub batch: u32,
+    pub run: String,
+    pub revision: String,
+    pub started_at: u64,
+}
+
+/// The latest started target run per batch with no `tip_validation_complete` or
+/// `tip_validation_unknown` after it.
+pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
+    let mut open: BTreeMap<u64, PendingTipRun> = BTreeMap::new();
+    for line in lines {
+        let Some(batch) = line.detail.get("batch").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        match line.kind.as_str() {
+            "tip_run_started" => {
+                let text = |k: &str| {
+                    line.detail
+                        .get(k)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                open.insert(
+                    batch,
+                    PendingTipRun {
+                        batch: batch as u32,
+                        run: text("run"),
+                        revision: text("revision"),
+                        started_at: line
+                            .detail
+                            .get("started_at")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0),
+                    },
+                );
+            }
+            "tip_validation_complete" | "tip_validation_unknown" => {
+                open.remove(&batch);
+            }
+            _ => {}
+        }
+    }
+    open.into_values().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +387,42 @@ mod tests {
         let after = decide(&journal);
         assert_eq!(after.reject, vec![2]);
         assert_eq!(after.land, vec![1]);
+    }
+
+    #[test]
+    fn a_target_run_stays_pending_until_its_result_is_journaled() {
+        let j = |kind: &str, d: serde_json::Value| JournalLine {
+            kind: kind.into(),
+            detail: d,
+        };
+        let lines = vec![
+            j(
+                "tip_run_started",
+                serde_json::json!({"batch": 3, "run": "r1", "revision": "t", "started_at": 100}),
+            ),
+            j(
+                "tip_validation_deferred",
+                serde_json::json!({"batch": 3, "run": "r1"}),
+            ),
+            j(
+                "tip_run_started",
+                serde_json::json!({"batch": 4, "run": "r2", "revision": "t", "started_at": 120}),
+            ),
+            j(
+                "tip_validation_complete",
+                serde_json::json!({"batch": 4, "run": "r2"}),
+            ),
+        ];
+        let pending = pending_tip_runs(&lines);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            (
+                pending[0].batch,
+                pending[0].run.as_str(),
+                pending[0].started_at
+            ),
+            (3, "r1", 100)
+        );
     }
 
     #[test]

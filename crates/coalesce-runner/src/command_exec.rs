@@ -23,7 +23,7 @@ use coalesce_connectors::{
     observed_from_depot_jobs, observed_with_retry_pass, DepotConnector, GitHubConnector,
     MemoryConnector,
 };
-use coalesce_effects::{CiRunId, CiStatus, CommandDispatcher, EffectsError, VcsPort};
+use coalesce_effects::{CiRunId, CiStatus, CommandDispatcher, EffectsError, NotifyPort, VcsPort};
 use coalesce_engine::reconcile::{HostReconcileView, HostSuiteState};
 use coalesce_engine::{BatchId, Engine, EngineCommand, EngineEvent, PullRequestId, Revision};
 use coalesce_parser::pytest_node_ids_match;
@@ -375,6 +375,7 @@ fn journal_failure_observed(
                 "batch": batch.0,
                 "run": run.0,
                 "batch_failed": observed.batch_failed,
+                "failed_jobs": observed.failed_jobs,
                 "develop_failed": observed.develop_failed,
                 "deterministic": observed.deterministic,
                 "log_len": observed.log_excerpt.len(),
@@ -416,7 +417,13 @@ async fn ci_observed_failure(
         HostCi::Depot(d) => d.per_job_results(run).await.unwrap_or_default(),
         HostCi::GitHubActions(_) => Vec::new(),
     };
-    let observed = observed_from_depot_jobs(&jobs, &log_text);
+    let mut observed = observed_from_depot_jobs(&jobs, &log_text);
+    if observed.batch_failed.is_empty() {
+        if let HostCi::GitHubActions(github) = ci {
+            observed.failed_jobs = github.failed_ci_jobs(run).await.unwrap_or_default();
+            observed.batch_failed.clone_from(&observed.failed_jobs);
+        }
+    }
     Ok((observed, log_text))
 }
 
@@ -518,6 +525,66 @@ async fn comment_on_flake(
         tracing::warn!(pr, %error, "could not confirm flake comment");
     }
     Ok(())
+}
+
+async fn hold_inconclusive_ci(
+    store: &StateStore,
+    github: &GitHubConnector,
+    opts: &RunOptions<'_>,
+    batch: BatchId,
+    pr: u64,
+    reason: &str,
+    jobs: &[String],
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let head = batch_pr_heads_from_journal(store, batch)?.remove(&pr);
+    let jobs: Vec<_> = jobs
+        .iter()
+        .take(5)
+        .map(|job| {
+            job.replace('`', "'")
+                .replace(char::is_control, " ")
+                .chars()
+                .take(120)
+                .collect::<String>()
+        })
+        .collect();
+    let details = if jobs.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Failing CI jobs were {}.",
+            jobs.iter()
+                .map(|job| format!("`{job}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let message = format!("Held after inconclusive isolated CI. {reason}.{details} A new commit can retry validation.");
+    let journal = store
+        .read_journal()
+        .map_err(|error| EffectsError::Ci(error.to_string()))?;
+    if !journal.iter().any(|line| {
+        line.kind == "inconclusive_ci_hold_notice"
+            && line.detail["pr"].as_u64() == Some(pr)
+            && head.as_ref().map_or_else(
+                || line.detail["batch"].as_u64() == Some(u64::from(batch.0)),
+                |head| line.detail["head"].as_str() == Some(head.0.as_str()),
+            )
+    }) {
+        store.append_journal(&JournalLine {
+            kind: "inconclusive_ci_hold_notice".into(),
+            detail: serde_json::json!({ "batch": batch.0, "pr": pr, "head": head, "jobs": jobs, "reason": reason }),
+        }).map_err(|error| EffectsError::Ci(error.to_string()))?;
+        if opts.write_mode.writes_github_outcomes() {
+            if let Err(error) = github.queue_message(PullRequestId(pr), &message).await {
+                tracing::warn!(pr, %error, "could not confirm isolated CI hold comment");
+            }
+        }
+    }
+    Ok(vec![EngineEvent::BatchFlakeHeld {
+        batch,
+        reason: message,
+    }])
 }
 
 pub(crate) fn flake_retry_pending(journal: &[JournalLine], batch: BatchId) -> bool {
@@ -854,6 +921,7 @@ async fn dispatch_run_ci(
             }
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;
             let tests = named_batch_tests(&log_text);
+            let first_failed_jobs = observed.failed_jobs.clone();
             let heads = batch_pr_heads_from_journal(store, batch)?;
             let journal = store
                 .read_journal()
@@ -960,6 +1028,20 @@ async fn dispatch_run_ci(
                 if repeated.is_empty() {
                     let mut unconfirmed = tests;
                     unconfirmed.extend(retry_tests);
+                    if unconfirmed.is_empty() {
+                        let jobs: Vec<_> = first_failed_jobs
+                            .iter()
+                            .filter(|job| active_run != run && observed.failed_jobs.contains(job))
+                            .cloned()
+                            .collect();
+                        let reason = if jobs.is_empty() {
+                            "Neither attempt identified a repeatable test failure"
+                        } else {
+                            "The same jobs failed on both attempts without a named test"
+                        };
+                        return hold_inconclusive_ci(store, github, opts, batch, pr, reason, &jobs)
+                            .await;
+                    }
                     unconfirmed.sort();
                     unconfirmed.dedup();
                     comment_on_flake(store, github, opts, pr, &unconfirmed, &journal).await?;
@@ -1040,8 +1122,36 @@ async fn dispatch_run_ci(
             )
         }
         coalesce_effects::CiStatus::Cancelled { reason } => {
-            if isolated_pr(engine, batch).is_some() {
-                return Ok(vec![EngineEvent::BatchFlakeHeld { batch, reason }]);
+            if let Some(pr) = isolated_pr(engine, batch) {
+                let Some((retry, _, _)) = maybe_redispatch_for_flake(
+                    store,
+                    ci,
+                    batch,
+                    revision.clone(),
+                    true,
+                    1,
+                    run,
+                    coalesce_connectors::ObservedCiFailure::default(),
+                    String::new(),
+                )
+                .await?
+                else {
+                    return Ok(vec![]);
+                };
+                if retry.deterministic == Some(false) {
+                    journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
+                    return Ok(vec![EngineEvent::BatchCiPassed { batch }]);
+                }
+                return hold_inconclusive_ci(
+                    store,
+                    github,
+                    opts,
+                    batch,
+                    pr,
+                    "The initial run was cancelled and its rerun did not pass",
+                    &retry.failed_jobs,
+                )
+                .await;
             }
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;
             journal_failure_observed(store, batch, &run, &observed)?;
@@ -2269,6 +2379,78 @@ mod tests {
     use coalesce_engine::EngineConfig;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn cancelled_or_unnamed_isolated_ci_retries_once_and_explains_a_hold() {
+        use wiremock::matchers::body_json;
+
+        for (initial, retry, passes, notice) in [
+            ("cancelled", "finished", true, None),
+            ("cancelled", "cancelled", false, Some("The initial run was cancelled and its rerun did not pass.")),
+            ("failed", "failed", false, Some("The same jobs failed on both attempts without a named test. Failing CI jobs were `lint`.")),
+        ] {
+            let server = MockServer::start().await;
+            let mut config = coalesce_connectors::DepotConfig::new("proj", "acme", "queue").with_token("test-token");
+            config.api_base = server.uri();
+            let depot = DepotConnector::new(config).unwrap();
+            let ci = HostCi::Depot(&depot);
+            let github = GitHubConnector::new(GitHubConfig {
+                api_base: server.uri(),
+                token: Some("test-token".into()),
+                ..GitHubConfig::new("acme", "queue")
+            }).unwrap();
+            for (id, status) in [("original", initial), ("retry", retry)] {
+                Mock::given(method("POST"))
+                    .and(path("/depot.ci.v1.CIService/GetRunStatus"))
+                    .and(body_json(serde_json::json!({"runId": id})))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "status": status,
+                        "workflows": [{"jobs": [{"jobId": "lint-id", "jobDisplayName": "lint", "status": status}]}]
+                    })))
+                    .mount(&server).await;
+            }
+            Mock::given(method("POST")).and(path("/depot.ci.v1.CIService/DispatchWorkflow"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"runId": "retry"})))
+                .expect(1).mount(&server).await;
+            if let Some(notice) = notice {
+                Mock::given(method("POST")).and(path("/repos/acme/queue/issues/1/comments"))
+                    .and(body_json(serde_json::json!({
+                        "body": format!("**Merge queue:** Held after inconclusive isolated CI. {notice} A new commit can retry validation.")
+                    })))
+                    .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
+                    .expect(1).mount(&server).await;
+            }
+            let mut engine = Engine::new(EngineConfig { max_batch_size: 1, ..EngineConfig::default() });
+            engine.step(EngineEvent::Enqueue {
+                pr: PullRequestId(1), priority: 0, integration_deferred: false,
+                prerequisites_met: true, depends_on: vec![], lane: String::new(),
+                arm_generation: 0, max_batch_size_override: None,
+            }).unwrap();
+            let batch = engine.snapshot().batches[0].id;
+            let revision = Revision("tree".into());
+            engine.step(EngineEvent::BatchRevisionReady { batch, revision: revision.clone() }).unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let store = StateStore::new(directory.path());
+            store.ensure_dir().unwrap();
+            store.append_journal(&JournalLine {
+                kind: "ci_run_started".into(),
+                detail: serde_json::json!({"batch": batch.0, "run": "depot-run-original"}),
+            }).unwrap();
+            let opts = RunOptions { write_mode: RunWriteMode::Live, failure_fixture: None,
+                failure_workspace: None, flake_redispatch: true,
+                target_run_limit_secs: None, target_recheck_secs: None };
+            for _ in 0..2 {
+                let events = dispatch_run_ci(&store, &github, &ci, &engine, batch, revision.clone(), &opts).await.unwrap();
+                if passes {
+                    assert_eq!(events, vec![EngineEvent::BatchCiPassed { batch }]);
+                } else {
+                    assert!(matches!(events.as_slice(), [EngineEvent::BatchFlakeHeld { .. }]));
+                }
+            }
+            assert!(flake_confirmation_tests(&store.read_journal().unwrap(), batch).is_none());
+            server.verify().await;
+        }
+    }
 
     #[test]
     fn only_the_same_named_vitest_case_corroborates_an_isolated_failure() {

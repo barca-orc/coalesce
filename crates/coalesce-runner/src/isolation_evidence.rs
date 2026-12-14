@@ -170,6 +170,7 @@ pub fn deferred_failed_batches(lines: &[JournalLine]) -> Vec<(BatchId, ObservedC
                     batch,
                     ObservedCiFailure {
                         batch_failed: strings(line.detail.get("batch_failed")),
+                        failed_jobs: strings(line.detail.get("failed_jobs")),
                         develop_failed: strings(line.detail.get("develop_failed")),
                         deterministic: line.detail.get("deterministic").and_then(|v| v.as_bool()),
                         log_excerpt: String::new(),

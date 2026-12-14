@@ -42,6 +42,19 @@ pub struct GitHubConnector {
 }
 
 impl GitHubConnector {
+    pub async fn failed_ci_jobs(&self, run: &CiRunId) -> Result<Vec<String>, EffectsError> {
+        let id = actions_ci::parse_gha_ci_run_id(&run.0)
+            .ok_or_else(|| EffectsError::Ci("bad gha run id".into()))?;
+        Ok(self
+            .client
+            .workflow_jobs(id)
+            .await?
+            .into_iter()
+            .filter(|job| matches!(job.conclusion.as_deref(), Some("failure" | "timed_out")))
+            .map(|job| job.name)
+            .collect())
+    }
+
     pub fn new(config: GitHubConfig) -> Result<Self, EffectsError> {
         Ok(Self {
             client: Arc::new(Api::new(config.clone())?),

@@ -501,7 +501,10 @@ fn overlay_production_observation(
     };
     let batch_failures = &case.observed.batch_failed;
     let matches_batch = |test: &String| batch_failures.iter().any(|failed| same_test(test, failed));
-    let retry_repeated_test = overlay.retry_failed_tests.iter().any(matches_batch);
+    let retry_repeated_test = overlay.retry_failed_tests.iter().any(|test| {
+        matches_batch(test)
+            || (overlay.retry_failed && recorded_job_test(test, batch_failures).is_some())
+    });
     let repeat = RepeatEvidence {
         retry_repeated_test,
         job_repeated_test: job_repeated_test(&overlay.jobs, batch_failures),
@@ -956,6 +959,28 @@ mod tests {
             overlay_production_observation(dir.path(), dir.path(), &mut case).unwrap();
             assert_eq!(case.observed.batch_failed, [original]);
             assert_eq!(case.observed.repeat_failed, repeated);
+        }
+    }
+
+    #[test]
+    fn confirmed_retry_with_only_a_vitest_file_matches_an_unambiguous_failure() {
+        let fixture = include_str!(
+            "../../../tests/fixtures/github-issue-replay/15-one-pr-assertion-failed-twice/case.json"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = "tests/probe.test.ts";
+        let first = format!(" FAIL {file} > suite > first");
+        let second = format!(" FAIL {file} > suite > second");
+        fs::write(
+            dir.path().join("observed_depot.json"),
+            serde_json::json!({"retry_failed": true, "retry_failed_tests": [file]}).to_string(),
+        )
+        .unwrap();
+        for (log, expected) in [(first.clone(), true), (format!("{first}\n{second}"), false)] {
+            let mut case: BatchBlameCase = serde_json::from_str(fixture).unwrap();
+            fs::write(dir.path().join("log.txt"), log).unwrap();
+            overlay_production_observation(dir.path(), dir.path(), &mut case).unwrap();
+            assert_eq!(case.observed.repeat_failed, expected);
         }
     }
 

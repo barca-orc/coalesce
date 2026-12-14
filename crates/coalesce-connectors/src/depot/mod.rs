@@ -70,7 +70,12 @@ impl DepotConnector {
         };
         let id = self
             .client
-            .dispatch_workflow_with_inputs(&revision.0, 0, workflow, Some(order))
+            .dispatch_workflow_with_inputs(
+                &revision.0,
+                0,
+                workflow,
+                Some(("coalesce_test_order", order)),
+            )
             .await?;
         Ok(Some(CiRunId(ci_run_id(&id))))
     }
@@ -83,6 +88,41 @@ impl DepotConnector {
             logs.push(self.client.job_attempt_logs(&job.job_id).await?);
         }
         Ok(RawCiLog::from_text(logs.join("\n")))
+    }
+
+    pub async fn scoped_receipt_log(
+        &self,
+        run: &CiRunId,
+        key: &str,
+    ) -> Result<String, EffectsError> {
+        let jobs = self.per_job_results(run).await?;
+        let mut matching = jobs.iter().filter(|job| job.job_key == key);
+        let Some(job) = matching.next().filter(|job| job.status == "finished") else {
+            return Ok(String::new());
+        };
+        if matching.next().is_some() {
+            return Ok(String::new());
+        }
+        self.client.job_attempt_logs(&job.job_id).await
+    }
+
+    pub async fn trigger_scoped_probe(
+        &self,
+        batch: BatchId,
+        revision: &Revision,
+        workflow: &str,
+        checks: &str,
+    ) -> Result<CiRunId, EffectsError> {
+        let run = self
+            .client
+            .dispatch_workflow_with_inputs(
+                &revision.0,
+                batch.0,
+                workflow,
+                Some(("coalesce_checks", checks)),
+            )
+            .await?;
+        Ok(CiRunId(ci_run_id(&run)))
     }
 
     pub async fn per_job_results(

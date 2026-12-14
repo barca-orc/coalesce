@@ -119,13 +119,13 @@ impl DepotCiClient {
         git_ref: &str,
         batch_id: u32,
         workflow: &str,
-        order: Option<&str>,
+        input: Option<(&str, &str)>,
     ) -> Result<String, EffectsError> {
         let mut inputs: BTreeMap<String, String> = BTreeMap::new();
         inputs.insert("batch_id".into(), batch_id.to_string());
         inputs.insert("depot_project".into(), self.config.project_id.clone());
-        if let Some(order) = order {
-            inputs.insert("coalesce_test_order".into(), order.into());
+        if let Some((key, value)) = input {
+            inputs.insert(key.into(), value.into());
         }
         #[derive(Deserialize)]
         struct Dispatched {

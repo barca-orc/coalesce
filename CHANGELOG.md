@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.74 (2026-12-14)
+
+- **CI:** opt in to running the failed checks first on diagnostic probes. Full CI remains required to land, and unsupported checks or CI configuration edits use the full suite.
+
 ## 0.0.73 (2026-12-14)
 
 - **Queue:** finish running CI after dependency edits and use the result only if the tested merge stack satisfies the current dependencies.

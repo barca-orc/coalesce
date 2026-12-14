@@ -562,8 +562,26 @@ pub async fn run_tick(
         detail: serde_json::json!({ "event_count": plan.events.len() }),
     })?;
 
+    let scoped_probes: std::collections::BTreeSet<_> =
+        if opts.write_mode.dispatches_ci() && runtime.is_some() {
+            store
+                .read_journal()?
+                .iter()
+                .filter(|line| line.kind == "scoped_probe_started")
+                .filter_map(|line| u32::try_from(line.detail["batch"].as_u64()?).ok())
+                .map(coalesce_engine::BatchId)
+                .collect()
+        } else {
+            Default::default()
+        };
     for event in &plan.events {
         if opts.write_mode.dispatches_ci() {
+            if matches!(event,
+                EngineEvent::BatchCiPassed { batch } | EngineEvent::BatchCiFailed { batch, .. }
+                    if scoped_probes.contains(batch)
+            ) {
+                continue;
+            }
             if matches!(event, EngineEvent::TargetBranchAdvanced { .. }) {
                 let journal = store.read_journal()?;
                 let confirming: Vec<_> = engine
@@ -705,6 +723,35 @@ pub async fn run_tick(
             runtime,
             observe,
             step.commands,
+        )
+        .await?;
+    }
+
+    let scoped_runs: Vec<_> = engine
+        .snapshot()
+        .batches
+        .iter()
+        .filter_map(|row| match &row.status {
+            coalesce_engine::BatchStatus::Testing { revision }
+                if scoped_probes.contains(&row.id) =>
+            {
+                Some(coalesce_engine::EngineCommand::RunCi {
+                    batch: row.id,
+                    revision: revision.clone(),
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    if !scoped_runs.is_empty() {
+        command_count += drain_after_step(
+            &mut engine,
+            store,
+            host,
+            opts,
+            runtime,
+            observe,
+            scoped_runs,
         )
         .await?;
     }

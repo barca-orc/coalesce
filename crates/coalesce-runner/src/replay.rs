@@ -76,6 +76,7 @@ pub fn scoreboard_from_journal(lines: &[JournalLine]) -> ReplayScoreboard {
         if matches!(
             line.kind.as_str(),
             "ci_run_started"
+                | "scoped_probe_started"
                 | "ci_retry_started"
                 | "tip_run_started"
                 | "ordered_tip_run_started"

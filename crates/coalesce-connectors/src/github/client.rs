@@ -20,6 +20,7 @@ pub struct ListedPull {
 #[derive(Deserialize)]
 pub struct PullFile {
     pub filename: String,
+    pub previous_filename: Option<String>,
     pub patch: Option<String>,
 }
 
@@ -454,11 +455,11 @@ impl GitHubClient {
         Ok(Revision(merged.sha))
     }
 
-    pub async fn dispatch_actions_workflow_with_order(
+    pub async fn dispatch_actions_workflow(
         &self,
         workflow_file: &str,
         git_ref: &str,
-        order: Option<&str>,
+        input: Option<(&str, &str)>,
     ) -> Result<(), EffectsError> {
         #[derive(Deserialize)]
         struct Workflow {
@@ -468,9 +469,9 @@ impl GitHubClient {
             .get_json(&format!("/actions/workflows/{workflow_file}"))
             .await?;
         let url = self.api_url(&format!("/actions/workflows/{}/dispatches", wf.id));
-        let body = order.map_or_else(
+        let body = input.map_or_else(
             || json!({ "ref": git_ref }),
-            |order| json!({ "ref": git_ref, "inputs": { "coalesce_test_order": order } }),
+            |(key, value)| json!({ "ref": git_ref, "inputs": { (key): value } }),
         );
         let response =
             retry::send_with_retry(|| self.authed(self.http.post(&url).json(&body)), "POST")
@@ -588,6 +589,13 @@ impl GitHubClient {
         let Some(job) = failed else {
             return Ok(String::new());
         };
+        self.workflow_job_log_excerpt(job).await
+    }
+
+    pub async fn workflow_job_log_excerpt(
+        &self,
+        job: &WorkflowJob,
+    ) -> Result<String, EffectsError> {
         let url = self.api_url(&format!("/actions/jobs/{}/logs", job.id));
         let res = self
             .http

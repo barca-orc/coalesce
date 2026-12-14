@@ -307,7 +307,10 @@ fn overlay_production_observation(
             case.observed.batch_failed = observed.batch_failed;
         }
         if let Some(d) = observed.deterministic {
-            case.observed.deterministic = Some(d);
+            // Log-only overlay defaults to deterministic; keep explicit `case.json` flake signals.
+            if !overlay.jobs.is_empty() || case.observed.deterministic.is_none() {
+                case.observed.deterministic = Some(d);
+            }
         }
     }
     if overlay.retry_passed {

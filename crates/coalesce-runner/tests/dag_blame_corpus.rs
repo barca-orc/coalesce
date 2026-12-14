@@ -128,6 +128,28 @@ fn check_case(case_dir: &Path) -> CaseResult {
 
     let mut unproven = case.clone();
     unproven.observed.solo_on_tip_failed.clear();
+    // With no recorded target result, the batch failure may be the target's own: decide nothing.
+    if case.observed.develop_failed.is_empty() {
+        let mut no_target = case.clone();
+        no_target.observed.target = coalesce_blame::TargetResult::Unknown;
+        check(
+            "unknown_target",
+            run_failure_pipeline_on_case(tmp.path(), no_target)
+                .is_ok_and(|p| p.decision.reject.is_empty() && p.decision.land.is_empty()),
+        );
+    }
+    // Live, the first decision comes before any solo run: the graph alone must keep the breaker.
+    let must_stay = |pr: &&u64| !dag.eliminate.contains(*pr) && !dag.either.contains(*pr);
+    check(
+        "keep_unproven",
+        analyse(tmp.path(), case_dir, &unproven).is_ok_and(|a| {
+            !case
+                .arming_order
+                .iter()
+                .filter(must_stay)
+                .any(|pr| !a.survivors.contains(pr))
+        }),
+    );
     let decision = run_failure_pipeline_on_case(tmp.path(), unproven);
     check(
         "static",

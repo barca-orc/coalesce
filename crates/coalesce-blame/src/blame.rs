@@ -12,6 +12,7 @@ use coalesce_parser_python::{
     build_import_graph as python_imports, discover_python_source_roots,
     import_targets_including_missing,
 };
+use coalesce_parser_rust::build_import_graph as rust_imports;
 use coalesce_parser_typescript::build_import_graph as typescript_imports;
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -29,16 +30,7 @@ pub fn blame_by_imports(
     workspace: &Path,
     case: &BatchBlameCase,
 ) -> Result<Vec<BlameResult>, coalesce_parser::ParseError> {
-    let root = WorkspaceRoot(workspace.to_path_buf());
-    let graph = match case.language.as_str() {
-        "python" => python_imports(&root)?,
-        "typescript" => typescript_imports(&root)?,
-        other => {
-            return Err(coalesce_parser::ParseError::UnknownLanguage {
-                language: other.to_string(),
-            })
-        }
-    };
+    let graph = workspace_graph(workspace, &case.language)?;
     let file_index = file_index_for_case(workspace);
     let log_prs = if case.observed.log_excerpt.is_empty() {
         Vec::new()
@@ -71,16 +63,7 @@ pub fn apply_log_to_blame_ranks(
     if log_text.is_empty() {
         return Ok(());
     }
-    let root = WorkspaceRoot(workspace.to_path_buf());
-    let graph = match case.language.as_str() {
-        "python" => python_imports(&root)?,
-        "typescript" => typescript_imports(&root)?,
-        other => {
-            return Err(coalesce_parser::ParseError::UnknownLanguage {
-                language: other.to_string(),
-            })
-        }
-    };
+    let graph = workspace_graph(workspace, &case.language)?;
     refresh_blame_ranks_from_log(blamed, workspace, case, &graph, log_text);
     Ok(())
 }
@@ -101,19 +84,10 @@ fn refresh_blame_ranks_from_log(
     for row in blamed {
         let reference = parse_failure_reference(&row.failure);
         let entry = failure_entry_file(&reference);
-        let Ok(reach) = transitive_reachable_files(
-            workspace,
-            case.language.as_str(),
-            graph,
-            entry,
-            &file_index,
-        ) else {
+        let Some(entry) = entry else {
             continue;
         };
-        if entry.is_none() {
-            continue;
-        }
-        let disk = disk_reads_named_in(workspace, &reach);
+        let (reach, disk) = reach_and_disk_reads(workspace, graph, entry, &file_index);
         let input = EliminationRankInput {
             case,
             failure: &reference,
@@ -168,10 +142,8 @@ fn blame_row_for_failure(
             rank_details: Vec::new(),
         });
     };
-    let entry = entry.to_path_buf();
-    let reachable =
-        transitive_reachable_files(workspace, language, graph, Some(&entry), file_index)?;
-    let disk = disk_reads_named_in(workspace, &reachable);
+    let _ = language;
+    let (reachable, disk) = reach_and_disk_reads(workspace, graph, entry, file_index);
     let input = EliminationRankInput {
         case,
         failure: reference,
@@ -190,36 +162,74 @@ fn blame_row_for_failure(
     })
 }
 
-fn transitive_reachable_files(
+/// One graph over every language in the tree: a test in one language may run code in another.
+fn workspace_graph(
     workspace: &Path,
     language: &str,
-    graph: &ImportGraph,
-    entry: Option<&Path>,
-    file_index: &std::collections::BTreeMap<std::path::PathBuf, ()>,
-) -> Result<BTreeSet<PathBuf>, coalesce_parser::ParseError> {
-    let Some(entry) = entry else {
-        return Ok(BTreeSet::new());
-    };
-    let mut files = graph.closure_from(entry);
-    if language != "python" {
-        return Ok(files);
+) -> Result<ImportGraph, coalesce_parser::ParseError> {
+    if !matches!(language, "python" | "typescript") {
+        return Err(coalesce_parser::ParseError::UnknownLanguage {
+            language: language.to_string(),
+        });
     }
+    let root = WorkspaceRoot(workspace.to_path_buf());
+    let mut graph = python_imports(&root)?;
+    graph.merge(typescript_imports(&root)?);
+    graph.merge(rust_imports(&root)?);
+    Ok(graph)
+}
+
+/// Files the failing test can reach, and what they read from disk.
+///
+/// Import closure, plus Python imports of modules missing from the tree, plus every file a
+/// reachable file names by path, followed into its own imports until nothing new appears.
+fn reach_and_disk_reads(
+    workspace: &Path,
+    graph: &ImportGraph,
+    entry: &Path,
+    file_index: &std::collections::BTreeMap<std::path::PathBuf, ()>,
+) -> (BTreeSet<PathBuf>, DiskReads) {
     let roots = discover_python_source_roots(workspace);
-    let mut queue: VecDeque<PathBuf> = files.iter().cloned().collect();
-    while let Some(rel) = queue.pop_front() {
-        let path = workspace.join(&rel);
-        let Ok(source) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let imported = import_targets_including_missing(workspace, &roots, &rel, &source)?;
-        for target in imported {
-            if files.insert(target.clone()) {
-                queue.push_back(target);
+    let mut reach: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut frontier = vec![entry.to_path_buf()];
+    loop {
+        let mut queue: VecDeque<PathBuf> = VecDeque::new();
+        for start in frontier.drain(..) {
+            for f in graph.closure_from(&start) {
+                if reach.insert(f.clone()) {
+                    queue.push_back(f);
+                }
             }
         }
+        while let Some(rel) = queue.pop_front() {
+            if rel.extension().is_none_or(|e| e != "py") {
+                continue;
+            }
+            let Ok(source) = std::fs::read_to_string(workspace.join(&rel)) else {
+                continue;
+            };
+            let Ok(imported) = import_targets_including_missing(workspace, &roots, &rel, &source)
+            else {
+                continue;
+            };
+            for target in imported {
+                for f in graph.closure_from(&target) {
+                    if reach.insert(f.clone()) {
+                        queue.push_back(f);
+                    }
+                }
+            }
+        }
+        let disk = disk_reads_named_in(workspace, &reach);
+        frontier = file_index
+            .keys()
+            .filter(|f| !reach.contains(*f) && disk.paths.iter().any(|p| f.starts_with(p)))
+            .cloned()
+            .collect();
+        if frontier.is_empty() {
+            return (reach, disk);
+        }
     }
-    let _ = file_index;
-    Ok(files)
 }
 
 #[cfg(test)]

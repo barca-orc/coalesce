@@ -93,6 +93,20 @@ fn should_eliminate_pr(
     }) {
         return false;
     }
+    if input
+        .reachable_files
+        .iter()
+        .any(|f| input.graph.unparseable.contains(f))
+    {
+        return false;
+    }
+    if meta
+        .changed_files
+        .iter()
+        .any(|f| f != entry && is_test_file(f) && shares_a_module(input, f))
+    {
+        return false;
+    }
     if keep_pr_off_import_graph(meta, input, Some(entry)) {
         return false;
     }
@@ -120,6 +134,29 @@ fn keep_pr_off_import_graph(
         return meta.changed_files.iter().any(|f| f.starts_with("tests/"));
     }
     false
+}
+
+fn is_test_file(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    path.components()
+        .any(|c| matches!(c.as_os_str().to_str(), Some("tests" | "test" | "__tests__")))
+        || name.starts_with("test_")
+        || name.ends_with("_test.py")
+        || name.contains(".test.")
+        || name.contains(".spec.")
+}
+
+/// Another test that imports a module the failing test reaches can leave state in it when
+/// both run in one process.
+fn shares_a_module(input: &EliminationRankInput<'_>, test: &Path) -> bool {
+    input
+        .graph
+        .closure_from(test)
+        .iter()
+        .any(|f| f != test && !is_test_file(f) && input.reachable_files.contains(f))
 }
 
 fn solo_on_tip_failed_for(pr: u64, input: &EliminationRankInput<'_>) -> bool {

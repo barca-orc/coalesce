@@ -11,6 +11,7 @@ rust-version.workspace = true
 coalesce-attribution = { workspace = true }
 coalesce-parser = { workspace = true }
 coalesce-parser-python = { workspace = true }
+coalesce-parser-rust = { workspace = true }
 coalesce-parser-typescript = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

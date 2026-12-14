@@ -13,4 +13,5 @@ oxc_allocator = "0.62.0"
 oxc_parser = "0.62.0"
 oxc_ast = "0.62.0"
 oxc_span = "0.62.0"
+serde_json = { workspace = true }
 walkdir = "2"

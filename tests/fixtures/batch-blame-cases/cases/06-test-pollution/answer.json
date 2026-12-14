@@ -10,8 +10,7 @@
         {
           "pr": 601,
           "file": "tests/test_m_boot.py",
-          "why": "no file dependency at all: an earlier test in the same process leaves shop.columns._known changed",
-          "expect_suspect": false
+          "why": "no import from the failing test: an earlier test in the same process leaves shop.columns._known changed; both tests import shop.columns, so the graph keeps 601 as a suspect"
         }
       ],
       "culprit_sets": []
@@ -20,5 +19,5 @@
   "reject": [],
   "land": [],
   "retry": false,
-  "notes": "No file-based rule can name 601. 602 passes alone on the tip, so the only safe route is the ordinary search. In history the fix went into the polluting test."
+  "notes": "602 passes alone on the tip, so the only safe route is the ordinary search. The shared module shop.columns keeps 601 a suspect, but nothing here proves it, so nobody is rejected. In history the fix went into the polluting test."
 }

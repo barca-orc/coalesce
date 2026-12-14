@@ -11,7 +11,7 @@ use crate::machine::{BatchFailureAction, BatchFailurePolicy, CiFailureKind};
 use crate::queue::{Batch, BatchStatus, QueueItem, QueueItemStatus};
 use coalesce_attribution::{observe_probe_fail, observe_probe_pass, AttributionConfig};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 fn pytest_node_ids_equal(a: &str, b: &str) -> bool {
     fn pytest_base_id(node_id: &str) -> &str {
@@ -1722,17 +1722,26 @@ impl Engine {
         reason: String,
         commands: &mut Vec<EngineCommand>,
     ) {
-        const MAX_PAIR_PROBES: usize = 6;
+        const MAX_PAIR_PROBES: usize = 10;
         if prs.len() <= 2 {
             self.hold_interaction(prs, &reason, commands);
             return;
         }
-        let pairs = prs
+        let mut pairs: Vec<_> = prs
             .iter()
             .enumerate()
             .flat_map(|(index, &first)| prs[index + 1..].iter().map(move |&second| [first, second]))
-            .take(MAX_PAIR_PROBES)
             .collect();
+        if let Some(session) = self.inner.bisect.session.as_ref() {
+            let scores: HashMap<_, _> = session.pair_probe_scores.iter().copied().collect();
+            let priority = |pair: &[PullRequestId; 2]| {
+                pair.iter()
+                    .map(|pr| scores.get(&pr.0).copied().unwrap_or(0.0))
+                    .sum::<f64>()
+            };
+            pairs.sort_by(|left, right| priority(right).total_cmp(&priority(left)));
+        }
+        pairs.truncate(MAX_PAIR_PROBES);
         for item in &mut self.inner.queue {
             if prs.contains(&item.pr) {
                 item.status = QueueItemStatus::BisectHeld;
@@ -1741,7 +1750,7 @@ impl Engine {
         if let Some(session) = self.inner.bisect.session.as_mut() {
             session.reason = reason;
             session.interaction = Some(crate::bisect::InteractionInvestigation {
-                pairs,
+                pairs: pairs.into(),
                 active: None,
             });
         }
@@ -1847,7 +1856,7 @@ impl Engine {
             .as_mut()
             .and_then(|s| s.interaction.as_mut())
         {
-            investigation.pairs.drain(..=index);
+            investigation.pairs.remove(index);
             investigation.active = Some(batch);
         }
     }
@@ -3853,7 +3862,7 @@ mod tests {
             let Some((probe, prs)) = next else {
                 break;
             };
-            assert!(probes < 12, "bisect must stay bounded");
+            assert!(probes < 14, "bisect must stay bounded");
             probes += 1;
             engine
                 .step(EngineEvent::BatchRevisionReady {
@@ -4422,7 +4431,7 @@ mod tests {
 
     #[test]
     fn repeated_group_failure_holds_the_failed_pair_or_entire_group_within_budget() {
-        for failing_pair in [None, Some([PullRequestId(1), PullRequestId(4)])] {
+        for failing_pair in [None, Some([PullRequestId(4), PullRequestId(5)])] {
             let mut engine = Engine::new(EngineConfig::default());
             let probes = drive_bisect_of_five(
                 &mut engine,
@@ -4435,8 +4444,8 @@ mod tests {
             assert_eq!(snapshot.interaction_held, expected);
             assert!(evicted(&engine).is_empty());
             assert!(
-                probes <= 9,
-                "at most two halves, the full retest and six pair probes"
+                probes <= 13,
+                "at most two halves, the full retest and ten pair probes"
             );
             let recheck = engine.step(EngineEvent::TargetRecheckDue).unwrap();
             assert_eq!(recheck.snapshot.interaction_held, expected);
@@ -4445,6 +4454,36 @@ mod tests {
                 .iter()
                 .all(|command| !matches!(command, EngineCommand::NotifyUser { .. })));
         }
+    }
+
+    #[test]
+    fn interaction_probes_prefer_the_pair_with_the_highest_initial_graph_scores() {
+        let mut engine = Engine::new(EngineConfig::default());
+        let prs: Vec<_> = (1..=5).map(PullRequestId).collect();
+        engine.inner.bisect.start_session(
+            prs.clone(),
+            "group failed".into(),
+            CiFailureKind::Unknown,
+            coalesce_attribution::CulpritBelief::with_scores(
+                &[1, 2, 3, 4, 5],
+                &[0.02, 0.01, 0.30, 0.07, 0.60],
+                coalesce_attribution::CulpritSupport::Solo,
+            ),
+        );
+        engine.begin_interaction_investigation(&prs, "group retest failed".into(), &mut vec![]);
+        let pairs = &engine
+            .snapshot()
+            .bisect
+            .session
+            .as_ref()
+            .unwrap()
+            .interaction
+            .as_ref()
+            .unwrap()
+            .pairs;
+        assert_eq!(pairs.len(), 10);
+        assert_eq!(pairs.front(), Some(&[PullRequestId(3), PullRequestId(5)]));
+        assert_eq!(pairs.back(), Some(&[PullRequestId(1), PullRequestId(2)]));
     }
 
     #[test]

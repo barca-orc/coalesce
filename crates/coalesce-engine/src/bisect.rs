@@ -37,6 +37,9 @@ pub struct BisectSession {
     /// Rank-ordered replans so far; past the configured budget the session halves instead.
     #[serde(default)]
     pub ranked_probes: u32,
+    /// Initial graph scores are retained for ranking pair probes after solo evidence changes.
+    #[serde(default)]
+    pub pair_probe_scores: Vec<(u64, f64)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -62,6 +65,12 @@ impl BisectState {
         belief: CulpritBelief,
     ) {
         let score_driven = !belief.is_uniform();
+        let pair_probe_scores = belief
+            .order
+            .iter()
+            .copied()
+            .zip(belief.scores.iter().copied())
+            .collect();
         self.session = Some(BisectSession {
             original_prs,
             reason,
@@ -71,6 +80,7 @@ impl BisectState {
             belief,
             score_driven,
             ranked_probes: 0,
+            pair_probe_scores,
         });
     }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.69 (2026-12-14)
+
+- **Queue:** probe an unmerged prerequisite before isolating its dependent. When CI confirms the prerequisite as the culprit, its dependents wait for it to land.
+
 ## 0.0.68 (2026-12-14)
 
 - **CI:** discover coalesce-ordered-target.yml on the target branch for the active CI provider. An explicit workflow setting still overrides discovery.

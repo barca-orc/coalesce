@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.71 (2026-12-14)
+
+- **Replay:** resolve historical Vitest job attempts recorded with only a file path when the batch identifies a single failing test in that file.
+
 ## 0.0.70 (2026-12-14)
 
 - **Queue:** keep confirmed isolated failures across target updates. Recheck only the target, up to two restarts, then hold the PR with a notice explaining how to retry.

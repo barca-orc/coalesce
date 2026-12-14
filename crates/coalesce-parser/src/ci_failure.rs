@@ -76,12 +76,7 @@ pub fn parse_failure_reference(raw: &str) -> FailureReference {
             shard: None,
         };
     }
-    if trimmed.contains('/')
-        || matches!(
-            Path::new(trimmed).extension().and_then(|ext| ext.to_str()),
-            Some("py" | "rs" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
-        )
-    {
+    if trimmed.contains('/') || has_test_source_extension(Path::new(trimmed)) {
         return FailureReference {
             kind: FailureKind::TestFile,
             test_file: Some(PathBuf::from(trimmed)),
@@ -95,6 +90,14 @@ pub fn parse_failure_reference(raw: &str) -> FailureReference {
         pytest_node: None,
         shard: None,
     }
+}
+
+/// Whether a path has a source extension used by the CI failure parser.
+pub fn has_test_source_extension(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("py" | "rs" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
+    )
 }
 
 /// A file location extracted from unstructured CI output.

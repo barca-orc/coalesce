@@ -10,6 +10,7 @@ use coalesce_blame::{
     prepare_fixture_case, BatchBlameAnswer, BatchBlameCase, JobObservationFile, TargetResult,
 };
 use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
+use coalesce_parser::has_test_source_extension;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -494,7 +495,16 @@ fn infra_log_may_classify_as_flake(
 }
 
 fn same_test(a: &str, b: &str) -> bool {
-    a == b && a.contains("::")
+    if a != b {
+        return false;
+    }
+    // Pytest supplies a node ID. Vitest can supply the failing file as its identity.
+    let file = match a.split_once("::") {
+        Some((file, node)) if !node.is_empty() => file,
+        Some(_) => return false,
+        None => a,
+    };
+    !file.starts_with("shard-") && has_test_source_extension(Path::new(file))
 }
 
 fn job_repeated_test(jobs: &[JobStatus], batch_failures: &[String]) -> bool {
@@ -758,6 +768,14 @@ mod tests {
             &[first, job("2", "pytest", salt)],
             &failures
         ));
+        let vitest_file = "tests/probe.test.ts";
+        assert!(job_repeated_test(
+            &[
+                job("1", "vitest", vitest_file),
+                job("2", "vitest", vitest_file)
+            ],
+            &[vitest_file.into()]
+        ));
     }
 
     #[test]
@@ -783,6 +801,42 @@ mod tests {
                 overlay_production_observation(dir.path(), dir.path(), &mut case).unwrap();
             assert_eq!(recorded.batch_retries, Some(1));
             assert_eq!(case.observed.repeat_failed, expected);
+        }
+    }
+
+    #[test]
+    fn recorded_repeats_accept_vitest_files_and_exclude_job_labels() {
+        let fixture = include_str!(
+            "../../../tests/fixtures/github-issue-replay/15-one-pr-assertion-failed-twice/case.json"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let test = "tests/probe.test.ts";
+        let job_label = "unit (shard 1/4)";
+        for (log, original, retry, repeated) in [
+            (
+                format!("\x1b[31m FAIL \x1b[0m {test} > suite > check"),
+                test,
+                test,
+                true,
+            ),
+            (
+                format!(" FAIL {test} > suite > check"),
+                test,
+                "tests/other.test.ts",
+                false,
+            ),
+            (String::new(), job_label, job_label, false),
+        ] {
+            let mut case: BatchBlameCase = serde_json::from_str(fixture).unwrap();
+            if log.is_empty() {
+                case.observed.batch_failed = vec![original.into()];
+            }
+            fs::write(dir.path().join("log.txt"), log).unwrap();
+            let overlay = serde_json::json!({"retry_failed_tests": [retry]});
+            fs::write(dir.path().join("observed_depot.json"), overlay.to_string()).unwrap();
+            overlay_production_observation(dir.path(), dir.path(), &mut case).unwrap();
+            assert_eq!(case.observed.batch_failed, [original]);
+            assert_eq!(case.observed.repeat_failed, repeated);
         }
     }
 

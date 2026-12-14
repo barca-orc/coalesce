@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.36 (2026-12-14)
+
+- **Replay (items 77, 78):** "absent on target" no longer comes from a name that fails to match. A failing test is absent only when its name is a test file (`test_*.py`, `*_test.py`, `*.test.ts`, `*.spec.ts`, ...), no file on the target tree ends with that path (pytest may print it below a project folder), and a PR in the batch adds a file that does. A job name such as `unit (shard 1/4)` or `lint / eslint` was read as a missing test file, so a lone PR was rejected with no target run; a test in a subfolder caused the same, and the other PRs landed.
+- **Tests:** `budget_loop_runs_multiple_ticks` uses a 2 s budget; at 250 ms the first tick alone could use the whole budget under load.
+
 ## 0.0.35 (2026-12-14)
 
 - **Engine/runner (item 79):** PRs held for a red or unknown target are tried again even if the target revision does not change (its CI may turn green on a re-run). Once `--target-recheck-secs` (default 900) has passed since the latest target run or recheck, the runner journals `target_recheck` and sends `TargetRecheckDue`. The engine then releases the held PRs and lifts the red-target halt. If the target is still red they are held again, so retests stay once per interval, not once per tick (item 70 stays fixed).

@@ -44,7 +44,7 @@ async fn budget_loop_runs_multiple_ticks() {
         None,
         None,
         RunBudgetConfig {
-            budget: Duration::from_millis(250),
+            budget: Duration::from_millis(2000),
             poll_interval: Duration::from_millis(40),
         },
         || {

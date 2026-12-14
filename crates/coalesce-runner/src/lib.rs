@@ -12,6 +12,7 @@ pub mod failure_replay;
 mod host_ci;
 pub mod host_sync;
 pub mod isolation_evidence;
+mod ordered_validation;
 pub mod parser_registry;
 pub mod replay;
 pub mod run_accounting;

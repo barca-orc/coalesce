@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.51 (2026-12-14)
+
+- **Queue:** opt-in ordered target validation checks the same tests and observed file order on the target revision. Unavailable results hold the PR and schedule one ordinary retry. A verified reproduction on the target releases the PR for that retry without rejection.
+
 ## 0.0.50 (2026-12-14)
 
 - **Queue:** when smaller probes pass but the combined retest fails, try up to six pairs, then hold the failing pair or the unresolved group with one queue comment. Combined CI failures cannot authorize group evictions in the validated queue.

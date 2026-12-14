@@ -99,6 +99,14 @@ pub enum EngineEvent {
         #[serde(default)]
         reason: String,
     },
+    /// Ordered target evidence was unavailable or reproduced the failure.
+    OrderValidationHeld {
+        batch: BatchId,
+    },
+    /// Release a hold for its one scheduled ordinary rerun.
+    RetryAfterOrderHold {
+        pr: PullRequestId,
+    },
     /// A recurring flake in an isolated batch needs review.
     BatchFlakeHeld {
         batch: BatchId,

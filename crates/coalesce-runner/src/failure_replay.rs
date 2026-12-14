@@ -345,6 +345,10 @@ struct ProductionObservationOverlay {
     batch_reruns: Option<u32>,
     solo_reruns: Option<u32>,
     target_runs: Option<u32>,
+    #[serde(default)]
+    target_passed_in_pr_order: Vec<String>,
+    #[serde(default)]
+    target_failed_in_pr_order: Vec<String>,
     /// Explicit target result from the production record.
     #[serde(default)]
     target: Option<TargetResult>,
@@ -390,6 +394,12 @@ fn overlay_production_observation(
     if let Some(target) = overlay.target {
         case.observed.target = target;
     }
+    case.observed
+        .target_passed_in_pr_order
+        .extend(overlay.target_passed_in_pr_order);
+    case.observed
+        .target_failed_in_pr_order
+        .extend(overlay.target_failed_in_pr_order);
     let index = file_index_for_case(workspace);
     let resolve = |id: &mut String| normalize_failure_id(workspace, &index, id);
     let observed = &mut case.observed;

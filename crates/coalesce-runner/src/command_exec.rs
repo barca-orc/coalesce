@@ -13,7 +13,8 @@ use crate::isolation_evidence::{
     last_target_health, pending_tip_runs, target_run_line, PendingTipRun, RunResult,
     TARGET_HEALTH_COMPLETE, TARGET_HEALTH_STARTED,
 };
-use crate::run_loop::RunOptions;
+use crate::ordered_validation::{hold_for_order, order_prefix, order_receipt, verified_order};
+use crate::run_loop::{RunOptions, DEFAULT_TARGET_RECHECK_SECS};
 use crate::state_store::{JournalLine, StateStore};
 use crate::write_mode::RunWriteMode;
 use coalesce_connectors::{
@@ -827,7 +828,7 @@ async fn dispatch_run_ci(
                 store,
                 ci,
                 batch,
-                revision,
+                revision.clone(),
                 retry_allowed,
                 run.clone(),
                 observed,
@@ -889,6 +890,16 @@ async fn dispatch_run_ci(
                     }]);
                 }
                 observed.batch_failed.clone_from(&repeated);
+                if let Some(files) = order_receipt(&log_text, &revision)
+                    .and_then(|files| order_prefix(files, &repeated))
+                {
+                    store
+                        .append_journal(&JournalLine {
+                            kind: "isolated_test_order".into(),
+                            detail: serde_json::json!({ "batch": batch.0, "files": files }),
+                        })
+                        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                }
                 store
                     .append_journal(&JournalLine {
                         kind: "flake_target_confirmation_required".into(),
@@ -1046,7 +1057,10 @@ async fn dispatch_run_tip_checks(
     {
         return Ok(vec![]);
     }
-    if let Some(shared) = pending.iter().find(|run| run.revision == base_revision.0) {
+    if let Some(shared) = pending
+        .iter()
+        .find(|run| run.revision == base_revision.0 && run.ordered_files.is_none())
+    {
         store
             .append_journal(&JournalLine {
                 kind: "tip_run_joined".into(),
@@ -1099,6 +1113,7 @@ async fn start_tip_run(
         started_at,
         status_errors: 0,
         retry_at: 0,
+        ordered_files: None,
     })
 }
 
@@ -1121,18 +1136,20 @@ pub(crate) async fn start_target_health_check(
     {
         return Ok(vec![]);
     }
-    let (run, started_at) =
-        if let Some(shared) = pending.iter().find(|run| run.revision == revision.0) {
-            (shared.run.clone(), shared.started_at)
-        } else {
-            match ci.trigger_tip_check(revision.clone()).await {
-                Ok(run) => (run.0, unix_now()),
-                Err(err) => {
-                    tracing::warn!(%err, "could not start target-only CI");
-                    return finish_target_health(store, revision, None);
-                }
+    let (run, started_at) = if let Some(shared) = pending
+        .iter()
+        .find(|run| run.revision == revision.0 && run.ordered_files.is_none())
+    {
+        (shared.run.clone(), shared.started_at)
+    } else {
+        match ci.trigger_tip_check(revision.clone()).await {
+            Ok(run) => (run.0, unix_now()),
+            Err(err) => {
+                tracing::warn!(%err, "could not start target-only CI");
+                return finish_target_health(store, revision, None);
             }
-        };
+        }
+    };
     store
         .append_journal(&JournalLine {
             kind: TARGET_HEALTH_STARTED.into(),
@@ -1247,6 +1264,10 @@ async fn apply_tip_poll(
         return finish_target_health(store, &Revision(pending.revision.clone()), passed);
     };
     let run = CiRunId(pending.run.clone());
+    if let Some(files) = &pending.ordered_files {
+        return finish_ordered_target(store, github, ci, engine, opts, pending, batch, files, poll)
+            .await;
+    }
     let mut events = match poll {
         TipPoll::Pending => Ok(vec![]),
         TipPoll::Expired => tip_validation_unknown(
@@ -1354,10 +1375,11 @@ async fn confirm_repeated_failure_on_target(
             detail: serde_json::json!({ "batch": batch.0, "revision": base_revision.0, "run": run.0 }),
         }).map_err(|e| EffectsError::Ci(e.to_string()))?;
     }
-    if let Some(other) = pending_tip_runs(&journal)
-        .into_iter()
-        .find(|pending| pending.revision == base_revision.0 && pending.run != run.0)
-    {
+    if let Some(other) = pending_tip_runs(&journal).into_iter().find(|pending| {
+        pending.revision == base_revision.0
+            && pending.run != run.0
+            && pending.ordered_files.is_none()
+    }) {
         store
             .append_journal(&JournalLine {
                 kind: "tip_run_joined".into(),
@@ -1380,6 +1402,176 @@ async fn confirm_repeated_failure_on_target(
         .map(Some);
     }
     Ok(Some(vec![]))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn request_ordered_target(
+    store: &StateStore,
+    github: &GitHubConnector,
+    ci: &HostCi<'_>,
+    opts: &RunOptions<'_>,
+    batch: BatchId,
+    pr: PullRequestId,
+    revision: &Revision,
+    ordinary_result: &RunResult,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let tested = batch_pr_heads_from_journal(store, batch)?
+        .remove(&pr.0)
+        .ok_or_else(|| EffectsError::Ci("ordered validation lacks a tested PR head".into()))?;
+    let files: Option<Vec<String>> = journal
+        .iter()
+        .rev()
+        .find(|line| {
+            line.kind == "isolated_test_order"
+                && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+        })
+        .and_then(|line| serde_json::from_value(line.detail["files"].clone()).ok());
+    if *ordinary_result == RunResult::Passed {
+        if let Some(files) = files {
+            let tests = batch_failed_from_journal(store, batch)?;
+            let request = serde_json::json!({ "files": files, "tests": tests }).to_string();
+            match ci
+                .trigger_ordered_tip_check(revision.clone(), &request)
+                .await
+            {
+                Ok(Some(run)) => {
+                    store
+                        .append_journal(&JournalLine {
+                            kind: "ordered_tip_run_started".into(),
+                            detail: serde_json::json!({
+                                "batch": batch.0, "revision": revision.0, "run": run.0,
+                                "started_at": unix_now(), "ordered_files": files,
+                            }),
+                        })
+                        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                    return Ok(vec![]);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "could not dispatch ordered target validation")
+                }
+            }
+        }
+    }
+    let events = hold_for_order(store, github, opts.write_mode.writes_github_outcomes(), batch, pr, &tested,
+        unix_now(), opts.target_recheck_secs.unwrap_or(DEFAULT_TARGET_RECHECK_SECS),
+        "The dependency graph cleared this PR and CI could not run the target in the PR's test order",
+    ).await?;
+    store.append_journal(&JournalLine {
+        kind: "tip_validation_unknown".into(),
+        detail: serde_json::json!({ "batch": batch.0, "reason": "ordered target CI unavailable" }),
+    }).map_err(|e| EffectsError::Ci(e.to_string()))?;
+    Ok(events)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_ordered_target(
+    store: &StateStore,
+    github: &GitHubConnector,
+    ci: &HostCi<'_>,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
+    pending: &PendingTipRun,
+    batch: BatchId,
+    files: &[String],
+    poll: TipPoll,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let status = match poll {
+        TipPoll::Pending | TipPoll::Complete(CiStatus::Transient { .. }) => return Ok(vec![]),
+        TipPoll::Expired => None,
+        TipPoll::Complete(status) => Some(status),
+    };
+    let revision = Revision(pending.revision.clone());
+    let run = CiRunId(pending.run.clone());
+    let Some(pr) = isolated_pr(engine, batch).map(PullRequestId) else {
+        return tip_validation_unknown(
+            store,
+            batch,
+            &run,
+            "ordered target validation requires an isolated PR",
+        );
+    };
+    let tested = batch_pr_heads_from_journal(store, batch)?.remove(&pr.0);
+    let Some(tested) = tested else {
+        return tip_validation_unknown(
+            store,
+            batch,
+            &run,
+            "ordered target validation lacks a tested PR head",
+        );
+    };
+    let log = if matches!(status, Some(CiStatus::Passed | CiStatus::Failed { .. })) {
+        ci.fetch_ordered_target_log(&run).await.ok()
+    } else {
+        None
+    };
+    let repeated = batch_failed_from_journal(store, batch)?;
+    let matching_receipt = log
+        .as_ref()
+        .is_some_and(|log| verified_order(&log.text, &revision, files, &repeated));
+    let current_head = github.pull_head_sha(pr).await.ok();
+    let current = engine.snapshot().target_head_revision == revision
+        && current_head.as_ref() == Some(&tested);
+    let passed = current
+        && matching_receipt
+        && !repeated.is_empty()
+        && matches!(status, Some(CiStatus::Passed));
+    let reproduced = current
+        && matching_receipt
+        && matches!(status, Some(CiStatus::Failed { .. }))
+        && log.as_ref().is_some_and(|log| {
+            let failures = named_batch_tests(&log.text);
+            repeated.iter().any(|name| {
+                failures
+                    .iter()
+                    .any(|failure| pytest_node_ids_match(name, failure))
+            })
+        });
+    let events = if passed {
+        vec![EngineEvent::TipValidationComplete {
+            batch,
+            batch_failed: repeated.clone(),
+            tip_failed: vec![],
+        }]
+    } else {
+        let (delay, reason) = if reproduced {
+            (
+                0,
+                "The target reproduced the failure in the PR's test order",
+            )
+        } else {
+            (
+                opts.target_recheck_secs
+                    .unwrap_or(DEFAULT_TARGET_RECHECK_SECS),
+                "CI could not verify the result in the PR's test order",
+            )
+        };
+        hold_for_order(
+            store,
+            github,
+            opts.write_mode.writes_github_outcomes(),
+            batch,
+            pr,
+            &tested,
+            unix_now(),
+            delay,
+            reason,
+        )
+        .await?
+    };
+    store.append_journal(&JournalLine {
+        kind: "ordered_tip_validation_complete".into(),
+        detail: serde_json::json!({
+            "batch": batch.0, "revision": revision.0, "run": run.0, "pr": pr.0, "head": tested.0,
+            "ordered_files": files,
+            "tests": repeated,
+            "result": if passed { "passed" } else if reproduced { "reproduced" } else { "unknown" },
+        }),
+    }).map_err(|e| EffectsError::Ci(e.to_string()))?;
+    Ok(events)
 }
 
 /// Turn a target run's status into the engine event; a run still going stays pending.
@@ -1480,12 +1672,17 @@ async fn finish_tip_run(
     if let Some(pr) = isolated_pr(engine, batch) {
         if !all_failed_on_target && graph_cleared_isolated_failure(store, batch, pr, &batch_failed)?
         {
-            return tip_validation_unknown(
+            return request_ordered_target(
                 store,
+                github,
+                ci,
+                opts,
                 batch,
-                run,
-                "the graph cleared the PR and CI did not verify the tests in the PR's order",
-            );
+                PullRequestId(pr),
+                base_revision,
+                &result,
+            )
+            .await;
         }
     }
     if let Some(events) = confirm_repeated_failure_on_target(
@@ -1525,6 +1722,73 @@ async fn finish_tip_run(
     }])
 }
 
+async fn restore_ordered_passes(
+    store: &StateStore,
+    github: &GitHubConnector,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
+    journal: &[JournalLine],
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let mut events = Vec::new();
+    let snapshot = engine.snapshot();
+    for &pr in &snapshot.awaiting_target_run {
+        let Some(row) = snapshot
+            .batches
+            .iter()
+            .rev()
+            .find(|row| row.pull_requests.contains(&pr))
+        else {
+            continue;
+        };
+        let Some(pass) = journal
+            .iter()
+            .rev()
+            .find(|line| {
+                line.kind == "ordered_tip_validation_complete"
+                    && line.detail["batch"].as_u64() == Some(u64::from(row.id.0))
+            })
+            .filter(|line| line.detail["result"].as_str() == Some("passed"))
+        else {
+            continue;
+        };
+        let Some(head) = pass.detail["head"]
+            .as_str()
+            .map(|head| Revision(head.into()))
+        else {
+            continue;
+        };
+        let tests: Vec<String> =
+            serde_json::from_value(pass.detail["tests"].clone()).unwrap_or_default();
+        if !tests.is_empty()
+            && pass.detail["revision"].as_str() == Some(snapshot.target_head_revision.0.as_str())
+            && github.pull_head_sha(pr).await.ok().as_ref() == Some(&head)
+        {
+            events.push(EngineEvent::TipValidationComplete {
+                batch: row.id,
+                batch_failed: tests,
+                tip_failed: vec![],
+            });
+        } else {
+            events.extend(
+                hold_for_order(
+                    store,
+                    github,
+                    opts.write_mode.writes_github_outcomes(),
+                    row.id,
+                    pr,
+                    &head,
+                    unix_now(),
+                    opts.target_recheck_secs
+                        .unwrap_or(DEFAULT_TARGET_RECHECK_SECS),
+                    "The verified test-order result belongs to an earlier PR or target revision",
+                )
+                .await?,
+            );
+        }
+    }
+    Ok(events)
+}
+
 /// Target runs started on an earlier tick with no result yet: read each again; past the
 /// limit, its result is unknown and nobody is evicted.
 pub async fn resume_pending_tip_runs(
@@ -1537,7 +1801,7 @@ pub async fn resume_pending_tip_runs(
     let journal = store
         .read_journal()
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
-    let mut events = Vec::new();
+    let mut events = restore_ordered_passes(store, github, engine, opts, &journal).await?;
     let mut polled: HashMap<String, TipPoll> = HashMap::new();
     for pending in pending_tip_runs(&journal) {
         let poll = match polled.entry(pending.run.clone()) {
@@ -2227,6 +2491,195 @@ mod tests {
             }
         }
         server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn ordered_target_dispatch_requires_a_verified_receipt_before_rejection() {
+        use wiremock::matchers::body_json;
+        for (target_passed, valid_receipt) in [(true, true), (false, true), (true, false)] {
+            let server = MockServer::start().await;
+            let mut config = coalesce_connectors::DepotConfig::new("proj", "acme", "queue")
+                .with_token("test-token");
+            config.api_base = server.uri();
+            config.ordered_ci_workflow = Some("ordered.yml".into());
+            let depot = DepotConnector::new(config).unwrap();
+            let ci = HostCi::Depot(&depot);
+            let github = GitHubConnector::new(GitHubConfig {
+                api_base: server.uri(),
+                token: Some("test-token".into()),
+                ..GitHubConfig::new("acme", "queue")
+            })
+            .unwrap();
+            Mock::given(method("GET"))
+                .and(path("/repos/acme/queue/pulls/1"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"head": {"sha": "pr-head"}})),
+                )
+                .mount(&server)
+                .await;
+
+            let tip = Revision("target-sha".into());
+            let files = ["tests/order_state.py", "tests/test_target.py"];
+            let test = "tests/test_target.py::test_check";
+            Mock::given(method("POST")).and(path("/depot.ci.v1.CIService/DispatchWorkflow"))
+                .and(body_json(serde_json::json!({
+                    "repo": "acme/queue", "workflow": "ordered.yml", "ref": tip.0,
+                    "inputs": { "batch_id": "0", "depot_project": "proj",
+                                "coalesce_test_order": serde_json::json!({"files": files, "tests": [test]}).to_string() }
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"runId": "ordered"})))
+                .expect(1).mount(&server).await;
+            let status = if target_passed { "finished" } else { "failed" };
+            Mock::given(method("POST")).and(path("/depot.ci.v1.CIService/GetRunStatus"))
+                .and(body_json(serde_json::json!({"runId": "ordered"})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "status": status, "workflows": [{"jobs": [{"jobId": "ordered-job", "status": status}]}],
+                })))
+                .expect(2).mount(&server).await;
+            let receipt = format!(
+                "COALESCE_TEST_ORDER_V1 {}",
+                serde_json::json!({
+                    "revision": tip.0, "files": files,
+                    "tests": if valid_receipt { vec![test] } else { vec![] },
+                })
+            );
+            let mut lines = vec![serde_json::json!({"body": receipt})];
+            if !target_passed {
+                lines.push(serde_json::json!({"body": format!("FAILED {test} - order defect")}));
+            }
+            Mock::given(method("POST"))
+                .and(path("/depot.ci.v1.CIService/GetJobAttemptLogs"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"lines": lines, "hasMore": false})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let mut engine = Engine::new(EngineConfig {
+                max_batch_size: 1,
+                ..EngineConfig::default()
+            });
+            engine
+                .step(EngineEvent::TargetBranchAdvanced {
+                    revision: tip.clone(),
+                    force: false,
+                })
+                .unwrap();
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(1),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+            let batch = engine.snapshot().batches[0].id;
+            engine
+                .step(EngineEvent::BatchRevisionReady {
+                    batch,
+                    revision: Revision("tested".into()),
+                })
+                .unwrap();
+            engine
+                .step(EngineEvent::BatchCiFailed {
+                    batch,
+                    kind: coalesce_engine::CiFailureKind::Unknown,
+                    reason: "failed twice".into(),
+                    culprit_belief: None,
+                    failure_evidence: None,
+                })
+                .unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let store = StateStore::new(dir.path());
+            store.ensure_dir().unwrap();
+            for (kind, detail) in [
+                (
+                    "batch_pr_heads",
+                    serde_json::json!({"batch": batch.0, "heads": {"1": "pr-head"}}),
+                ),
+                (
+                    "failure_observed",
+                    serde_json::json!({"batch": batch.0, "batch_failed": [test]}),
+                ),
+                (
+                    "flake_target_confirmation_required",
+                    serde_json::json!({"batch": batch.0, "tests": [test]}),
+                ),
+                (
+                    "graph_suspect_rank",
+                    serde_json::json!({"batch": batch.0, "failed": test, "eliminated_prs": [1]}),
+                ),
+                (
+                    "isolated_test_order",
+                    serde_json::json!({"batch": batch.0, "files": files}),
+                ),
+            ] {
+                store
+                    .append_journal(&JournalLine {
+                        kind: kind.into(),
+                        detail,
+                    })
+                    .unwrap();
+            }
+            let opts = RunOptions {
+                write_mode: RunWriteMode::ShadowSimulate,
+                failure_fixture: None,
+                failure_workspace: None,
+                flake_redispatch: false,
+                target_run_limit_secs: None,
+                target_recheck_secs: None,
+            };
+            assert!(finish_tip_run(
+                &store,
+                &github,
+                &ci,
+                &engine,
+                &opts,
+                batch,
+                &tip,
+                &CiRunId("regular".into()),
+                CiStatus::Passed
+            )
+            .await
+            .unwrap()
+            .is_empty());
+            let events = resume_pending_tip_runs(&store, &github, &ci, &engine, &opts)
+                .await
+                .unwrap();
+            if target_passed && valid_receipt {
+                assert!(matches!(
+                    events.as_slice(),
+                    [EngineEvent::TipValidationComplete { .. }]
+                ));
+            } else {
+                assert_eq!(events, vec![EngineEvent::OrderValidationHeld { batch }]);
+                engine.step(events[0].clone()).unwrap();
+                let next = crate::ordered_validation::release_due_orders(
+                    &store,
+                    engine.snapshot(),
+                    unix_now(),
+                )
+                .unwrap();
+                if target_passed {
+                    assert!(next.is_empty());
+                } else {
+                    assert_eq!(
+                        next,
+                        vec![EngineEvent::RetryAfterOrderHold {
+                            pr: PullRequestId(1)
+                        }]
+                    );
+                }
+            }
+            server.verify().await;
+        }
     }
 
     #[tokio::test]

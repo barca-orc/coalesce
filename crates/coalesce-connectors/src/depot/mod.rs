@@ -52,6 +52,31 @@ impl DepotConnector {
         Ok(CiRunId(ci_run_id(&run_id)))
     }
 
+    pub async fn trigger_ordered_tip_check(
+        &self,
+        revision: Revision,
+        order: &str,
+    ) -> Result<Option<CiRunId>, EffectsError> {
+        let Some(workflow) = self.client.config().ordered_ci_workflow.as_deref() else {
+            return Ok(None);
+        };
+        let id = self
+            .client
+            .dispatch_workflow_with_inputs(&revision.0, 0, workflow, Some(order))
+            .await?;
+        Ok(Some(CiRunId(ci_run_id(&id))))
+    }
+
+    /// Ordered target runs can prove success only through a receipt in their CI output.
+    pub async fn fetch_ordered_target_log(&self, run: &CiRunId) -> Result<RawCiLog, EffectsError> {
+        let jobs = self.per_job_results(run).await?;
+        let mut logs = Vec::new();
+        for job in jobs {
+            logs.push(self.client.job_attempt_logs(&job.job_id).await?);
+        }
+        Ok(RawCiLog::from_text(logs.join("\n")))
+    }
+
     pub async fn per_job_results(
         &self,
         run: &CiRunId,

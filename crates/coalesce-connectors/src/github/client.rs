@@ -420,6 +420,16 @@ impl GitHubClient {
         workflow_file: &str,
         git_ref: &str,
     ) -> Result<(), EffectsError> {
+        self.dispatch_actions_workflow_with_order(workflow_file, git_ref, None)
+            .await
+    }
+
+    pub async fn dispatch_actions_workflow_with_order(
+        &self,
+        workflow_file: &str,
+        git_ref: &str,
+        order: Option<&str>,
+    ) -> Result<(), EffectsError> {
         #[derive(Deserialize)]
         struct Workflow {
             id: u64,
@@ -428,11 +438,13 @@ impl GitHubClient {
             .get_json(&format!("/actions/workflows/{workflow_file}"))
             .await?;
         let url = self.api_url(&format!("/actions/workflows/{}/dispatches", wf.id));
-        let response = retry::send_with_retry(
-            || self.authed(self.http.post(&url).json(&json!({ "ref": git_ref }))),
-            "POST",
-        )
-        .await?;
+        let body = order.map_or_else(
+            || json!({ "ref": git_ref }),
+            |order| json!({ "ref": git_ref, "inputs": { "coalesce_test_order": order } }),
+        );
+        let response =
+            retry::send_with_retry(|| self.authed(self.http.post(&url).json(&body)), "POST")
+                .await?;
         if !response.status().is_success() {
             return Err(EffectsError::Ci(format!(
                 "GitHub workflow dispatch: {}",
@@ -568,7 +580,15 @@ impl GitHubClient {
             .text()
             .await
             .map_err(|e| EffectsError::Ci(e.to_string()))?;
-        Ok(text.chars().take(32_000).collect())
+        if let (Some((prefix, _)), Some((tail, _))) = (
+            text.char_indices().nth(32_000),
+            text.char_indices().rev().nth(32_000),
+        ) {
+            if prefix < tail {
+                return Ok(format!("{}\n{}", &text[..prefix], &text[tail..]));
+            }
+        }
+        Ok(text)
     }
 
     /// Parse `#N` from GitHub merge/squash commit messages.

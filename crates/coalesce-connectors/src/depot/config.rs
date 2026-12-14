@@ -9,6 +9,9 @@ pub struct DepotConfig {
     /// Workflow path relative to repo root (Depot CI `DispatchWorkflow`), e.g. `.depot/workflows/pr-checks.yml`.
     #[serde(default = "default_workflow_path")]
     pub workflow_path: String,
+    /// Optional target workflow that accepts a JSON `coalesce_test_order` input.
+    #[serde(default)]
+    pub ordered_ci_workflow: Option<String>,
     #[serde(default)]
     pub token: Option<String>,
     /// Depot Connect API base (`https://api.depot.dev`), not GitHub.
@@ -35,6 +38,7 @@ impl DepotConfig {
             owner: owner.into(),
             repo: repo.into(),
             workflow_path: default_workflow_path(),
+            ordered_ci_workflow: None,
             token: None,
             api_base: default_api_base(),
         }

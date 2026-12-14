@@ -46,6 +46,9 @@ pub struct GitHubConfig {
     pub disarm_auto_merge_on_evict: bool,
     /// Optional workflow file name for dispatch (repository-relative).
     pub ci_workflow: Option<String>,
+    /// Optional target workflow that accepts a JSON `coalesce_test_order` input.
+    #[serde(default)]
+    pub ordered_ci_workflow: Option<String>,
     /// PAT or app installation token; falls back to `GITHUB_TOKEN` env.
     #[serde(default)]
     pub token: Option<String>,
@@ -89,6 +92,7 @@ impl GitHubConfig {
             tested_status_context: default_tested_status_context(),
             disarm_auto_merge_on_evict: true,
             ci_workflow: None,
+            ordered_ci_workflow: None,
             token: None,
             api_base: default_api_base(),
         }

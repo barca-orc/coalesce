@@ -190,7 +190,29 @@ impl GitHubConnector {
     }
 
     pub async fn trigger_tip_check(&self, revision: Revision) -> Result<CiRunId, EffectsError> {
-        let workflow = self.ci_workflow_file()?;
+        self.trigger_tip_workflow(self.ci_workflow_file()?, revision, None)
+            .await
+    }
+
+    pub async fn trigger_ordered_tip_check(
+        &self,
+        revision: Revision,
+        order: &str,
+    ) -> Result<Option<CiRunId>, EffectsError> {
+        let Some(workflow) = self.config.ordered_ci_workflow.as_deref() else {
+            return Ok(None);
+        };
+        self.trigger_tip_workflow(workflow, revision, Some(order))
+            .await
+            .map(Some)
+    }
+
+    async fn trigger_tip_workflow(
+        &self,
+        workflow: &str,
+        revision: Revision,
+        order: Option<&str>,
+    ) -> Result<CiRunId, EffectsError> {
         let branch = &self.config.target_branch;
         if self.client.target_branch_tip().await? != revision {
             return Err(EffectsError::Ci(
@@ -202,7 +224,7 @@ impl GitHubConnector {
             .dispatched_workflow_runs_at_head(workflow, branch, &revision)
             .await?;
         self.client
-            .dispatch_actions_workflow(workflow, branch)
+            .dispatch_actions_workflow_with_order(workflow, branch, order)
             .await?;
         for _ in 0..30 {
             let runs = self

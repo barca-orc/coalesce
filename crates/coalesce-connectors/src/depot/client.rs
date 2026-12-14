@@ -110,9 +110,23 @@ impl DepotCiClient {
         git_ref: &str,
         batch_id: u32,
     ) -> Result<String, EffectsError> {
+        self.dispatch_workflow_with_inputs(git_ref, batch_id, &self.config.workflow_path, None)
+            .await
+    }
+
+    pub async fn dispatch_workflow_with_inputs(
+        &self,
+        git_ref: &str,
+        batch_id: u32,
+        workflow: &str,
+        order: Option<&str>,
+    ) -> Result<String, EffectsError> {
         let mut inputs: BTreeMap<String, String> = BTreeMap::new();
         inputs.insert("batch_id".into(), batch_id.to_string());
         inputs.insert("depot_project".into(), self.config.project_id.clone());
+        if let Some(order) = order {
+            inputs.insert("coalesce_test_order".into(), order.into());
+        }
         #[derive(Deserialize)]
         struct Dispatched {
             #[serde(rename = "runId")]
@@ -123,7 +137,7 @@ impl DepotCiClient {
                 "DispatchWorkflow",
                 json!({
                     "repo": self.config.repo_slug(),
-                    "workflow": self.config.workflow_path,
+                    "workflow": workflow,
                     "ref": git_ref,
                     "inputs": inputs,
                 }),

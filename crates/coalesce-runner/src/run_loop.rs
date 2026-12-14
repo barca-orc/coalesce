@@ -347,6 +347,20 @@ pub async fn run_tick(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            let due = crate::ordered_validation::release_due_orders(store, engine.snapshot(), now)?;
+            for event in due {
+                let step = engine.step(event)?;
+                command_count += drain_after_step(
+                    &mut engine,
+                    store,
+                    host,
+                    opts,
+                    runtime,
+                    observe,
+                    step.commands,
+                )
+                .await?;
+            }
             let interval = opts
                 .target_recheck_secs
                 .unwrap_or(DEFAULT_TARGET_RECHECK_SECS);
@@ -360,7 +374,9 @@ pub async fn run_tick(
             if (snapshot.target_branch_red
                 || waiting_for_target
                 || snapshot.held_until_target_moves.iter().any(|pr| {
-                    !snapshot.flake_held.contains(pr) && !snapshot.interaction_held.contains(pr)
+                    !snapshot.flake_held.contains(pr)
+                        && !snapshot.interaction_held.contains(pr)
+                        && !snapshot.order_held.contains(pr)
                 }))
                 && *tip == host.branch_tip
                 && crate::isolation_evidence::target_recheck_attempts(&journal, &tip.0)

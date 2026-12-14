@@ -129,6 +129,7 @@ pub fn decision_still_applies(snapshot: &EngineSnapshot, batch: BatchId) -> bool
                 && !b.pull_requests.iter().any(|pr| {
                     snapshot.flake_held.contains(pr)
                         || snapshot.interaction_held.contains(pr)
+                        || snapshot.order_held.contains(pr)
                         || interaction.is_some_and(|session| session.original_prs.contains(pr))
                 })
         })

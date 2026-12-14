@@ -208,6 +208,7 @@ pub struct PendingTipRun {
     pub started_at: u64,
     pub status_errors: u32,
     pub retry_at: u64,
+    pub ordered_files: Option<Vec<String>>,
 }
 
 /// The latest started target run per batch with no `tip_validation_complete` or
@@ -237,7 +238,10 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
             _ => continue,
         };
         match line.kind.as_str() {
-            "tip_run_started" | "tip_run_joined" | "target_health_started" => {
+            "tip_run_started"
+            | "tip_run_joined"
+            | "target_health_started"
+            | "ordered_tip_run_started" => {
                 let text = |k: &str| {
                     line.detail
                         .get(k)
@@ -258,10 +262,15 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
                             .unwrap_or(0),
                         status_errors: 0,
                         retry_at: 0,
+                        ordered_files: serde_json::from_value(line.detail["ordered_files"].clone())
+                            .ok(),
                     },
                 );
             }
-            "tip_validation_complete" | "tip_validation_unknown" | "target_health_complete" => {
+            "tip_validation_complete"
+            | "tip_validation_unknown"
+            | "target_health_complete"
+            | "ordered_tip_validation_complete" => {
                 open.remove(&key);
             }
             _ => {}

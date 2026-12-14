@@ -580,20 +580,35 @@ fn job_repeated_test(jobs: &[JobStatus], batch_failures: &[String]) -> bool {
         {
             continue;
         }
-        if !batch_failures
-            .iter()
-            .any(|test| same_test(&job.job_display_name, test))
-        {
+        let Some(test) = recorded_job_test(&job.job_display_name, batch_failures) else {
             continue;
-        }
-        let first = seen
-            .entry((&job.job_key, &job.job_display_name))
-            .or_insert(&job.job_id);
+        };
+        let first = seen.entry((&job.job_key, test)).or_insert(&job.job_id);
         if *first != &job.job_id {
             return true;
         }
     }
     false
+}
+
+/// Older job attempts stored the Vitest file instead of the test selector.
+fn recorded_job_test<'a>(attempt: &str, batch_failures: &'a [String]) -> Option<&'a str> {
+    if let Some(exact) = batch_failures.iter().find(|test| same_test(attempt, test)) {
+        return Some(exact);
+    }
+    use coalesce_parser::{parse_failure_reference, FailureKind};
+    let file = parse_failure_reference(attempt);
+    if file.kind != FailureKind::TestFile {
+        return None;
+    }
+    let mut candidates = batch_failures.iter().filter(|test| {
+        let reference = parse_failure_reference(test);
+        reference.kind == FailureKind::VitestTest && reference.test_file == file.test_file
+    });
+    let test = candidates.next()?;
+    candidates
+        .all(|candidate| candidate == test)
+        .then_some(test)
 }
 
 fn log_suggests_infrastructure_flake(log: &str) -> bool {
@@ -863,6 +878,22 @@ mod tests {
             ],
             &[vitest_file.into()]
         ));
+    }
+
+    #[test]
+    fn historical_vitest_job_attempts_match_one_named_failure_in_their_file() {
+        let file = "tests/example.test.ts";
+        let named = format!("{file} > suite > first");
+        let other = format!("{file} > suite > second");
+        let jobs = ["attempt-1", "attempt-2"].map(|id| JobStatus {
+            job_id: id.into(),
+            job_key: "vitest".into(),
+            job_display_name: file.into(),
+            status: "failed".into(),
+        });
+
+        assert!(job_repeated_test(&jobs, std::slice::from_ref(&named)));
+        assert!(!job_repeated_test(&jobs, &[named, other]));
     }
 
     #[test]

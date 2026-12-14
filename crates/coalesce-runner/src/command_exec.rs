@@ -8,6 +8,10 @@ use crate::failure_pipeline::{
 };
 use crate::host_ci::HostCi;
 use crate::host_sync::tip_failed_tests_from_store;
+use crate::isolation_evidence::{
+    apply_evidence, deferred_failed_batches, evidence_from_journal, isolating_run_line,
+    target_run_line, RunResult,
+};
 use crate::run_loop::RunOptions;
 use crate::state_store::{JournalLine, StateStore};
 use crate::write_mode::RunWriteMode;
@@ -411,7 +415,7 @@ async fn maybe_analyze_depot_failure(
 ) -> Result<Option<crate::failure_pipeline::FailurePipelineResult>, CommandExecError> {
     let tip_failed = tip_failed_tests_from_store(store);
     if let Some(workspace) = opts.failure_workspace {
-        let case = blame_case_for_batch(
+        let mut case = blame_case_for_batch(
             github,
             engine.snapshot(),
             batch,
@@ -420,6 +424,7 @@ async fn maybe_analyze_depot_failure(
             Some(workspace),
         )
         .await?;
+        apply_journal_evidence(store, engine, &mut case)?;
         let pipeline = run_failure_pipeline_on_case(workspace, case)?;
         journal_failure_pipeline(store, batch, &pipeline, reason)?;
         return Ok(Some(pipeline));
@@ -430,6 +435,78 @@ async fn maybe_analyze_depot_failure(
         return Ok(Some(pipeline));
     }
     Ok(None)
+}
+
+/// Fill solo-on-tip runs and the target result from journaled runs on the current target tip.
+fn apply_journal_evidence(
+    store: &StateStore,
+    engine: &Engine,
+    case: &mut coalesce_blame::BatchBlameCase,
+) -> Result<(), CommandExecError> {
+    let journal = store.read_journal()?;
+    let tip = &engine.snapshot().target_head_revision.0;
+    let evidence = evidence_from_journal(&journal, &case.arming_order, tip);
+    apply_evidence(&evidence, &mut case.observed);
+    Ok(())
+}
+
+/// A batch of one PR with no speculative base, tested on the target tip, is that PR alone.
+fn isolated_pr(engine: &Engine, batch: BatchId) -> Option<u64> {
+    let row = engine.snapshot().batches.iter().find(|b| b.id == batch)?;
+    (row.pull_requests.len() == 1 && row.speculative_base.is_empty())
+        .then(|| row.pull_requests[0].0)
+}
+
+fn journal_isolating_run(
+    store: &StateStore,
+    engine: &Engine,
+    batch: BatchId,
+    result: Option<RunResult>,
+) -> Result<bool, EffectsError> {
+    let (Some(pr), Some(result)) = (isolated_pr(engine, batch), result) else {
+        return Ok(false);
+    };
+    let tip = engine.snapshot().target_head_revision.0.clone();
+    store
+        .append_journal(&isolating_run_line(pr, &tip, &result))
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    Ok(true)
+}
+
+/// After a new isolating or target run, decide again every failed batch still deferred.
+/// Only a changed decision is journaled; the run loop applies it.
+async fn redecide_deferred_batches(
+    store: &StateStore,
+    github: &GitHubConnector,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
+) -> Result<(), CommandExecError> {
+    let Some(workspace) = opts.failure_workspace else {
+        return Ok(());
+    };
+    let journal = store.read_journal()?;
+    let tip_failed = tip_failed_tests_from_store(store);
+    for (batch, observed) in deferred_failed_batches(&journal) {
+        if !engine.snapshot().batches.iter().any(|b| b.id == batch) {
+            continue;
+        }
+        let mut case = blame_case_for_batch(
+            github,
+            engine.snapshot(),
+            batch,
+            &observed,
+            &tip_failed,
+            Some(workspace),
+        )
+        .await?;
+        apply_journal_evidence(store, engine, &mut case)?;
+        let pipeline = run_failure_pipeline_on_case(workspace, case)?;
+        let d = &pipeline.decision;
+        if !d.reject.is_empty() || !d.land.is_empty() || d.retry {
+            journal_failure_pipeline(store, batch, &pipeline, "isolating run recorded")?;
+        }
+    }
+    Ok(())
 }
 
 /// Run `RunCi` through Depot so we can journal the run id for log/blame follow-up.
@@ -498,12 +575,15 @@ async fn dispatch_run_ci(
     };
     let tip_failed = tip_failed_tests_from_store(store);
     let (mut events, observed, log_text, active_run) = match status {
-        coalesce_effects::CiStatus::Passed => (
-            vec![EngineEvent::BatchCiPassed { batch }],
-            None,
-            String::new(),
-            run,
-        ),
+        coalesce_effects::CiStatus::Passed => {
+            journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
+            (
+                vec![EngineEvent::BatchCiPassed { batch }],
+                None,
+                String::new(),
+                run,
+            )
+        }
         coalesce_effects::CiStatus::Failed { reason } => {
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;
             let (observed, log_text, active_run) = maybe_redispatch_for_flake(
@@ -518,6 +598,14 @@ async fn dispatch_run_ci(
             )
             .await?;
             journal_failure_observed(store, batch, &active_run, &observed)?;
+            if observed.deterministic != Some(false) {
+                journal_isolating_run(
+                    store,
+                    engine,
+                    batch,
+                    RunResult::from_failed_tests(false, &observed.batch_failed),
+                )?;
+            }
             use coalesce_connectors::TipCheckOutcome;
             if matches!(
                 github
@@ -631,12 +719,20 @@ async fn dispatch_run_ci(
         }
     }
 
+    if isolated_pr(engine, batch).is_some() {
+        redecide_deferred_batches(store, github, engine, opts)
+            .await
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    }
     Ok(events)
 }
 
 async fn dispatch_run_tip_checks(
     store: &StateStore,
+    github: &GitHubConnector,
     ci: &HostCi<'_>,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
     batch: coalesce_engine::BatchId,
     base_revision: Revision,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
@@ -648,8 +744,9 @@ async fn dispatch_run_tip_checks(
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
 
     let batch_failed = batch_failed_from_journal(store, batch)?;
-    let run = ci.trigger_tip_check(base_revision).await?;
+    let run = ci.trigger_tip_check(base_revision.clone()).await?;
     let status = ci.poll_until_complete(&run).await?;
+    let tip_passed = matches!(status, coalesce_effects::CiStatus::Passed);
     let tip_failed = match status {
         coalesce_effects::CiStatus::Failed { .. }
         | coalesce_effects::CiStatus::Cancelled { .. } => {
@@ -680,6 +777,14 @@ async fn dispatch_run_tip_checks(
             }),
         })
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    if let Some(result) = RunResult::from_failed_tests(tip_passed, &tip_failed) {
+        store
+            .append_journal(&target_run_line(&base_revision.0, &result))
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        redecide_deferred_batches(store, github, engine, opts)
+            .await
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    }
 
     Ok(vec![EngineEvent::TipValidationComplete {
         batch,
@@ -709,7 +814,7 @@ async fn dispatch_one(
             batch,
             base_revision,
         } if opts.write_mode.dispatches_ci() => {
-            dispatch_run_tip_checks(store, ci, batch, base_revision).await
+            dispatch_run_tip_checks(store, github, ci, engine, opts, batch, base_revision).await
         }
         EngineCommand::LandTestedRevision {
             batch,

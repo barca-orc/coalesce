@@ -11,6 +11,7 @@ pub mod failure_pipeline;
 pub mod failure_replay;
 mod host_ci;
 pub mod host_sync;
+pub mod isolation_evidence;
 pub mod parser_registry;
 pub mod replay;
 pub mod run_accounting;

@@ -1,0 +1,343 @@
+//! Isolating runs (one PR alone on the target tip) and target runs, journaled by the CI host
+//! and fed back into the blame case so a deferred decision can follow the run it asked for.
+
+use crate::state_store::JournalLine;
+use coalesce_blame::{ObservedFailures, TargetResult};
+use coalesce_connectors::ObservedCiFailure;
+use coalesce_engine::BatchId;
+use std::collections::{BTreeMap, HashMap};
+
+pub const ISOLATING_RUN: &str = "isolating_run";
+pub const TARGET_RUN: &str = "target_run";
+
+/// What a finished run showed. A failure with no test ids proves nothing and is not recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunResult {
+    Passed,
+    Failed(Vec<String>),
+}
+
+impl RunResult {
+    /// `None` when the run failed but named no failing tests.
+    pub fn from_failed_tests(passed: bool, failed: &[String]) -> Option<Self> {
+        match (passed, failed.is_empty()) {
+            (true, _) => Some(Self::Passed),
+            (false, true) => None,
+            (false, false) => Some(Self::Failed(failed.to_vec())),
+        }
+    }
+
+    fn failed_tests(&self) -> &[String] {
+        match self {
+            Self::Passed => &[],
+            Self::Failed(f) => f,
+        }
+    }
+}
+
+pub fn isolating_run_line(pr: u64, target_revision: &str, result: &RunResult) -> JournalLine {
+    JournalLine {
+        kind: ISOLATING_RUN.into(),
+        detail: serde_json::json!({
+            "pr": pr,
+            "target_revision": target_revision,
+            "passed": matches!(result, RunResult::Passed),
+            "failed": result.failed_tests(),
+        }),
+    }
+}
+
+pub fn target_run_line(target_revision: &str, result: &RunResult) -> JournalLine {
+    JournalLine {
+        kind: TARGET_RUN.into(),
+        detail: serde_json::json!({
+            "target_revision": target_revision,
+            "passed": matches!(result, RunResult::Passed),
+            "failed": result.failed_tests(),
+        }),
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IsolationEvidence {
+    /// PR → tests that failed when it ran alone on the tip (empty: it ran and passed).
+    pub solo_on_tip_failed: HashMap<u64, Vec<String>>,
+    pub target: TargetResult,
+    pub target_failed: Vec<String>,
+}
+
+/// Latest isolating run per PR in `prs` and the latest target run, on `target_revision` only.
+/// Runs on another target revision are stale: the target may have changed under them.
+pub fn evidence_from_journal(
+    lines: &[JournalLine],
+    prs: &[u64],
+    target_revision: &str,
+) -> IsolationEvidence {
+    let mut out = IsolationEvidence::default();
+    for line in lines {
+        let detail = &line.detail;
+        if detail.get("target_revision").and_then(|v| v.as_str()) != Some(target_revision) {
+            continue;
+        }
+        let passed = detail.get("passed").and_then(|v| v.as_bool()) == Some(true);
+        let failed: Vec<String> = detail
+            .get("failed")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(result) = RunResult::from_failed_tests(passed, &failed) else {
+            continue;
+        };
+        match line.kind.as_str() {
+            ISOLATING_RUN => {
+                let Some(pr) = detail.get("pr").and_then(|v| v.as_u64()) else {
+                    continue;
+                };
+                if prs.contains(&pr) {
+                    out.solo_on_tip_failed
+                        .insert(pr, result.failed_tests().to_vec());
+                }
+            }
+            TARGET_RUN => {
+                out.target = match result {
+                    RunResult::Passed => TargetResult::Passed,
+                    RunResult::Failed(_) => TargetResult::Failed,
+                };
+                out.target_failed = result.failed_tests().to_vec();
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Merge journaled runs into a live case. Recorded runs never weaken existing evidence.
+pub fn apply_evidence(evidence: &IsolationEvidence, observed: &mut ObservedFailures) {
+    for (pr, failed) in &evidence.solo_on_tip_failed {
+        observed
+            .solo_on_tip_failed
+            .entry(*pr)
+            .or_insert_with(|| failed.clone());
+    }
+    if observed.target == TargetResult::Unknown {
+        observed.target = evidence.target;
+    }
+    for t in &evidence.target_failed {
+        if !observed.develop_failed.contains(t) {
+            observed.develop_failed.push(t.clone());
+        }
+    }
+}
+
+fn strings(v: Option<&serde_json::Value>) -> Vec<String> {
+    v.and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Failed batches whose latest `batch_outcome_decision` is a defer (no reject, land or retry),
+/// with the failure rebuilt from their latest `failure_observed` line.
+pub fn deferred_failed_batches(lines: &[JournalLine]) -> Vec<(BatchId, ObservedCiFailure)> {
+    let mut observed: BTreeMap<u64, ObservedCiFailure> = BTreeMap::new();
+    let mut deferred: BTreeMap<u64, bool> = BTreeMap::new();
+    for line in lines {
+        let Some(batch) = line.detail.get("batch").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        match line.kind.as_str() {
+            "failure_observed" => {
+                observed.insert(
+                    batch,
+                    ObservedCiFailure {
+                        batch_failed: strings(line.detail.get("batch_failed")),
+                        develop_failed: strings(line.detail.get("develop_failed")),
+                        deterministic: line.detail.get("deterministic").and_then(|v| v.as_bool()),
+                        log_excerpt: String::new(),
+                    },
+                );
+            }
+            "batch_outcome_decision" => {
+                let empty = |k: &str| {
+                    line.detail
+                        .get(k)
+                        .and_then(|v| v.as_array())
+                        .is_none_or(|a| a.is_empty())
+                };
+                let retry = line.detail.get("retry").and_then(|v| v.as_bool()) == Some(true);
+                deferred.insert(batch, empty("reject") && empty("land") && !retry);
+            }
+            _ => {}
+        }
+    }
+    deferred
+        .into_iter()
+        .filter(|(_, is_defer)| *is_defer)
+        .filter_map(|(b, _)| {
+            let o = observed.get(&b)?;
+            (!o.batch_failed.is_empty()).then(|| (BatchId(b as u32), o.clone()))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(tests: &[&str]) -> RunResult {
+        RunResult::Failed(tests.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn latest_runs_on_the_same_target_revision_win() {
+        let lines = vec![
+            isolating_run_line(1, "old", &failed(&["t::a"])),
+            isolating_run_line(1, "tip", &failed(&["t::a"])),
+            isolating_run_line(2, "tip", &RunResult::Passed),
+            isolating_run_line(3, "tip", &failed(&["t::a"])),
+            target_run_line("old", &failed(&["t::a"])),
+            target_run_line("tip", &RunResult::Passed),
+        ];
+        let ev = evidence_from_journal(&lines, &[1, 2], "tip");
+        assert_eq!(
+            ev.solo_on_tip_failed.get(&1),
+            Some(&vec!["t::a".to_string()])
+        );
+        assert_eq!(ev.solo_on_tip_failed.get(&2), Some(&vec![]));
+        assert!(!ev.solo_on_tip_failed.contains_key(&3));
+        assert_eq!(ev.target, TargetResult::Passed);
+    }
+
+    #[test]
+    fn stale_or_empty_runs_prove_nothing() {
+        assert_eq!(RunResult::from_failed_tests(false, &[]), None);
+        let lines = vec![target_run_line("old", &RunResult::Passed)];
+        assert_eq!(
+            evidence_from_journal(&lines, &[1], "tip").target,
+            TargetResult::Unknown
+        );
+    }
+
+    #[test]
+    fn only_batches_still_deferred_are_listed() {
+        let j = |kind: &str, d: serde_json::Value| JournalLine {
+            kind: kind.into(),
+            detail: d,
+        };
+        let lines = vec![
+            j(
+                "failure_observed",
+                serde_json::json!({"batch": 1, "batch_failed": ["t::a"]}),
+            ),
+            j(
+                "batch_outcome_decision",
+                serde_json::json!({"batch": 1, "reject": [], "land": [], "retry": false}),
+            ),
+            j(
+                "failure_observed",
+                serde_json::json!({"batch": 2, "batch_failed": ["t::b"]}),
+            ),
+            j(
+                "batch_outcome_decision",
+                serde_json::json!({"batch": 2, "reject": [], "land": [], "retry": false}),
+            ),
+            j(
+                "batch_outcome_decision",
+                serde_json::json!({"batch": 2, "reject": [7], "land": [], "retry": false}),
+            ),
+            j(
+                "failure_observed",
+                serde_json::json!({"batch": 3, "batch_failed": ["t::c"]}),
+            ),
+            j(
+                "batch_outcome_decision",
+                serde_json::json!({"batch": 3, "reject": [], "land": [], "retry": true}),
+            ),
+        ];
+        let got = deferred_failed_batches(&lines);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, BatchId(1));
+        assert_eq!(got[0].1.batch_failed, vec!["t::a".to_string()]);
+    }
+
+    #[test]
+    fn defer_then_isolating_and_target_runs_lead_to_a_decision() {
+        use coalesce_blame::{
+            analyses_from_blame, decide_with_replay_rules, BatchBlameCase, BlameResult,
+        };
+        let failed_test = "tests/a.py::t".to_string();
+        let mut journal = vec![
+            JournalLine {
+                kind: "failure_observed".into(),
+                detail: serde_json::json!({"batch": 1, "batch_failed": [failed_test]}),
+            },
+            JournalLine {
+                kind: "batch_outcome_decision".into(),
+                detail: serde_json::json!({"batch": 1, "reject": [], "land": [], "retry": false}),
+            },
+        ];
+        let decide = |journal: &[JournalLine]| {
+            let (_, observed) = deferred_failed_batches(journal).pop().expect("deferred");
+            let mut case = BatchBlameCase {
+                id: "live".into(),
+                language: "python".into(),
+                summary: String::new(),
+                arming_order: vec![1, 2],
+                prs: vec![],
+                observed: ObservedFailures {
+                    batch_failed: observed.batch_failed,
+                    ..Default::default()
+                },
+                materialize: Default::default(),
+                base_fixture_files: Default::default(),
+            };
+            apply_evidence(
+                &evidence_from_journal(journal, &[1, 2], "tip"),
+                &mut case.observed,
+            );
+            let blamed = vec![BlameResult {
+                failure: failed_test.clone(),
+                implicated_prs: vec![1, 2],
+                eliminated_prs: vec![],
+                rank_details: vec![],
+            }];
+            decide_with_replay_rules(&case, &analyses_from_blame(&case, &blamed), &blamed)
+        };
+        let before = decide(&journal);
+        assert!(before.reject.is_empty() && before.land.is_empty());
+
+        journal.push(isolating_run_line(1, "tip", &RunResult::Passed));
+        journal.push(isolating_run_line(2, "tip", &failed(&["tests/a.py::t"])));
+        let solo_only = decide(&journal);
+        assert!(
+            solo_only.reject.is_empty(),
+            "target still unknown: {solo_only:?}"
+        );
+
+        journal.push(target_run_line("tip", &RunResult::Passed));
+        let after = decide(&journal);
+        assert_eq!(after.reject, vec![2]);
+        assert_eq!(after.land, vec![1]);
+    }
+
+    #[test]
+    fn apply_fills_unknown_target_and_solo_runs() {
+        let ev = IsolationEvidence {
+            solo_on_tip_failed: HashMap::from([(5, vec!["t::a".into()])]),
+            target: TargetResult::Failed,
+            target_failed: vec!["t::b".into()],
+        };
+        let mut observed = ObservedFailures::default();
+        apply_evidence(&ev, &mut observed);
+        assert_eq!(observed.target, TargetResult::Failed);
+        assert_eq!(observed.develop_failed, vec!["t::b".to_string()]);
+        assert!(observed.solo_on_tip_failed.contains_key(&5));
+    }
+}

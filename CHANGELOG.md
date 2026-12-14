@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.23 (2026-12-14)
+
+- **Live (bar D):** the CI host now records the evidence the reject rule needs. Each run of a one-PR batch with no speculative base journals an `isolating_run` (PR, target revision, passed or failing tests). Each tip check journals a `target_run`. A failure that names no tests, or a run whose retry passed, records nothing.
+- **Live:** the live blame case takes solo-on-tip runs and the target result from runs on the current target revision only, so evidence from an older tip is ignored. After each isolating or target run, every failed batch whose latest decision is still a defer is decided again. A changed decision is journaled and applied by the run loop, so a defer leads to a run and then a decision.
+- **Run loop:** a later decision for a batch stays pending after an earlier one was applied. Previously any applied decision (even a defer) blocked every later one for that batch.
+
 ## 0.0.22 (2026-12-14)
 
 - **Blame (bar A):** when several PRs each failed alone on the same test, every one is rejected. Previously one was picked from a HashMap at random and the other landed. Culprit sets list each solo-failed PR as its own set in arming order, and both decision paths reject every singleton set.

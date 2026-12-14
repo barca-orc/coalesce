@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.38 (2026-12-14)
+
+- **Replay cost (item 68):** run accounting no longer reads the answer key. It counts what the decision and the engine would start. A deferred multi-PR decision adds the engine's worst-case probes: up to the rank budget alone, then halving down to one suspect, then that suspect alone, over graph survivors (the union across failures) with no solo run yet. It also adds a target run when any failing test has no target result, or when probes will reach a culprit (the engine checks the target before evicting). A deferred one-PR decision adds its target run. New `target_runs` field; `projected_probe_runs` is now a bound.
+
 ## 0.0.37 (2026-12-14)
 
 - **Engine (item 38, cost cap):** once our own target run finds the target red on a revision (`target_red_by_run`), that revision stays red. A host "green" report, which comes from an empty tip failure list and may mean no data, no longer lifts the halt; only a recheck (`TargetRecheckDue`) or a new target revision does. A one-PR failure on a revision already known red starts no further target run: the PR is held until the target changes, and nobody is evicted. With 10 PRs and a red target, the audit's live scenario takes 7 runs (it measured 86 at 0.0.29).

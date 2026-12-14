@@ -1,4 +1,8 @@
 //! CI runs and minutes a failure decision costs, for scoring replay corpora on cost.
+//!
+//! Counted from what the decision and the engine would start, never from an answer key: the
+//! culprit's place is unknown, so probes are the engine's worst case (rank budget, then
+//! halving, then the last suspect alone).
 
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -14,10 +18,12 @@ pub struct RunAccountingInput<'a> {
     pub retry: bool,
     /// The decision neither rejects nor lands anyone yet.
     pub deferred: bool,
-    /// Graph survivors in probe order (highest rank first).
-    pub suspect_order: &'a [u64],
-    /// The PR the answer key blames, when there is one.
-    pub breaker: Option<u64>,
+    /// PRs the graph keeps as suspects for any failing test.
+    pub survivors: BTreeSet<u64>,
+    /// Every failing test has a recorded target result.
+    pub target_known: bool,
+    /// Rank-ordered probes before the engine falls back to halving.
+    pub ranked_probe_budget: u32,
     /// Wall-clock CI minutes for one run, when known.
     pub minutes_per_run: Option<f64>,
 }
@@ -29,19 +35,41 @@ pub struct RunAccounting {
     pub retry_runs: u32,
     /// Solo runs already in the evidence (multi-PR batches; a one-PR batch's solo is the batch).
     pub recorded_solo_runs: u32,
-    /// Solo probes a deferred decision still needs, in rank order, to reach the breaker.
+    /// Target runs a deferred decision still needs (unknown target, or the culprit's check).
+    pub target_runs: u32,
+    /// Probe runs a deferred multi-PR decision may still need, at most.
     pub projected_probe_runs: u32,
     pub total_runs: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minutes: Option<f64>,
 }
 
+fn ceil_log2(n: u32) -> u32 {
+    if n <= 1 {
+        0
+    } else {
+        32 - (n - 1).leading_zeros()
+    }
+}
+
+/// Engine worst case to isolate one of `n` suspects: up to `budget` alone in rank order, then
+/// halving down to one, then that one alone.
+pub fn worst_case_probes(n: u32, budget: u32) -> u32 {
+    match n {
+        0 => 0,
+        1 => 1,
+        _ => {
+            let ranked = budget.min(n - 1);
+            ranked + ceil_log2(n - ranked) + 1
+        }
+    }
+}
+
 /// Runs spent and still needed for one decision.
 ///
-/// A retry is its own next run. Otherwise every deferred decision needs at least one more run:
-/// a one-PR batch runs the target; a multi-PR batch probes PRs without a solo run in rank
-/// order, stopping at a known breaker. A breaker missing from the order (graph-eliminated)
-/// costs every unprobed PR; with no breaker, every unprobed survivor.
+/// A retry is its own next run. A deferred decision needs a target run when any failing test
+/// has no target result, or when probes will reach a culprit (the engine checks the target
+/// before evicting it), and it always needs at least one more run.
 pub fn account_runs(input: &RunAccountingInput<'_>) -> RunAccounting {
     let multi_pr = input.arming_order.len() > 1;
     let recorded_solo_runs = if multi_pr {
@@ -49,34 +77,27 @@ pub fn account_runs(input: &RunAccountingInput<'_>) -> RunAccounting {
     } else {
         0
     };
-    let unprobed = |prs: &[u64]| -> Vec<u64> {
-        prs.iter()
-            .copied()
-            .filter(|pr| !(multi_pr && input.solo_run_prs.contains(pr)))
-            .collect()
-    };
-    let projected_probe_runs = if !input.deferred || input.retry {
-        0
-    } else if !multi_pr {
-        1
+    let (target_runs, projected_probe_runs) = if !input.deferred || input.retry {
+        (0, 0)
+    } else if multi_pr {
+        let unprobed = input
+            .survivors
+            .iter()
+            .filter(|pr| !input.solo_run_prs.contains(pr))
+            .count() as u32;
+        let probes = worst_case_probes(unprobed, input.ranked_probe_budget);
+        let target = u32::from(!input.target_known || probes > 0);
+        (target.max(u32::from(probes == 0)), probes)
     } else {
-        let order = unprobed(input.suspect_order);
-        match input.breaker {
-            Some(b) if input.solo_run_prs.contains(&b) => 0,
-            Some(b) => match order.iter().position(|pr| *pr == b) {
-                Some(i) => i as u32 + 1,
-                None => unprobed(input.arming_order).len() as u32,
-            },
-            None => order.len() as u32,
-        }
-        .max(1)
+        (1, 0)
     };
     let retry_runs = u32::from(input.retry);
-    let total_runs = 1 + retry_runs + recorded_solo_runs + projected_probe_runs;
+    let total_runs = 1 + retry_runs + recorded_solo_runs + target_runs + projected_probe_runs;
     RunAccounting {
         batch_runs: 1,
         retry_runs,
         recorded_solo_runs,
+        target_runs,
         projected_probe_runs,
         total_runs,
         minutes: input.minutes_per_run.map(|m| m * f64::from(total_runs)),
@@ -87,48 +108,61 @@ pub fn account_runs(input: &RunAccountingInput<'_>) -> RunAccounting {
 mod tests {
     use super::*;
 
-    fn input<'a>(arming: &'a [u64], order: &'a [u64]) -> RunAccountingInput<'a> {
+    fn input(arming: &[u64], survivors: &[u64]) -> RunAccountingInput<'static> {
         RunAccountingInput {
-            arming_order: arming,
-            suspect_order: order,
+            arming_order: Box::leak(arming.to_vec().into_boxed_slice()),
+            survivors: survivors.iter().copied().collect(),
+            ranked_probe_budget: 3,
             ..Default::default()
         }
     }
 
     #[test]
-    fn reject_on_recorded_solo_costs_batch_plus_solo() {
-        let mut i = input(&[1, 2, 3], &[2, 1]);
+    fn worst_case_probe_bound() {
+        assert_eq!(worst_case_probes(0, 3), 0);
+        assert_eq!(worst_case_probes(1, 3), 1);
+        assert_eq!(worst_case_probes(2, 3), 2);
+        assert_eq!(worst_case_probes(4, 3), 4);
+        assert_eq!(worst_case_probes(10, 3), 3 + 3 + 1);
+    }
+
+    #[test]
+    fn decided_batch_costs_only_its_runs() {
+        let mut i = input(&[1, 2, 3], &[2]);
         i.solo_run_prs = BTreeSet::from([2]);
-        i.breaker = Some(2);
         i.minutes_per_run = Some(10.0);
         let got = account_runs(&i);
-        assert_eq!(got.total_runs, 2);
-        assert_eq!(got.projected_probe_runs, 0);
-        assert_eq!(got.minutes, Some(20.0));
+        assert_eq!((got.total_runs, got.minutes), (2, Some(20.0)));
     }
 
     #[test]
-    fn defer_probes_in_rank_order_until_breaker() {
-        let mut i = input(&[1, 2, 3, 4], &[4, 3, 1]);
+    fn deferred_multi_pr_counts_probes_and_the_target_run() {
+        let mut i = input(&[1, 2, 3, 4], &[1, 2, 3, 4]);
         i.deferred = true;
-        i.breaker = Some(1);
-        assert_eq!(account_runs(&i).projected_probe_runs, 3);
-        assert_eq!(account_runs(&i).total_runs, 4);
-    }
-
-    #[test]
-    fn eliminated_breaker_costs_every_unprobed_pr() {
-        let mut i = input(&[1, 2, 3, 4], &[4, 3]);
-        i.deferred = true;
-        i.breaker = Some(1);
-        i.solo_run_prs = BTreeSet::from([4]);
         let got = account_runs(&i);
-        assert_eq!(got.recorded_solo_runs, 1);
-        assert_eq!(got.projected_probe_runs, 3);
+        assert_eq!(got.projected_probe_runs, 4);
+        assert_eq!(got.target_runs, 1);
+        assert_eq!(got.total_runs, 6);
     }
 
     #[test]
-    fn retry_without_breaker_needs_no_probes() {
+    fn deferred_with_every_survivor_probed_needs_only_the_target() {
+        let mut i = input(&[1, 2], &[1]);
+        i.deferred = true;
+        i.solo_run_prs = BTreeSet::from([1, 2]);
+        let got = account_runs(&i);
+        assert_eq!((got.projected_probe_runs, got.target_runs), (0, 1));
+    }
+
+    #[test]
+    fn deferred_one_pr_batch_needs_a_target_run() {
+        let mut i = input(&[7], &[7]);
+        i.deferred = true;
+        assert_eq!(account_runs(&i).total_runs, 2);
+    }
+
+    #[test]
+    fn retry_is_the_next_run() {
         let mut i = input(&[1, 2], &[1, 2]);
         i.deferred = true;
         i.retry = true;
@@ -137,30 +171,5 @@ mod tests {
             (got.retry_runs, got.projected_probe_runs, got.total_runs),
             (1, 0, 2)
         );
-    }
-
-    #[test]
-    fn deferred_one_pr_batch_needs_a_target_run() {
-        let mut i = input(&[7], &[7]);
-        i.solo_run_prs = BTreeSet::from([7]);
-        i.deferred = true;
-        i.breaker = Some(7);
-        let got = account_runs(&i);
-        assert_eq!((got.recorded_solo_runs, got.total_runs), (0, 2));
-    }
-
-    #[test]
-    fn deferred_with_breaker_already_probed_still_needs_a_run() {
-        let mut i = input(&[1, 2], &[1, 2]);
-        i.solo_run_prs = BTreeSet::from([1]);
-        i.deferred = true;
-        i.breaker = Some(1);
-        assert_eq!(account_runs(&i).projected_probe_runs, 1);
-    }
-
-    #[test]
-    fn decided_one_pr_batch_costs_only_the_batch() {
-        let i = input(&[7], &[7]);
-        assert_eq!(account_runs(&i).total_runs, 1);
     }
 }

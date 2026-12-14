@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.54 (2026-12-14)
+
+- **Queue:** an unknown target check after a first shared-batch failure holds the affected batch and frees its testing slot for unrelated PRs.
+
 ## 0.0.53 (2026-12-14)
 
 - **Queue:** after five rechecks of a failing target, post one queue notice and continue target-only checks hourly by default. A passing target check wakes the queue.

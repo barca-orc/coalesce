@@ -2334,7 +2334,22 @@ impl Engine {
     /// No usable target result: evict nobody. The PR that failed alone leaves the bisect and
     /// waits for a new target revision rather than being retested on the same tip.
     fn tip_validation_unknown(&mut self, batch: BatchId) {
-        for pr in self.batch_pull_requests(batch) {
+        let members = self.batch_pull_requests(batch);
+        // A first shared failure still owns its testing slot while waiting for target CI.
+        // Release it and discard speculative trees that include PRs we are about to hold.
+        if let Some(row) = self.inner.batches.iter_mut().find(|row| {
+            row.id == batch
+                && !row.is_bisect_probe
+                && matches!(row.status, BatchStatus::Testing { .. })
+        }) {
+            row.status = BatchStatus::Failed {
+                reason: "target health could not be verified".into(),
+            };
+            for pr in &members {
+                self.invalidate_batches_referencing_pr(*pr);
+            }
+        }
+        for pr in members {
             self.inner.awaiting_target_run.remove(&pr);
             if self.pr_is_terminal(pr) {
                 continue;

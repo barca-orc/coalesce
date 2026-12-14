@@ -1812,6 +1812,38 @@ pub async fn resume_pending_tip_runs(
         };
         events.extend(apply_tip_poll(store, github, ci, engine, opts, &pending, poll).await?);
     }
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let tip = &engine.snapshot().target_head_revision.0;
+    if let Some((completed_at, _)) = journal
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, line)| {
+            line.kind == TARGET_HEALTH_COMPLETE && line.detail["revision"].as_str() == Some(tip)
+        })
+        .filter(|(_, line)| line.detail["passed"].is_null())
+    {
+        for batch in &engine.snapshot().batches {
+            if !matches!(batch.status, coalesce_engine::BatchStatus::Testing { .. }) {
+                continue;
+            }
+            let deferred = journal[..completed_at]
+                .iter()
+                .rev()
+                .find(|line| line.detail["batch"].as_u64() == Some(u64::from(batch.id.0)));
+            if deferred.is_some_and(|line| {
+                line.kind == "ci_poll_deferred"
+                    && line.detail["waiting_for_target_health"].as_str() == Some(tip)
+            }) {
+                events.push(EngineEvent::TipValidationUnknown {
+                    batch: batch.id,
+                    reason: "target health is unknown after the first batch failure".into(),
+                });
+            }
+        }
+    }
     Ok(events)
 }
 
@@ -2490,6 +2522,129 @@ mod tests {
                     .is_empty());
             }
         }
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn unknown_target_health_holds_only_the_failed_shared_batch() {
+        let server = MockServer::start().await;
+        let mut config =
+            coalesce_connectors::DepotConfig::new("proj", "acme", "queue").with_token("test-token");
+        config.api_base = server.uri();
+        let depot = DepotConnector::new(config).unwrap();
+        let ci = HostCi::Depot(&depot);
+        let github = GitHubConnector::new(GitHubConfig {
+            api_base: server.uri(),
+            token: Some("test-token".into()),
+            ..GitHubConfig::new("acme", "queue")
+        })
+        .unwrap();
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/GetRunStatus"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status": "cancelled"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 2,
+            ..EngineConfig::default()
+        });
+        let tip = engine.snapshot().target_head_revision.clone();
+        for number in 1..=3 {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(number),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        let batch = engine.snapshot().batches[0].id;
+        assert_eq!(
+            engine.snapshot().batches[0].pull_requests,
+            [PullRequestId(1), PullRequestId(2)]
+        );
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch,
+                revision: Revision("failed-batch".into()),
+            })
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let store = StateStore::new(directory.path());
+        store.ensure_dir().unwrap();
+        for (kind, detail) in [
+            (
+                "ci_poll_deferred",
+                serde_json::json!({
+                    "batch": batch.0, "waiting_for_target_health": tip.0,
+                }),
+            ),
+            (
+                TARGET_HEALTH_STARTED,
+                serde_json::json!({
+                    "revision": tip.0, "run": "depot-run-target-check", "started_at": unix_now(),
+                }),
+            ),
+        ] {
+            store
+                .append_journal(&JournalLine {
+                    kind: kind.into(),
+                    detail,
+                })
+                .unwrap();
+        }
+        let opts = RunOptions {
+            write_mode: RunWriteMode::ShadowSimulate,
+            failure_fixture: None,
+            failure_workspace: None,
+            flake_redispatch: false,
+            target_run_limit_secs: None,
+            target_recheck_secs: None,
+        };
+        let events = resume_pending_tip_runs(&store, &github, &ci, &engine, &opts)
+            .await
+            .unwrap();
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::TipValidationUnknown { batch: held, .. }] if *held == batch)
+        );
+        engine.step(events[0].clone()).unwrap();
+        assert!(!engine.snapshot().queue_halted);
+        assert_eq!(
+            engine.snapshot().held_until_target_moves,
+            [PullRequestId(1), PullRequestId(2)].into()
+        );
+        engine.step(EngineEvent::FlushBatchFormation).unwrap();
+        let next = engine.snapshot().batches.last().unwrap();
+        assert_eq!(next.pull_requests, [PullRequestId(3)]);
+        assert!(next.speculative_base.is_empty());
+        let next_batch = next.id;
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: next_batch,
+                revision: Revision("healthy-batch".into()),
+            })
+            .unwrap();
+        let step = engine
+            .step(EngineEvent::BatchCiPassed { batch: next_batch })
+            .unwrap();
+        assert!(step.commands.iter().any(|command| matches!(command,
+            EngineCommand::LandTestedRevision { pull_requests, .. } if pull_requests == &[PullRequestId(3)]
+        )));
+        assert!(
+            resume_pending_tip_runs(&store, &github, &ci, &engine, &opts)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         server.verify().await;
     }
 

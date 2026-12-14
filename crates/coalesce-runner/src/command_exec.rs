@@ -1444,6 +1444,14 @@ async fn finish_tip_run(
                 .iter()
                 .any(|tip| pytest_node_ids_match(tip, failed))
         });
+    if &engine.snapshot().target_head_revision != base_revision {
+        return tip_validation_unknown(
+            store,
+            batch,
+            run,
+            "target revision changed during validation",
+        );
+    }
     if !all_failed_on_target {
         let journal = store
             .read_journal()
@@ -1458,23 +1466,15 @@ async fn finish_tip_run(
                 "no repeated named failure was confirmed on the PR's isolated tree",
             );
         };
-        if &engine.snapshot().target_head_revision != base_revision {
+        let tested = batch_pr_heads_from_journal(store, batch)?.remove(&pr);
+        let current = github.pull_head_sha(PullRequestId(pr)).await.ok();
+        if tested.is_none() || current != tested {
             return tip_validation_unknown(
                 store,
                 batch,
                 run,
-                "target revision changed during validation",
+                "current PR head could not be verified against the tested tree",
             );
-        }
-        if let Some(tested) = batch_pr_heads_from_journal(store, batch)?.get(&pr) {
-            if github.pull_head_sha(PullRequestId(pr)).await.as_ref().ok() != Some(tested) {
-                return tip_validation_unknown(
-                    store,
-                    batch,
-                    run,
-                    "current PR head could not be verified against the tested tree",
-                );
-            }
         }
     }
     if let Some(pr) = isolated_pr(engine, batch) {
@@ -2022,7 +2022,7 @@ mod tests {
             &engine,
             &opts,
             batch,
-            &Revision("target".into()),
+            &engine.snapshot().target_head_revision,
             &CiRunId("unconfirmed-target".into()),
             CiStatus::Passed,
         )

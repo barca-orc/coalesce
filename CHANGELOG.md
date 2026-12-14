@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.37 (2026-12-14)
+
+- **Engine (item 38, cost cap):** once our own target run finds the target red on a revision (`target_red_by_run`), that revision stays red. A host "green" report, which comes from an empty tip failure list and may mean no data, no longer lifts the halt; only a recheck (`TargetRecheckDue`) or a new target revision does. A one-PR failure on a revision already known red starts no further target run: the PR is held until the target changes, and nobody is evicted. With 10 PRs and a red target, the audit's live scenario takes 7 runs (it measured 86 at 0.0.29).
+
 ## 0.0.36 (2026-12-14)
 
 - **Replay (items 77, 78):** "absent on target" no longer comes from a name that fails to match. A failing test is absent only when its name is a test file (`test_*.py`, `*_test.py`, `*.test.ts`, `*.spec.ts`, ...), no file on the target tree ends with that path (pytest may print it below a project folder), and a PR in the batch adds a file that does. A job name such as `unit (shard 1/4)` or `lint / eslint` was read as a missing test file, so a lone PR was rejected with no target run; a test in a subfolder caused the same, and the other PRs landed.

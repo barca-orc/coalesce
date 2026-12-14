@@ -163,6 +163,10 @@ pub struct EngineSnapshot {
     /// PRs whose target run showed the target red; held until the target revision changes.
     #[serde(default)]
     pub held_until_target_moves: BTreeSet<PullRequestId>,
+    /// Target revision our own target run found red. On it, a host "green" report (which may
+    /// mean no data) does not lift the halt, and no further target run is started.
+    #[serde(default)]
+    pub target_red_by_run: Option<Revision>,
     pub target_head_revision: crate::ids::Revision,
     pub last_tested_target_revision: Option<crate::ids::Revision>,
     /// Revision last CI-tested per batch (for flake retry after bisect).
@@ -196,6 +200,7 @@ impl Default for EngineSnapshot {
             target_red_revision: None,
             awaiting_target_run: BTreeSet::new(),
             held_until_target_moves: BTreeSet::new(),
+            target_red_by_run: None,
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
             last_batch_test_revision: std::collections::BTreeMap::new(),
@@ -374,6 +379,7 @@ impl Engine {
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::TargetRecheckDue => {
+                self.inner.target_red_by_run = None;
                 if !self.inner.held_until_target_moves.is_empty() {
                     self.release_held_for_red_target();
                     self.clear_target_red();
@@ -395,6 +401,9 @@ impl Engine {
                 }
             }
             EngineEvent::TargetBranchAdvanced { revision, force } => {
+                if self.inner.target_red_by_run.as_ref() != Some(&revision) {
+                    self.inner.target_red_by_run = None;
+                }
                 if self.inner.target_red_revision.as_ref() != Some(&revision) {
                     self.release_held_for_red_target();
                 }
@@ -409,7 +418,7 @@ impl Engine {
             EngineEvent::TargetBranchHealth { red } => {
                 if red {
                     self.mark_target_red();
-                } else {
+                } else if !self.target_known_red_by_run() {
                     self.clear_target_red();
                 }
             }
@@ -1930,6 +1939,22 @@ impl Engine {
                         commands,
                     );
                 };
+                // The target is already known red on this revision: no further target run;
+                // hold the PR until the target changes (evict nobody).
+                if self.target_known_red_by_run() {
+                    for pr in prs {
+                        if self.pr_is_terminal(*pr) {
+                            continue;
+                        }
+                        if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == *pr) {
+                            item.status = QueueItemStatus::BisectHeld;
+                        }
+                        self.inner.held_until_target_moves.insert(*pr);
+                        self.drop_from_bisect(*pr);
+                    }
+                    self.record_batch_failure_outcome(false);
+                    return Ok(());
+                }
                 // Nothing built on the failed PR may land, and the PR is not retested, while the
                 // target run is pending.
                 for pr in prs {
@@ -1989,6 +2014,7 @@ impl Engine {
             self.abort_batch_stale(batch, "tip validation: failures also on target branch")?;
             self.inner.ci_attempts.remove(&batch);
             self.mark_target_red();
+            self.inner.target_red_by_run = Some(self.inner.target_head_revision.clone());
             for pr in self.batch_pull_requests(batch) {
                 if let Some(item) = self.inner.queue.iter_mut().find(|q| q.pr == pr) {
                     if !matches!(
@@ -2030,6 +2056,10 @@ impl Engine {
             self.clear_bisect_segments();
             self.inner.foreign_bisect_segments.clear();
         }
+    }
+
+    fn target_known_red_by_run(&self) -> bool {
+        self.inner.target_red_by_run.as_ref() == Some(&self.inner.target_head_revision)
     }
 
     fn clear_target_red(&mut self) {
@@ -3687,6 +3717,83 @@ mod tests {
             })
             .unwrap();
         assert_eq!(held(&engine), 0, "target moved: retest");
+    }
+
+    /// Every batch and probe fails because the target itself is red; the host keeps
+    /// reporting the target green (no data). Returns the number of CI and target runs.
+    fn runs_on_a_red_target(n: u64, ticks: usize) -> (usize, usize) {
+        let mut engine = Engine::new(EngineConfig::default());
+        let mut commands: std::collections::VecDeque<EngineCommand> = Default::default();
+        for pr in 1..=n {
+            let step = engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(pr),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+            commands.extend(step.commands);
+        }
+        let (mut ci, mut tip) = (0, 0);
+        for _ in 0..ticks {
+            for event in [
+                EngineEvent::TargetBranchHealth { red: false },
+                EngineEvent::FormationDeadlineElapsed {
+                    force_partial: true,
+                },
+            ] {
+                commands.extend(engine.step(event).unwrap().commands);
+            }
+            let mut guard = 0;
+            while let Some(cmd) = commands.pop_front() {
+                guard += 1;
+                assert!(guard < 500);
+                let events = match cmd {
+                    EngineCommand::StartBatch { batch, .. } => {
+                        vec![EngineEvent::BatchRevisionReady {
+                            batch,
+                            revision: Revision(format!("rev-{}", batch.0)),
+                        }]
+                    }
+                    EngineCommand::RunCi { batch, .. } => {
+                        ci += 1;
+                        vec![EngineEvent::BatchCiFailed {
+                            batch,
+                            reason: "tests/t.py::t".into(),
+                            kind: CiFailureKind::Unknown,
+                            culprit_belief: None,
+                            failure_evidence: None,
+                        }]
+                    }
+                    EngineCommand::RunTipChecks { batch, .. } => {
+                        tip += 1;
+                        vec![EngineEvent::TipValidationComplete {
+                            batch,
+                            batch_failed: vec!["tests/t.py::t".into()],
+                            tip_failed: vec!["tests/t.py::t".into()],
+                        }]
+                    }
+                    _ => vec![],
+                };
+                for event in events {
+                    commands.extend(engine.step(event).unwrap().commands);
+                }
+            }
+        }
+        assert!(evicted(&engine).is_empty(), "a red target evicts nobody");
+        (ci, tip)
+    }
+
+    #[test]
+    fn a_red_target_costs_a_bounded_number_of_runs() {
+        let (ci, tip) = runs_on_a_red_target(10, 20);
+        assert!(tip <= 1, "one target run shows the target red, got {tip}");
+        assert!(ci <= 8, "ci runs {ci}");
     }
 
     #[test]

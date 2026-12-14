@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.44 (2026-12-14)
+
+- **Runner:** retry failed target status reads with backoff within the target run deadline. Batches checking the same revision share the pending target run.
+
 ## 0.0.43 (2026-12-14)
 
 - **Queue:** independent tested batches can land past PRs held for target validation while the target is healthy. Closed PRs leave the hold and new heads return to testing without waiting for a target recheck.

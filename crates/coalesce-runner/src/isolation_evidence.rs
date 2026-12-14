@@ -206,18 +206,32 @@ pub struct PendingTipRun {
     pub run: String,
     pub revision: String,
     pub started_at: u64,
+    pub status_errors: u32,
+    pub retry_at: u64,
 }
 
 /// The latest started target run per batch with no `tip_validation_complete` or
 /// `tip_validation_unknown` after it.
 pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
     let mut open: BTreeMap<u64, PendingTipRun> = BTreeMap::new();
+    let mut retries = HashMap::new();
     for line in lines {
+        if line.kind == "tip_status_retry" {
+            if let Some(run) = line.detail["run"].as_str() {
+                let errors = line.detail["errors"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .min(u64::from(u32::MAX));
+                let retry_at = line.detail["retry_at"].as_u64().unwrap_or(0);
+                retries.insert(run, (errors as u32, retry_at));
+            }
+            continue;
+        }
         let Some(batch) = line.detail.get("batch").and_then(|v| v.as_u64()) else {
             continue;
         };
         match line.kind.as_str() {
-            "tip_run_started" => {
+            "tip_run_started" | "tip_run_joined" => {
                 let text = |k: &str| {
                     line.detail
                         .get(k)
@@ -236,6 +250,8 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
                             .get("started_at")
                             .and_then(|v| v.as_u64())
                             .unwrap_or(0),
+                        status_errors: 0,
+                        retry_at: 0,
                     },
                 );
             }
@@ -245,7 +261,15 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
             _ => {}
         }
     }
-    open.into_values().collect()
+    open.into_values()
+        .map(|mut pending| {
+            if let Some(&(errors, retry_at)) = retries.get(pending.run.as_str()) {
+                pending.status_errors = errors;
+                pending.retry_at = retry_at;
+            }
+            pending
+        })
+        .collect()
 }
 
 pub const TARGET_RECHECK: &str = "target_recheck";

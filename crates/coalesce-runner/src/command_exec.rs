@@ -10,7 +10,7 @@ use crate::host_ci::HostCi;
 use crate::host_sync::tip_failed_tests_from_store;
 use crate::isolation_evidence::{
     apply_evidence, deferred_failed_batches, evidence_from_journal, isolating_run_line,
-    target_run_line, RunResult,
+    pending_tip_runs, target_run_line, PendingTipRun, RunResult,
 };
 use crate::run_loop::RunOptions;
 use crate::state_store::{JournalLine, StateStore};
@@ -19,11 +19,12 @@ use coalesce_connectors::{
     observed_from_depot_jobs, observed_with_retry_pass, DepotConnector, GitHubConnector,
     MemoryConnector,
 };
-use coalesce_effects::{CiRunId, CommandDispatcher, EffectsError, VcsPort};
+use coalesce_effects::{CiRunId, CiStatus, CommandDispatcher, EffectsError, VcsPort};
 use coalesce_engine::reconcile::{HostReconcileView, HostSuiteState};
 use coalesce_engine::{BatchId, Engine, EngineCommand, EngineEvent, PullRequestId, Revision};
 use coalesce_parser::pytest_node_ids_match;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
 use thiserror::Error;
 
 fn shadow_observe_events_for_skipped(
@@ -810,6 +811,31 @@ async fn dispatch_run_tip_checks(
     batch: coalesce_engine::BatchId,
     base_revision: Revision,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let pending = pending_tip_runs(&journal);
+    if pending
+        .iter()
+        .any(|run| run.batch == batch.0 && run.revision == base_revision.0)
+    {
+        return Ok(vec![]);
+    }
+    if let Some(shared) = pending.iter().find(|run| run.revision == base_revision.0) {
+        store
+            .append_journal(&JournalLine {
+                kind: "tip_run_joined".into(),
+                detail: serde_json::json!({
+                    "batch": batch.0,
+                    "run": shared.run,
+                    "revision": shared.revision,
+                    "started_at": shared.started_at,
+                }),
+            })
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        return Ok(vec![]);
+    }
+
     store
         .append_journal(&JournalLine {
             kind: "tip_validation_started".into(),
@@ -818,6 +844,7 @@ async fn dispatch_run_tip_checks(
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
 
     let run = ci.trigger_tip_check(base_revision.clone()).await?;
+    let started_at = unix_now();
     store
         .append_journal(&JournalLine {
             kind: TIP_RUN_STARTED.into(),
@@ -825,27 +852,118 @@ async fn dispatch_run_tip_checks(
                 "batch": batch.0,
                 "run": run.0,
                 "revision": base_revision.0,
-                "started_at": unix_now(),
+                "started_at": started_at,
             }),
         })
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
-    let status = ci.poll_until_complete(&run).await?;
-    finish_tip_run(
-        store,
-        github,
-        ci,
-        engine,
-        opts,
-        batch,
-        &base_revision,
-        &run,
-        status,
-    )
-    .await
+    let pending = PendingTipRun {
+        batch: batch.0,
+        run: run.0,
+        revision: base_revision.0,
+        started_at,
+        status_errors: 0,
+        retry_at: 0,
+    };
+    let poll = poll_tip_status(store, ci, &pending, target_run_limit(opts)).await?;
+    apply_tip_poll(store, github, ci, engine, opts, &pending, poll).await
 }
 
 pub(crate) const TIP_RUN_STARTED: &str = "tip_run_started";
 pub(crate) const DEFAULT_TARGET_RUN_LIMIT_SECS: u64 = 30 * 60;
+
+fn target_run_limit(opts: &RunOptions<'_>) -> u64 {
+    opts.target_run_limit_secs
+        .unwrap_or(DEFAULT_TARGET_RUN_LIMIT_SECS)
+}
+
+#[derive(Clone)]
+enum TipPoll {
+    Pending,
+    Expired,
+    Complete(CiStatus),
+}
+
+async fn poll_tip_status(
+    store: &StateStore,
+    ci: &HostCi<'_>,
+    pending: &PendingTipRun,
+    limit: u64,
+) -> Result<TipPoll, EffectsError> {
+    let now = unix_now();
+    let deadline = pending.started_at.saturating_add(limit);
+    let remaining = deadline.saturating_sub(now);
+    if remaining == 0 {
+        return Ok(TipPoll::Expired);
+    }
+    if now < pending.retry_at {
+        return Ok(TipPoll::Pending);
+    }
+    let run = CiRunId(pending.run.clone());
+    let status = tokio::time::timeout(
+        Duration::from_secs(remaining.min(60)),
+        ci.poll_until_complete(&run),
+    )
+    .await;
+    if unix_now() >= deadline {
+        return Ok(TipPoll::Expired);
+    }
+    match status {
+        Ok(Ok(status)) => Ok(TipPoll::Complete(status)),
+        Err(_) => Ok(TipPoll::Pending),
+        Ok(Err(error)) => {
+            let errors = pending.status_errors.saturating_add(1);
+            let delay = (1 << pending.status_errors.min(6)).min(60);
+            store
+                .append_journal(&JournalLine {
+                    kind: "tip_status_retry".into(),
+                    detail: serde_json::json!({
+                        "run": run.0,
+                        "errors": errors,
+                        "retry_at": unix_now().saturating_add(delay).min(deadline),
+                        "reason": error.to_string(),
+                    }),
+                })
+                .map_err(|e| EffectsError::Ci(e.to_string()))?;
+            Ok(TipPoll::Pending)
+        }
+    }
+}
+
+async fn apply_tip_poll(
+    store: &StateStore,
+    github: &GitHubConnector,
+    ci: &HostCi<'_>,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
+    pending: &PendingTipRun,
+    poll: TipPoll,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let batch = BatchId(pending.batch);
+    let run = CiRunId(pending.run.clone());
+    match poll {
+        TipPoll::Pending => Ok(vec![]),
+        TipPoll::Expired => tip_validation_unknown(
+            store,
+            batch,
+            &run,
+            "target run did not finish within the limit",
+        ),
+        TipPoll::Complete(status) => {
+            finish_tip_run(
+                store,
+                github,
+                ci,
+                engine,
+                opts,
+                batch,
+                &Revision(pending.revision.clone()),
+                &run,
+                status,
+            )
+            .await
+        }
+    }
+}
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -980,30 +1098,16 @@ pub async fn resume_pending_tip_runs(
     let journal = store
         .read_journal()
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
-    let limit = opts
-        .target_run_limit_secs
-        .unwrap_or(DEFAULT_TARGET_RUN_LIMIT_SECS);
     let mut events = Vec::new();
-    for pending in crate::isolation_evidence::pending_tip_runs(&journal) {
-        let batch = coalesce_engine::BatchId(pending.batch);
-        let run = CiRunId(pending.run.clone());
-        if unix_now().saturating_sub(pending.started_at) > limit {
-            events.extend(tip_validation_unknown(
-                store,
-                batch,
-                &run,
-                "target run did not finish within the limit",
-            )?);
-            continue;
-        }
-        let status = ci.poll_until_complete(&run).await?;
-        let revision = Revision(pending.revision.clone());
-        events.extend(
-            finish_tip_run(
-                store, github, ci, engine, opts, batch, &revision, &run, status,
-            )
-            .await?,
-        );
+    let mut polled: HashMap<String, TipPoll> = HashMap::new();
+    for pending in pending_tip_runs(&journal) {
+        let poll = match polled.entry(pending.run.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry
+                .insert(poll_tip_status(store, ci, &pending, target_run_limit(opts)).await?)
+                .clone(),
+        };
+        events.extend(apply_tip_poll(store, github, ci, engine, opts, &pending, poll).await?);
     }
     Ok(events)
 }
@@ -1311,6 +1415,119 @@ mod tests {
     use coalesce_engine::EngineConfig;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn target_status_error_retries_the_same_run_for_each_waiting_batch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let server = MockServer::start().await;
+        let mut config =
+            coalesce_connectors::DepotConfig::new("proj", "acme", "queue").with_token("test-token");
+        config.api_base = server.uri();
+        let depot = DepotConnector::new(config).unwrap();
+        let ci = HostCi::Depot(&depot);
+        let github = GitHubConnector::new(GitHubConfig {
+            api_base: server.uri(),
+            token: Some("test-token".into()),
+            ..GitHubConfig::new("acme", "queue")
+        })
+        .unwrap();
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/DispatchWorkflow"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"runId": "target"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let reads = AtomicUsize::new(0);
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/GetRunStatus"))
+            .respond_with(move |_: &wiremock::Request| {
+                if reads.fetch_add(1, Ordering::Relaxed) < 4 {
+                    ResponseTemplate::new(502)
+                } else {
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"status": "cancelled"}))
+                }
+            })
+            .expect(5)
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path());
+        store.ensure_dir().unwrap();
+        let engine = Engine::new(EngineConfig::default());
+        let opts = RunOptions {
+            write_mode: RunWriteMode::Live,
+            failure_fixture: None,
+            failure_workspace: None,
+            flake_redispatch: false,
+            target_run_limit_secs: None,
+            target_recheck_secs: None,
+        };
+        assert_eq!(target_run_limit(&opts), 30 * 60);
+        for batch in [BatchId(1), BatchId(1), BatchId(2)] {
+            let events = dispatch_run_tip_checks(
+                &store,
+                &github,
+                &ci,
+                &engine,
+                &opts,
+                batch,
+                Revision("target-sha".into()),
+            )
+            .await
+            .unwrap();
+            assert!(events.is_empty());
+        }
+
+        let pending = pending_tip_runs(&store.read_journal().unwrap());
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].started_at, pending[1].started_at);
+        for run in pending {
+            assert_eq!(run.run, "depot-run-target");
+            assert_eq!(run.status_errors, 1);
+            assert!(run.retry_at > run.started_at);
+        }
+        for retry_at in [u64::MAX, 0] {
+            store.append_journal(&JournalLine {
+                kind: "tip_status_retry".into(),
+                detail: serde_json::json!({"run": "depot-run-target", "errors": 1, "retry_at": retry_at}),
+            }).unwrap();
+            let events = resume_pending_tip_runs(&store, &github, &ci, &engine, &opts)
+                .await
+                .unwrap();
+            if retry_at == 0 {
+                assert_eq!(events.len(), 2);
+                for (event, batch) in events.into_iter().zip([BatchId(1), BatchId(2)]) {
+                    assert!(
+                        matches!(event, EngineEvent::TipValidationUnknown { batch: id, .. } if id == batch)
+                    );
+                }
+            } else {
+                assert!(events.is_empty());
+            }
+        }
+        assert!(pending_tip_runs(&store.read_journal().unwrap()).is_empty());
+
+        store.append_journal(&JournalLine {
+            kind: TIP_RUN_STARTED.into(),
+            detail: serde_json::json!({"batch": 3, "run": "expired", "revision": "target-sha", "started_at": 1}),
+        }).unwrap();
+        let expired = resume_pending_tip_runs(&store, &github, &ci, &engine, &opts)
+            .await
+            .unwrap();
+        assert!(matches!(
+            expired.as_slice(),
+            [EngineEvent::TipValidationUnknown {
+                batch: BatchId(3),
+                ..
+            }]
+        ));
+        server.verify().await;
+    }
 
     #[tokio::test]
     async fn held_pr_poll_detects_closed_prs_and_changes_to_the_tested_head() {

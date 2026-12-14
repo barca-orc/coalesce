@@ -1448,15 +1448,33 @@ async fn finish_tip_run(
         let journal = store
             .read_journal()
             .map_err(|e| EffectsError::Ci(e.to_string()))?;
-        if isolated_pr(engine, batch).is_none()
-            || flake_confirmation_tests(&journal, batch).is_none()
-        {
+        let Some(pr) = isolated_pr(engine, batch)
+            .filter(|_| flake_confirmation_tests(&journal, batch).is_some())
+        else {
             return tip_validation_unknown(
                 store,
                 batch,
                 run,
                 "no repeated named failure was confirmed on the PR's isolated tree",
             );
+        };
+        if &engine.snapshot().target_head_revision != base_revision {
+            return tip_validation_unknown(
+                store,
+                batch,
+                run,
+                "target revision changed during validation",
+            );
+        }
+        if let Some(tested) = batch_pr_heads_from_journal(store, batch)?.get(&pr) {
+            if github.pull_head_sha(PullRequestId(pr)).await.as_ref().ok() != Some(tested) {
+                return tip_validation_unknown(
+                    store,
+                    batch,
+                    run,
+                    "current PR head could not be verified against the tested tree",
+                );
+            }
         }
     }
     if let Some(pr) = isolated_pr(engine, batch) {

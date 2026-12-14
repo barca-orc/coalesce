@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.52 (2026-12-14)
+
+- **Replay:** count repeated failures of the same Vitest test file as well as pytest node IDs. Job and shard labels do not count as failed tests.
+
 ## 0.0.51 (2026-12-14)
 
 - **Queue:** opt-in ordered target validation checks the same tests and observed file order on the target revision. Unavailable results hold the PR and schedule one ordinary retry. A verified reproduction on the target releases the PR for that retry without rejection.

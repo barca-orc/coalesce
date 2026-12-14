@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.20 (2026-12-14)
+
+- **Replay (cost):** every replayed decision records `runs`: the batch run, a retry run, recorded solo runs (multi-PR batches), and projected probe runs. Every deferred decision costs at least one more run (a target run for a one-PR batch; rank-order solo probes up to the breaker for a multi-PR batch, or every unprobed PR when the breaker was graph-eliminated). Minutes = runs x `replay.json` `ci_minutes_per_run`, or `replay --minutes-per-run`. The report adds `total_runs`, `mean_runs_per_decision`, `total_minutes`, `cases_without_minutes`.
+
 ## 0.0.19 (2026-12-14)
 
 - **Replay (flake rule):** a double failure outranks infrastructure text in the log. "Connection refused" and similar strings suggest a flake only when nothing shows the failure repeating: no failed retry (`observed_depot.json` `retry_failed`), fewer than two failed attempts, and no independent solo-on-tip failure in a multi-PR batch. Previously a recorded solo failure made the flake call more likely.

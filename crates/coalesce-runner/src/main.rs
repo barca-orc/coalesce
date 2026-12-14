@@ -80,6 +80,9 @@ enum Commands {
         /// Directory of per-case `answer.json` overrides (case folder names match corpus).
         #[arg(long, value_name = "DIR")]
         answer_key: Option<PathBuf>,
+        /// CI minutes per run for cases whose `replay.json` has no `ci_minutes_per_run`.
+        #[arg(long, value_name = "MINUTES")]
+        minutes_per_run: Option<f64>,
         /// `json` (default) or `markdown` for journal scoreboard output.
         #[arg(long, default_value = "json")]
         format: String,
@@ -330,6 +333,7 @@ fn main() {
             state_dir,
             failure_corpus,
             answer_key,
+            minutes_per_run,
             format,
             compare_before,
             compare_after,
@@ -348,6 +352,7 @@ fn main() {
             if let Some(corpus) = failure_corpus {
                 let config = coalesce_runner::failure_replay::FailureReplayConfig {
                     answer_key_root: answer_key,
+                    minutes_per_run,
                 };
                 let report =
                     coalesce_runner::failure_replay::replay_failure_corpus(&corpus, &config)

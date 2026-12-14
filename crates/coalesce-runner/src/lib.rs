@@ -13,6 +13,7 @@ mod host_ci;
 pub mod host_sync;
 pub mod parser_registry;
 pub mod replay;
+pub mod run_accounting;
 pub mod run_budget;
 pub mod run_loop;
 pub mod write_mode;

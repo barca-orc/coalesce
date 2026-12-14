@@ -289,7 +289,18 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
 
 pub(crate) const TARGET_HEALTH_STARTED: &str = "target_health_started";
 pub(crate) const TARGET_HEALTH_COMPLETE: &str = "target_health_complete";
-pub(crate) const MAX_TARGET_RECHECKS: usize = 5;
+pub(crate) const FAST_TARGET_RECHECKS: usize = 5;
+const MIN_SLOW_TARGET_RECHECK_SECS: u64 = 60 * 60;
+
+pub(crate) fn target_recheck_interval(interval: u64, attempts: usize, red: bool) -> Option<u64> {
+    if attempts < FAST_TARGET_RECHECKS {
+        Some(interval)
+    } else if red {
+        Some(interval.saturating_mul(4).max(MIN_SLOW_TARGET_RECHECK_SECS))
+    } else {
+        None
+    }
+}
 
 pub(crate) fn last_target_health(lines: &[JournalLine], revision: &str) -> Option<bool> {
     lines
@@ -514,13 +525,13 @@ mod tests {
 
     #[test]
     fn scheduled_target_checks_are_counted_per_revision_until_a_pass() {
-        let mut lines: Vec<_> = (0..MAX_TARGET_RECHECKS)
+        let mut lines: Vec<_> = (0..FAST_TARGET_RECHECKS)
             .map(|_| JournalLine {
                 kind: TARGET_HEALTH_STARTED.into(),
                 detail: serde_json::json!({"revision": "tip", "scheduled": true}),
             })
             .collect();
-        assert_eq!(target_recheck_attempts(&lines, "tip"), MAX_TARGET_RECHECKS);
+        assert_eq!(target_recheck_attempts(&lines, "tip"), FAST_TARGET_RECHECKS);
         assert_eq!(target_recheck_attempts(&lines, "new-tip"), 0);
         lines.push(JournalLine {
             kind: TARGET_HEALTH_COMPLETE.into(),
@@ -531,6 +542,23 @@ mod tests {
         assert_eq!(interval, 15 * 60);
         assert!(!recheck_due(&lines, 100 + interval - 1, interval));
         assert!(recheck_due(&lines, 100 + interval, interval));
+    }
+
+    #[test]
+    fn a_red_target_slows_down_after_five_rechecks_and_stays_scheduled() {
+        let interval = crate::run_loop::DEFAULT_TARGET_RECHECK_SECS;
+        assert_eq!(target_recheck_interval(interval, 4, true), Some(15 * 60));
+        let slow = target_recheck_interval(interval, 5, true).unwrap();
+        assert_eq!(slow, 60 * 60);
+        assert_eq!(target_recheck_interval(interval, 6, true), Some(slow));
+        assert_eq!(target_recheck_interval(interval, 5, false), None);
+        assert_eq!(target_recheck_interval(30 * 60, 5, true), Some(2 * 60 * 60));
+        let lines = [JournalLine {
+            kind: TARGET_HEALTH_COMPLETE.into(),
+            detail: serde_json::json!({"revision": "tip", "passed": false, "at": 100}),
+        }];
+        assert!(!recheck_due(&lines, 100 + slow - 1, slow));
+        assert!(recheck_due(&lines, 100 + slow, slow));
     }
 
     #[test]

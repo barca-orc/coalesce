@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.53 (2026-12-14)
+
+- **Queue:** after five rechecks of a failing target, post one queue notice and continue target-only checks hourly by default. A passing target check wakes the queue.
+
 ## 0.0.52 (2026-12-14)
 
 - **Replay:** count repeated failures of the same Vitest test file as well as pytest node IDs. Job and shard labels do not count as failed tests.

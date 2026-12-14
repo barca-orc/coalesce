@@ -7,12 +7,16 @@ use crate::decision_apply::{
 use crate::failure_attribution::{attribution_bundle_for_batch, merge_attribution_into_failed};
 use crate::failure_pipeline::FailurePipelineError;
 use crate::host_ci::HostCi;
+use crate::isolation_evidence::{
+    pending_tip_runs, recheck_due, target_recheck_attempts, target_recheck_interval,
+    FAST_TARGET_RECHECKS,
+};
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use crate::write_mode::RunWriteMode;
 use coalesce_blame::BatchOutcomeDecision;
 use coalesce_connectors::ci_run_id_from_host;
 use coalesce_connectors::observed_from_depot_jobs;
-use coalesce_effects::{CiLogPort, CiRunId, CommandDispatcher, EffectsError};
+use coalesce_effects::{CiLogPort, CiRunId, CommandDispatcher, EffectsError, NotifyPort};
 use coalesce_engine::reconcile::HostReconcileView;
 use coalesce_engine::{reconcile_to_events, CiFailureKind, Engine, EngineConfig, EngineEvent};
 use std::path::Path;
@@ -268,6 +272,43 @@ impl HostRuntime {
 }
 
 pub(crate) const DEFAULT_TARGET_RECHECK_SECS: u64 = 15 * 60;
+const RED_TARGET_NOTICE: &str = "red_target_slow_rechecks_notice";
+
+async fn notify_slow_target_rechecks(
+    store: &StateStore,
+    github: &coalesce_connectors::GitHubConnector,
+    snapshot: &coalesce_engine::EngineSnapshot,
+    journal: &[JournalLine],
+    interval: u64,
+) -> Result<(), StateStoreError> {
+    use coalesce_engine::QueueItemStatus;
+
+    let tip = &snapshot.target_head_revision;
+    if journal.iter().any(|line| {
+        line.kind == RED_TARGET_NOTICE && line.detail["revision"].as_str() == Some(&tip.0)
+    }) {
+        return Ok(());
+    }
+    let Some(item) = snapshot.queue.iter().find(|item| {
+        !matches!(
+            item.status,
+            QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+        )
+    }) else {
+        return Ok(());
+    };
+    store.append_journal(&JournalLine {
+        kind: RED_TARGET_NOTICE.into(),
+        detail: serde_json::json!({"revision": tip.0, "pr": item.pr.0, "interval": interval}),
+    })?;
+    let message = format!(
+        "The target is still failing after {FAST_TARGET_RECHECKS} rechecks. The queue is paused and will recheck the target every {interval} seconds."
+    );
+    if let Err(error) = github.queue_message(item.pr, &message).await {
+        tracing::warn!(pr = item.pr.0, %error, "could not confirm red-target queue comment");
+    }
+    Ok(())
+}
 
 /// Advance engine toward `host`, persist snapshot, journal reconcile + classify + decision.
 pub async fn run_tick(
@@ -367,6 +408,20 @@ pub async fn run_tick(
             let snapshot = engine.snapshot();
             let tip = &snapshot.target_head_revision;
             let journal = store.read_journal()?;
+            let attempts = target_recheck_attempts(&journal, &tip.0);
+            let recheck_interval =
+                target_recheck_interval(interval, attempts, snapshot.target_branch_red);
+            if let Some(slow) = recheck_interval.filter(|_| {
+                opts.write_mode.writes_github_outcomes()
+                    && snapshot.target_branch_red
+                    && *tip == host.branch_tip
+                    && attempts >= FAST_TARGET_RECHECKS
+                    && !pending_tip_runs(&journal)
+                        .iter()
+                        .any(|run| run.batch.is_none() && run.revision == tip.0)
+            }) {
+                notify_slow_target_rechecks(store, &rt.github, snapshot, &journal, slow).await?;
+            }
             let waiting_for_target = snapshot.batches.iter().any(|batch| {
                 matches!(batch.status, coalesce_engine::BatchStatus::Testing { .. })
                     && crate::command_exec::batch_waiting_for_target_health(&journal, batch.id)
@@ -379,9 +434,7 @@ pub async fn run_tick(
                         && !snapshot.order_held.contains(pr)
                 }))
                 && *tip == host.branch_tip
-                && crate::isolation_evidence::target_recheck_attempts(&journal, &tip.0)
-                    < crate::isolation_evidence::MAX_TARGET_RECHECKS
-                && crate::isolation_evidence::recheck_due(&journal, now, interval)
+                && recheck_interval.is_some_and(|interval| recheck_due(&journal, now, interval))
             {
                 let events =
                     crate::command_exec::start_target_health_check(store, &rt.ci(), tip, true)
@@ -599,4 +652,61 @@ pub async fn run_tick(
         decisions,
         command_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use coalesce_connectors::{GitHubConfig, GitHubConnector};
+    use coalesce_engine::PullRequestId;
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn a_red_target_recheck_notice_is_posted_once() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/acme/queue/issues/1/comments"))
+            .and(body_json(serde_json::json!({
+                "body": "**Merge queue:** The target is still failing after 5 rechecks. The queue is paused and will recheck the target every 3600 seconds."
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let github = GitHubConnector::new(GitHubConfig {
+            api_base: server.uri(),
+            token: Some("test-token".into()),
+            ..GitHubConfig::new("acme", "queue")
+        })
+        .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let store = StateStore::new(directory.path());
+        store.ensure_dir().unwrap();
+        let mut engine = Engine::new(EngineConfig::default());
+        engine
+            .step(EngineEvent::Enqueue {
+                pr: PullRequestId(1),
+                priority: 0,
+                integration_deferred: false,
+                prerequisites_met: true,
+                depends_on: vec![],
+                lane: String::new(),
+                arm_generation: 0,
+                max_batch_size_override: None,
+            })
+            .unwrap();
+        for _ in 0..2 {
+            notify_slow_target_rechecks(
+                &store,
+                &github,
+                engine.snapshot(),
+                &store.read_journal().unwrap(),
+                3600,
+            )
+            .await
+            .unwrap();
+        }
+        server.verify().await;
+    }
 }

@@ -2619,7 +2619,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/repos/acme/queue/issues/1/comments"))
             .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
-            .expect(usize::from(!repeated_break))
+            .expect(u64::from(!repeated_break))
             .mount(&server)
             .await;
 

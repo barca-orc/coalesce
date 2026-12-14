@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.72 (2026-12-14)
+
+- **Queue:** hold a positively ranked PR on its tested head when isolated CI passes after an earlier failure implicated that head.
+
 ## 0.0.71 (2026-12-14)
 
 - **Replay:** resolve historical Vitest job attempts recorded with only a file path when the batch identifies a single failing test in that file.

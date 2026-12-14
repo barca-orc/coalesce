@@ -530,6 +530,81 @@ async fn comment_on_flake(
     Ok(())
 }
 
+/// Positive graph evidence for the same PR head can survive a passing isolated retry.
+/// A tie or mere presence in the suspect list does not implicate the PR.
+fn ranked_failed_tests(journal: &[JournalLine], pr: u64, head: &Revision) -> Vec<String> {
+    let matching_batches: std::collections::HashSet<_> = journal
+        .iter()
+        .filter(|line| {
+            line.kind == "batch_pr_heads"
+                && line.detail["heads"][pr.to_string()].as_str() == Some(head.0.as_str())
+        })
+        .filter_map(|line| line.detail["batch"].as_u64())
+        .collect();
+    let mut tests: Vec<_> = journal
+        .iter()
+        .filter(|line| {
+            line.kind == "graph_suspect_rank"
+                && line.detail["batch"]
+                    .as_u64()
+                    .is_some_and(|id| matching_batches.contains(&id))
+        })
+        .filter(|line| {
+            let Some(suspects) = line.detail["suspects"].as_array() else {
+                return false;
+            };
+            let scores = suspects.iter().filter_map(|candidate| {
+                Some((candidate["pr"].as_u64()?, candidate["score"].as_f64()?))
+            });
+            let score = scores
+                .clone()
+                .find_map(|(id, score)| (id == pr).then_some(score));
+            score.is_some_and(|score| {
+                score > 0.0
+                    && scores
+                        .filter(|(id, _)| *id != pr)
+                        .all(|(_, other)| score > other)
+            })
+        })
+        .filter_map(|line| line.detail["failed"].as_str())
+        .filter(|test| is_repeatable_failure_identity(test))
+        .map(str::to_owned)
+        .collect();
+    tests.sort();
+    tests.dedup();
+    tests
+}
+
+pub(crate) async fn isolated_pass_hold(
+    store: &StateStore,
+    github: &GitHubConnector,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
+    batch: BatchId,
+) -> Result<Option<EngineEvent>, EffectsError> {
+    let Some(pr) = isolated_pr(engine, batch) else {
+        return Ok(None);
+    };
+    let Some(head) = batch_pr_heads_from_journal(store, batch)?.remove(&pr) else {
+        return Ok(None);
+    };
+    let journal = store
+        .read_journal()
+        .map_err(|error| EffectsError::Ci(error.to_string()))?;
+    let tests = ranked_failed_tests(&journal, pr, &head);
+    if tests.is_empty() {
+        return Ok(None);
+    }
+    comment_on_flake(store, github, opts, pr, &tests, &journal).await?;
+    Ok(Some(EngineEvent::BatchFlakeHeld {
+        batch,
+        reason: format!(
+            "Passing isolated CI did not resolve a ranked failure: {}",
+            tests.join(", ")
+        ),
+    }))
+}
+
 async fn hold_inconclusive_ci(
     store: &StateStore,
     github: &GitHubConnector,
@@ -887,6 +962,9 @@ async fn dispatch_run_ci(
     let tip_failed = tip_failed_tests_from_store(store);
     let (mut events, observed, log_text, active_run) = match status {
         coalesce_effects::CiStatus::Passed => {
+            if let Some(hold) = isolated_pass_hold(store, github, engine, opts, batch).await? {
+                return Ok(vec![hold]);
+            }
             journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
             (
                 vec![EngineEvent::BatchCiPassed { batch }],
@@ -1023,6 +1101,9 @@ async fn dispatch_run_ci(
                         }
                     }
                     return Ok(vec![failure]);
+                }
+                if let Some(hold) = isolated_pass_hold(store, github, engine, opts, batch).await? {
+                    return Ok(vec![hold]);
                 }
                 journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
                 return Ok(vec![EngineEvent::BatchCiPassed { batch }]);
@@ -1192,6 +1273,11 @@ async fn dispatch_run_ci(
                     return Ok(vec![]);
                 };
                 if retry.deterministic == Some(false) {
+                    if let Some(hold) =
+                        isolated_pass_hold(store, github, engine, opts, batch).await?
+                    {
+                        return Ok(vec![hold]);
+                    }
                     journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
                     return Ok(vec![EngineEvent::BatchCiPassed { batch }]);
                 }
@@ -2546,6 +2632,31 @@ mod tests {
             assert!(flake_confirmation_tests(&store.read_journal().unwrap(), batch).is_none());
             server.verify().await;
         }
+    }
+
+    #[test]
+    fn ranked_failures_hold_only_the_same_head_with_a_unique_positive_signal() {
+        let test = "tests/probe.test.ts > example";
+        let evidence = [
+            JournalLine {
+                kind: "batch_pr_heads".into(),
+                detail: serde_json::json!({
+                    "batch": 4, "heads": {"1": "old", "2": "other"}
+                }),
+            },
+            JournalLine {
+                kind: "graph_suspect_rank".into(),
+                detail: serde_json::json!({
+                    "batch": 4, "failed": test, "suspects": [{"pr": 1, "score": 5.0}, {"pr": 2, "score": 0.0}]
+                }),
+            },
+        ];
+        assert_eq!(
+            ranked_failed_tests(&evidence, 1, &Revision("old".into())),
+            vec![test]
+        );
+        assert!(ranked_failed_tests(&evidence, 1, &Revision("new".into())).is_empty());
+        assert!(ranked_failed_tests(&evidence, 2, &Revision("other".into())).is_empty());
     }
 
     #[test]

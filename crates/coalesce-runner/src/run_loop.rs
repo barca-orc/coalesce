@@ -629,7 +629,26 @@ pub async fn run_tick(
                 }
             }
         }
-        let event = if let Some(obs) = observe.as_ref() {
+        let held_pass =
+            if let (EngineEvent::BatchCiPassed { batch }, Some(runtime)) = (event, runtime) {
+                if opts.write_mode.dispatches_ci() {
+                    crate::command_exec::isolated_pass_hold(
+                        store,
+                        &runtime.github,
+                        &engine,
+                        opts,
+                        *batch,
+                    )
+                    .await?
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+        let event = if let Some(hold) = held_pass {
+            hold
+        } else if let Some(obs) = observe.as_ref() {
             enrich_batch_ci_failed_from_host(store, event.clone(), host, obs, &engine, opts).await?
         } else {
             event.clone()

@@ -3,6 +3,7 @@
 use crate::failure_pipeline::{
     run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult,
 };
+use crate::run_accounting::{account_runs, RunAccounting, RunAccountingInput};
 use coalesce_blame::{
     base_fixture_files, expected_halving_runs, expected_isolation_runs, materialize_batch_tree,
     merge_job_observations, merge_solo_from_job_records, normalize_failure_ids, BatchBlameAnswer,
@@ -42,6 +43,8 @@ pub fn outcome_kind_from_decision(
 pub struct FailureReplayConfig {
     /// Optional directory of case folders (same names as corpus) with replacement `answer.json` files.
     pub answer_key_root: Option<PathBuf>,
+    /// CI minutes per run when a case's `replay.json` gives none.
+    pub minutes_per_run: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -57,6 +60,9 @@ pub struct FailureReplayMeta {
     /// Either PR in each inner vec is an acceptable `reject` for two-PR interactions.
     #[serde(default)]
     pub accept_either_reject: Vec<Vec<u64>>,
+    /// Wall-clock CI minutes for one run of this repository's suite.
+    #[serde(default)]
+    pub ci_minutes_per_run: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -86,6 +92,9 @@ pub struct FailureReplayCaseRow {
     pub expected_isolation_runs: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_halving_runs: Option<f64>,
+    /// CI runs (and minutes, when known) this decision costs.
+    #[serde(default)]
+    pub runs: RunAccounting,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -101,6 +110,14 @@ pub struct FailureReplayReport {
     pub rank_top3: usize,
     pub rank_mean: Option<f64>,
     pub eliminated_true_breaker_cases: usize,
+    /// CI runs summed over cases that replayed without error.
+    pub total_runs: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mean_runs_per_decision: Option<f64>,
+    /// Minutes summed over cases with a known run time.
+    pub total_minutes: f64,
+    /// Cases whose run time is unknown (excluded from `total_minutes`).
+    pub cases_without_minutes: usize,
     pub results: Vec<FailureReplayCaseRow>,
 }
 
@@ -217,10 +234,33 @@ fn graph_rank_metrics(
     (rank, eliminated, isolation, halving)
 }
 
+fn runs_for_decision(
+    pipeline: &FailurePipelineResult,
+    answer: &BatchBlameAnswer,
+    minutes_per_run: Option<f64>,
+) -> RunAccounting {
+    let suspect_order: &[u64] = pipeline
+        .blamed
+        .first()
+        .map(|b| b.implicated_prs.as_slice())
+        .unwrap_or_default();
+    let observed = &pipeline.case.observed;
+    account_runs(&RunAccountingInput {
+        arming_order: &pipeline.case.arming_order,
+        solo_run_prs: observed.solo_on_tip_failed.keys().copied().collect(),
+        retry: pipeline.decision.retry,
+        deferred: outcome_kind_from_decision(&pipeline.decision) == FailureOutcomeKind::Defer,
+        suspect_order,
+        breaker: answer.reject.first().copied(),
+        minutes_per_run,
+    })
+}
+
 fn row_from_pipeline(
     pipeline: &FailurePipelineResult,
     answer: &BatchBlameAnswer,
     meta: &FailureReplayMeta,
+    config: &FailureReplayConfig,
 ) -> FailureReplayCaseRow {
     let expected_outcome = expected_outcome_from_answer(answer);
     let mut expected_reject = answer.reject.clone();
@@ -271,6 +311,11 @@ fn row_from_pipeline(
         eliminated_true_breaker,
         expected_isolation_runs,
         expected_halving_runs,
+        runs: runs_for_decision(
+            pipeline,
+            answer,
+            meta.ci_minutes_per_run.or(config.minutes_per_run),
+        ),
     }
 }
 
@@ -432,7 +477,7 @@ pub fn replay_failure_case(
     let answer_json = fs::read_to_string(answer_json_path(case_dir, config))?;
     let answer: BatchBlameAnswer = serde_json::from_str(&answer_json)?;
     let meta = load_replay_meta(case_dir);
-    Ok(row_from_pipeline(&pipeline, &answer, &meta))
+    Ok(row_from_pipeline(&pipeline, &answer, &meta, config))
 }
 
 fn validate_answer_key_root(root: &Path, case_dirs: &[PathBuf]) -> Result<(), FailureReplayError> {
@@ -493,6 +538,7 @@ pub fn replay_failure_corpus(
                     eliminated_true_breaker: false,
                     expected_isolation_runs: None,
                     expected_halving_runs: None,
+                    runs: RunAccounting::default(),
                 });
             }
         }
@@ -525,6 +571,16 @@ pub fn replay_failure_corpus(
     };
     let eliminated_true_breaker_cases =
         results.iter().filter(|r| r.eliminated_true_breaker).count();
+    let scored: Vec<&RunAccounting> = results
+        .iter()
+        .filter(|r| r.error.is_none())
+        .map(|r| &r.runs)
+        .collect();
+    let total_runs: u32 = scored.iter().map(|r| r.total_runs).sum();
+    let mean_runs_per_decision =
+        (!scored.is_empty()).then(|| f64::from(total_runs) / scored.len() as f64);
+    let total_minutes: f64 = scored.iter().filter_map(|r| r.minutes).sum();
+    let cases_without_minutes = scored.iter().filter(|r| r.minutes.is_none()).count();
     Ok(FailureReplayReport {
         corpus: corpus.display().to_string(),
         cases_run: results.len(),
@@ -537,6 +593,10 @@ pub fn replay_failure_corpus(
         rank_top3,
         rank_mean,
         eliminated_true_breaker_cases,
+        total_runs,
+        mean_runs_per_decision,
+        total_minutes,
+        cases_without_minutes,
         results,
     })
 }

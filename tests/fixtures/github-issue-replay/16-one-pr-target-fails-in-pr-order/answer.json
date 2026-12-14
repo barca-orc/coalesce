@@ -2,25 +2,17 @@
   "failures": [
     {
       "failed": "tests/test_probe.py::test_probe_salt",
-      "cause": "own_failure",
+      "cause": "develop_red",
       "implicated_by_imports": [],
       "invisible_to_imports": [],
-      "culprit_sets": [
-        [
-          31
-        ]
-      ]
+      "culprit_sets": []
     },
     {
       "failed": "tests/test_probe.py::test_probe_light",
-      "cause": "own_failure",
+      "cause": "develop_red",
       "implicated_by_imports": [],
       "invisible_to_imports": [],
-      "culprit_sets": [
-        [
-          31
-        ]
-      ]
+      "culprit_sets": []
     }
   ],
   "reject": [],

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.70 (2026-12-14)
+
+- **Queue:** keep confirmed isolated failures across target updates. Recheck only the target, up to two restarts, then hold the PR with a notice explaining how to retry.
+
 ## 0.0.69 (2026-12-14)
 
 - **Queue:** probe an unmerged prerequisite before isolating its dependent. When CI confirms the prerequisite as the culprit, its dependents wait for it to land.

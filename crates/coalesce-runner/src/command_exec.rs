@@ -770,9 +770,15 @@ fn journal_isolating_run(
     let (Some(pr), Some(result)) = (isolated_pr(engine, batch), result) else {
         return Ok(false);
     };
-    let tip = engine.snapshot().target_head_revision.0.clone();
+    let snapshot = engine.snapshot();
+    let tested_base = snapshot
+        .batches
+        .iter()
+        .find(|row| row.id == batch)
+        .and_then(|row| row.tested_base_revision.as_ref())
+        .unwrap_or(&snapshot.target_head_revision);
     store
-        .append_journal(&isolating_run_line(pr, &tip, &result))
+        .append_journal(&isolating_run_line(pr, &tested_base.0, &result))
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
     Ok(true)
 }
@@ -1287,6 +1293,29 @@ async fn dispatch_run_tip_checks(
     let journal = store
         .read_journal()
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    if let Some(original_base) = engine
+        .snapshot()
+        .batches
+        .iter()
+        .find(|row| row.id == batch)
+        .and_then(|row| row.tested_base_revision.as_ref())
+        .filter(|base| *base != &base_revision)
+    {
+        let recorded_pass = journal
+            .iter()
+            .rev()
+            .find(|line| {
+                line.kind == crate::isolation_evidence::TARGET_RUN
+                    && line.detail["target_revision"].as_str() == Some(&original_base.0)
+            })
+            .and_then(|line| line.detail["passed"].as_bool());
+        if last_target_health(&journal, &original_base.0).or(recorded_pass) != Some(true) {
+            return Ok(vec![EngineEvent::TipValidationExhausted {
+                batch,
+                reason: "Held because CI could not verify the original target revision. Push a new commit to retry.".into(),
+            }]);
+        }
+    }
     let pending = pending_tip_runs(&journal);
     if pending
         .iter()
@@ -1520,6 +1549,11 @@ async fn apply_tip_poll(
     };
     let run = CiRunId(pending.run.clone());
     if pending.revision != engine.snapshot().target_head_revision.0 {
+        if pending.ordered_files.is_none() && matches!(poll, TipPoll::Complete(CiStatus::Passed)) {
+            store
+                .append_journal(&target_run_line(&pending.revision, &RunResult::Passed))
+                .map_err(|error| EffectsError::Ci(error.to_string()))?;
+        }
         tip_validation_unknown(
             store,
             batch,

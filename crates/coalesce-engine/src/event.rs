@@ -103,9 +103,14 @@ pub enum EngineEvent {
         #[serde(default)]
         reason: String,
     },
-    /// The target moved before validation finished. Rebuild the isolated PR on the new target.
+    /// The target moved before validation finished. Recheck the target with the existing isolated evidence.
     TipValidationStale {
         batch: BatchId,
+    },
+    /// Isolated evidence could not safely be validated after a target move.
+    TipValidationExhausted {
+        batch: BatchId,
+        reason: String,
     },
     /// Ordered target evidence was unavailable or reproduced the failure.
     OrderValidationHeld {

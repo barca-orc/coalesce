@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.75 (2026-12-14)
+
+- **Replay:** apply the unambiguous Vitest file match to explicitly failed retry records as well as individual job attempts.
+
 ## 0.0.74 (2026-12-14)
 
 - **CI:** opt in to running the failed checks first on diagnostic probes. Full CI remains required to land, and unsupported checks or CI configuration edits use the full suite.

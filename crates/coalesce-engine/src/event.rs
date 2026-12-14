@@ -103,6 +103,10 @@ pub enum EngineEvent {
         #[serde(default)]
         reason: String,
     },
+    /// The target moved before validation finished. Rebuild the isolated PR on the new target.
+    TipValidationStale {
+        batch: BatchId,
+    },
     /// Ordered target evidence was unavailable or reproduced the failure.
     OrderValidationHeld {
         batch: BatchId,

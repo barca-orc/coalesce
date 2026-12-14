@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.67 (2026-12-14)
+
+- **Queue:** keep isolated PRs out of further bisect probes during target validation. Rebuild the isolated test on the new target if the target moves during validation.
+
 ## 0.0.66 (2026-12-14)
 
 - **Queue:** detect cycles in host PR dependency declarations before enqueueing. Hold cyclic PRs with one notice and keep unrelated PRs moving.

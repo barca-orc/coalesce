@@ -129,7 +129,9 @@ impl GitHubConnector {
         &self,
     ) -> Result<Vec<GitHubArmedPullRequest>, EffectsError> {
         let mut out = Vec::new();
-        for row in self.client.list_open_pulls().await? {
+        let rows = self.client.list_open_pulls().await?;
+        let armed_numbers: BTreeSet<_> = rows.iter().map(|row| row.number).collect();
+        for row in rows {
             let pr = PullRequestId(row.number);
             let head_sha = self.client.pull_head_sha(row.number).await?;
             let checks_green = self
@@ -138,6 +140,28 @@ impl GitHubConnector {
                 .await
                 .unwrap_or(false);
             let prerequisites_met = row.mergeable_state.as_deref() != Some("dirty");
+            let declared: BTreeSet<_> = row
+                .body
+                .as_deref()
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("Depends-On:"))
+                .filter_map(|value| value.trim().strip_prefix('#'))
+                .filter_map(|number| number.parse::<u64>().ok())
+                .filter(|number| *number != 0 && *number != pr.0)
+                .collect();
+            let mut depends_on = Vec::new();
+            for number in declared {
+                if armed_numbers.contains(&number)
+                    || !self
+                        .client
+                        .pull_merged_on_target(number)
+                        .await
+                        .unwrap_or(false)
+                {
+                    depends_on.push(PullRequestId(number));
+                }
+            }
             out.push(GitHubArmedPullRequest {
                 armed: HostArmedPullRequest {
                     pr,
@@ -145,7 +169,7 @@ impl GitHubConnector {
                     lane: String::new(),
                     integration_deferred: false,
                     prerequisites_met,
-                    depends_on: Vec::new(),
+                    depends_on,
                     arm_generation: 0,
                 },
                 head_sha,
@@ -219,9 +243,20 @@ impl GitHubConnector {
                 "target branch moved before CI dispatch".into(),
             ));
         }
+        self.dispatch_fresh_workflow(workflow, branch, &revision, order)
+            .await
+    }
+
+    async fn dispatch_fresh_workflow(
+        &self,
+        workflow: &str,
+        branch: &str,
+        revision: &Revision,
+        order: Option<&str>,
+    ) -> Result<CiRunId, EffectsError> {
         let previous = self
             .client
-            .dispatched_workflow_runs_at_head(workflow, branch, &revision)
+            .dispatched_workflow_runs_at_head(workflow, branch, revision)
             .await?;
         self.client
             .dispatch_actions_workflow_with_order(workflow, branch, order)
@@ -229,12 +264,14 @@ impl GitHubConnector {
         for _ in 0..30 {
             let runs = self
                 .client
-                .dispatched_workflow_runs_at_head(workflow, branch, &revision)
+                .dispatched_workflow_runs_at_head(workflow, branch, revision)
                 .await?;
             if let Some(id) = runs.into_iter().find(|id| !previous.contains(id)) {
                 return Ok(CiRunId(actions_ci::gha_ci_run_id(id)));
             }
-            if self.client.target_branch_tip().await? != revision {
+            if branch == self.config.target_branch
+                && self.client.target_branch_tip().await? != *revision
+            {
                 return Err(EffectsError::Ci(
                     "target branch moved during CI dispatch".into(),
                 ));
@@ -242,7 +279,7 @@ impl GitHubConnector {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
         Err(EffectsError::Ci(
-            "target workflow run not found after dispatch".into(),
+            "workflow run not found at the tested revision after dispatch".into(),
         ))
     }
 
@@ -397,12 +434,8 @@ impl CiPort for GitHubConnector {
     ) -> Result<CiRunId, EffectsError> {
         let workflow = self.ci_workflow_file()?;
         let branch = self.batch_ref_name(batch);
-        self.client
-            .dispatch_actions_workflow(workflow, &branch)
-            .await?;
-        let run = actions_ci::resolve_workflow_run_id(&self.client, &branch).await?;
-        let _sha = revision;
-        Ok(run)
+        self.dispatch_fresh_workflow(workflow, &branch, &revision, None)
+            .await
     }
 
     fn poll_until_complete(&self, run: &CiRunId) -> BoxFuture<'_, Result<CiStatus, EffectsError>> {

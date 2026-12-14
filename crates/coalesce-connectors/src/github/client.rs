@@ -14,6 +14,7 @@ const API_VERSION: &str = "application/vnd.github+json";
 pub struct ListedPull {
     pub number: u64,
     pub mergeable_state: Option<String>,
+    pub body: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -341,6 +342,7 @@ impl GitHubClient {
             number: u64,
             draft: Option<bool>,
             mergeable_state: Option<String>,
+            body: Option<String>,
             labels: Vec<Label>,
             auto_merge: Option<serde_json::Value>,
             base: BaseRef,
@@ -389,6 +391,7 @@ impl GitHubClient {
             .map(|row| ListedPull {
                 number: row.number,
                 mergeable_state: row.mergeable_state,
+                body: row.body,
             })
             .collect())
     }
@@ -413,15 +416,6 @@ impl GitHubClient {
             )
             .await?;
         Ok(Revision(merged.sha))
-    }
-
-    pub async fn dispatch_actions_workflow(
-        &self,
-        workflow_file: &str,
-        git_ref: &str,
-    ) -> Result<(), EffectsError> {
-        self.dispatch_actions_workflow_with_order(workflow_file, git_ref, None)
-            .await
     }
 
     pub async fn dispatch_actions_workflow_with_order(

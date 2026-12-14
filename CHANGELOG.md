@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.55 (2026-12-14)
+
+- **Queue:** an isolated PR with a failing run needs two distinct passing reruns before landing. If flake verification fails, the PR is held. GitHub PRs can declare same-repository stack dependencies with `Depends-On: #123` in the PR description.
+
 ## 0.0.54 (2026-12-14)
 
 - **Queue:** an unknown target check after a first shared-batch failure holds the affected batch and frees its testing slot for unrelated PRs.

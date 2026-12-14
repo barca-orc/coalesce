@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.30 (2026-12-14)
+
+- **Logs (item 69):** Vitest/Jest summary lines (` FAIL  tests/a.test.ts > suite > name`) now name a failing test (the test file). A pytest id keeps parameters that contain spaces (it runs to the closing `]`, else stops at ` - `). `FAILED`/`ERROR` lines count only at column 0, so a line a test prints is output, not a second failure. Traceback `path:line` locations are no longer used as failing tests when the log has no summary line.
+
 ## 0.0.29 (2026-12-14)
 
 - **Blame (bar A, target rule):** the target result is known per failing test. It is known only if the target failed that test (`develop_failed`), passed it (`target_passed`, from job records or a full target run that named other failures), does not have it (`target_absent`), or the whole target run passed. An unrelated red test on the target no longer counts as known; `"target": "failed"` with no test list is unknown.

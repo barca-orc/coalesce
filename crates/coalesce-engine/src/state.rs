@@ -1187,6 +1187,8 @@ impl Engine {
             };
             evictions.push((target, target_reason));
             self.invalidate_batches_referencing_pr(target);
+            self.inner.awaiting_target_run.remove(&target);
+            self.drop_from_bisect(target);
 
             let dependents = transitive_dependents(&self.inner.queue, target);
             for dependent in dependents {
@@ -1306,9 +1308,20 @@ impl Engine {
         {
             let use_score_replan = {
                 let budget = self.inner.config.attribution.max_ranked_probes;
+                let live: Vec<u64> = self
+                    .inner
+                    .bisect
+                    .session
+                    .as_ref()
+                    .map(|s| s.belief.order.clone())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|id| !self.pr_is_terminal(PullRequestId(*id)))
+                    .collect();
                 let session = self.inner.bisect.session.as_mut().unwrap();
                 let probe_ids: Vec<u64> = prs.iter().map(|p| p.0).collect();
-                session.belief = observe_probe_pass(&session.belief, &probe_ids);
+                // PRs evicted or merged while this probe ran are no longer suspects.
+                session.belief = observe_probe_pass(&session.belief.retain_ids(&live), &probe_ids);
                 session.ranked_probes += 1;
                 if session.ranked_probes >= budget && !session.belief.is_uniform() {
                     session.belief = coalesce_attribution::halving_fallback(&session.belief);
@@ -2009,6 +2022,26 @@ impl Engine {
         }
     }
 
+    /// An evicted PR leaves every bisect segment; with no segment left and no probe running,
+    /// the bisect is over and normal formation may resume.
+    fn drop_from_bisect(&mut self, pr: PullRequestId) {
+        for segments in [
+            &mut self.inner.bisect_segments,
+            &mut self.inner.foreign_bisect_segments,
+        ] {
+            for segment in segments.iter_mut() {
+                segment.retain(|p| *p != pr);
+            }
+            segments.retain(|segment| !segment.is_empty());
+        }
+        if self.inner.bisect_segments.is_empty()
+            && self.inner.foreign_bisect_segments.is_empty()
+            && self.bisect_testing_batch_count() == 0
+        {
+            self.inner.bisect.clear_session();
+        }
+    }
+
     fn bisect_probe_in_active_session(&self, prs: &[PullRequestId]) -> bool {
         self.inner
             .bisect
@@ -2363,8 +2396,13 @@ impl Engine {
             .filter(|pr| self.pr_may_enter_bisect_probe(*pr))
             .collect();
         if pull_requests.is_empty() {
-            if !original.is_empty() {
-                self.inner.bisect_segments.push_back(original);
+            // Retry later only PRs still in the queue; an evicted or merged PR leaves the bisect.
+            let waiting: Vec<PullRequestId> = original
+                .into_iter()
+                .filter(|pr| !self.pr_is_terminal(*pr))
+                .collect();
+            if !waiting.is_empty() {
+                self.inner.bisect_segments.push_back(waiting);
             }
             return;
         }
@@ -3368,6 +3406,165 @@ mod tests {
             .filter(|q| matches!(q.status, QueueItemStatus::Evicted { .. }))
             .map(|q| q.pr.0)
             .collect()
+    }
+
+    /// Answer every engine command like a host with a green target and `bad` as the only
+    /// broken PR, until the engine goes quiet. Returns the engine for inspection.
+    /// `tip_first`: answer a pending target run before pending CI results, so a PR can be
+    /// evicted while another probe is still running (the live order).
+    fn drive_host_ordered(
+        engine: &mut Engine,
+        commands: Vec<EngineCommand>,
+        bad: u64,
+        tip_first: bool,
+    ) {
+        let mut commands: std::collections::VecDeque<EngineCommand> =
+            commands.into_iter().rev().collect();
+        let mut steps = 0;
+        let mut idle_ticks = 0;
+        loop {
+            let tip_at = commands
+                .iter()
+                .position(|c| matches!(c, EngineCommand::RunTipChecks { .. }));
+            let next = match (tip_first, tip_at) {
+                (true, Some(i)) => commands.remove(i),
+                _ => commands.pop_front(),
+            };
+            let Some(cmd) = next else {
+                // A host's formation timer fires while the queue is quiet.
+                idle_ticks += 1;
+                if idle_ticks > 3 {
+                    break;
+                }
+                let step = engine
+                    .step(EngineEvent::FormationDeadlineElapsed {
+                        force_partial: true,
+                    })
+                    .unwrap();
+                commands.extend(step.commands);
+                continue;
+            };
+            idle_ticks = 0;
+            steps += 1;
+            assert!(steps < 2000, "host loop must end");
+            let prs_of = |e: &Engine, batch: BatchId| {
+                e.snapshot()
+                    .batches
+                    .iter()
+                    .find(|b| b.id == batch)
+                    .map(|b| b.pull_requests.clone())
+                    .unwrap_or_default()
+            };
+            let events = match cmd {
+                EngineCommand::StartBatch { batch, .. } => vec![EngineEvent::BatchRevisionReady {
+                    batch,
+                    revision: Revision(format!("rev-{}", batch.0)),
+                }],
+                EngineCommand::RunCi { batch, .. } => {
+                    let prs = prs_of(engine, batch);
+                    if prs.contains(&PullRequestId(bad)) {
+                        // Like the live path: graph and log scores point at the bad PR.
+                        let ids: Vec<u64> = prs.iter().map(|p| p.0).collect();
+                        let scores: Vec<f64> = ids
+                            .iter()
+                            .map(|id| {
+                                if *id == bad {
+                                    0.8
+                                } else {
+                                    0.2 / ids.len() as f64
+                                }
+                            })
+                            .collect();
+                        let prior = (tip_first && ids.len() > 1).then(|| {
+                            coalesce_attribution::CulpritBelief::with_scores(
+                                &ids,
+                                &scores,
+                                coalesce_attribution::CulpritSupport::Solo,
+                            )
+                        });
+                        vec![EngineEvent::BatchCiFailed {
+                            batch,
+                            reason: "tests/t.py::t".into(),
+                            kind: CiFailureKind::Unknown,
+                            culprit_belief: prior,
+                            failure_evidence: None,
+                        }]
+                    } else {
+                        vec![EngineEvent::BatchCiPassed { batch }]
+                    }
+                }
+                EngineCommand::RunTipChecks { batch, .. } => {
+                    vec![EngineEvent::TipValidationComplete {
+                        batch,
+                        batch_failed: vec!["tests/t.py::t".into()],
+                        tip_failed: vec![],
+                    }]
+                }
+                EngineCommand::LandTestedRevision { pull_requests, .. } => pull_requests
+                    .into_iter()
+                    .map(|pr| EngineEvent::MergeSucceeded { pr })
+                    .collect(),
+                _ => vec![],
+            };
+            for event in events {
+                let step = engine.step(event).unwrap();
+                commands.extend(step.commands);
+            }
+        }
+    }
+
+    #[test]
+    fn after_the_bad_pr_is_evicted_the_rest_land() {
+        for (bad, tip_first) in [1u64, 2, 4]
+            .into_iter()
+            .flat_map(|b| [(b, false), (b, true)])
+        {
+            let mut engine = Engine::new(EngineConfig::default());
+            let mut commands = Vec::new();
+            for pr in 1u64..=5 {
+                let step = engine
+                    .step(EngineEvent::Enqueue {
+                        pr: PullRequestId(pr),
+                        priority: 0,
+                        integration_deferred: false,
+                        prerequisites_met: true,
+                        depends_on: vec![],
+                        lane: String::new(),
+                        arm_generation: 0,
+                        max_batch_size_override: None,
+                    })
+                    .unwrap();
+                commands.extend(step.commands);
+            }
+            commands.extend(
+                engine
+                    .step(EngineEvent::FlushBatchFormation)
+                    .unwrap()
+                    .commands,
+            );
+            commands.reverse();
+            drive_host_ordered(&mut engine, commands, bad, tip_first);
+            let status = |pr: u64| {
+                engine
+                    .snapshot()
+                    .queue
+                    .iter()
+                    .find(|q| q.pr == PullRequestId(pr))
+                    .map(|q| q.status.clone())
+            };
+            assert!(
+                matches!(status(bad), Some(QueueItemStatus::Evicted { .. })),
+                "bad {bad}: {:?}",
+                status(bad)
+            );
+            for pr in (1u64..=5).filter(|p| *p != bad) {
+                assert_eq!(
+                    status(pr),
+                    Some(QueueItemStatus::Merged),
+                    "bad {bad}, tip_first {tip_first}, pr {pr}"
+                );
+            }
+        }
     }
 
     #[test]

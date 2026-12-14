@@ -535,6 +535,16 @@ pub async fn run_tick(
 
     for event in &plan.events {
         if opts.write_mode.dispatches_ci() {
+            if let EngineEvent::BatchCiPassed { batch } = event {
+                // A host status can reflect the first rerun while verification is ongoing.
+                // Let the runner resolve any retry sequence it owns.
+                if store.read_journal()?.iter().any(|line| {
+                    line.kind == "ci_retry_started"
+                        && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+                }) {
+                    continue;
+                }
+            }
             if let EngineEvent::BatchCiFailed { batch, .. } = event {
                 let journal = store.read_journal()?;
                 let waiting_for_target =

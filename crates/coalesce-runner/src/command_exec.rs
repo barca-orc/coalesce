@@ -500,6 +500,17 @@ async fn comment_on_flake(
 }
 
 pub(crate) fn flake_retry_pending(journal: &[JournalLine], batch: BatchId) -> bool {
+    let Some(attempt) = journal
+        .iter()
+        .rev()
+        .find(|line| {
+            line.kind == "ci_retry_started"
+                && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+        })
+        .map(|line| line.detail["attempt"].as_u64().unwrap_or(1))
+    else {
+        return false;
+    };
     journal
         .iter()
         .rev()
@@ -508,6 +519,7 @@ pub(crate) fn flake_retry_pending(journal: &[JournalLine], batch: BatchId) -> bo
                 line.kind.as_str(),
                 "ci_retry_started" | "ci_retry_passed" | "ci_retry_failed" | "ci_retry_cancelled"
             ) && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+                && line.detail["attempt"].as_u64().unwrap_or(1) == attempt
         })
         .is_some_and(|line| line.kind == "ci_retry_started")
 }
@@ -520,6 +532,7 @@ async fn maybe_redispatch_for_flake(
     batch: coalesce_engine::BatchId,
     revision: Revision,
     retry_allowed: bool,
+    attempt: u64,
     run: CiRunId,
     observed: coalesce_connectors::ObservedCiFailure,
     log_text: String,
@@ -533,6 +546,7 @@ async fn maybe_redispatch_for_flake(
     let retry_run = if let Some(existing) = journal.iter().rev().find_map(|line| {
         (line.kind == "ci_retry_started"
             && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+            && line.detail["attempt"].as_u64().unwrap_or(1) == attempt
             && line.detail["revision"]
                 .as_str()
                 .is_none_or(|sha| sha == revision.0))
@@ -545,18 +559,29 @@ async fn maybe_redispatch_for_flake(
         store
             .append_journal(&JournalLine {
                 kind: "ci_retry_started".into(),
-                detail: serde_json::json!({ "batch": batch.0, "run": retry_run.0, "revision": revision.0 }),
+                detail: serde_json::json!({ "batch": batch.0, "run": retry_run.0, "revision": revision.0, "attempt": attempt }),
             })
             .map_err(|e| EffectsError::Ci(e.to_string()))?;
         retry_run
     };
 
-    match ci.poll_until_complete(&retry_run).await? {
+    if retry_run == run
+        || journal.iter().any(|line| {
+            line.kind == "ci_retry_started"
+                && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
+                && line.detail["attempt"].as_u64().unwrap_or(1) != attempt
+                && line.detail["run"].as_str() == Some(&retry_run.0)
+        })
+    {
+        return Ok(Some((observed, log_text, run)));
+    }
+
+    match ci.poll_target_until_complete(&retry_run).await? {
         coalesce_effects::CiStatus::Passed => {
             store
                 .append_journal(&JournalLine {
                     kind: "ci_retry_passed".into(),
-                    detail: serde_json::json!({ "batch": batch.0 }),
+                    detail: serde_json::json!({ "batch": batch.0, "attempt": attempt }),
                 })
                 .map_err(|e| EffectsError::Ci(e.to_string()))?;
             Ok(Some((observed_with_retry_pass(observed), log_text, run)))
@@ -565,7 +590,7 @@ async fn maybe_redispatch_for_flake(
             store
                 .append_journal(&JournalLine {
                     kind: "ci_retry_failed".into(),
-                    detail: serde_json::json!({ "batch": batch.0 }),
+                    detail: serde_json::json!({ "batch": batch.0, "attempt": attempt }),
                 })
                 .map_err(|e| EffectsError::Ci(e.to_string()))?;
             let (retry_observed, retry_log) = ci_observed_failure(ci, &retry_run).await?;
@@ -582,7 +607,7 @@ async fn maybe_redispatch_for_flake(
             store
                 .append_journal(&JournalLine {
                     kind: "ci_retry_cancelled".into(),
-                    detail: serde_json::json!({ "batch": batch.0 }),
+                    detail: serde_json::json!({ "batch": batch.0, "attempt": attempt }),
                 })
                 .map_err(|e| EffectsError::Ci(e.to_string()))?;
             Ok(Some((observed, log_text, run)))
@@ -830,6 +855,7 @@ async fn dispatch_run_ci(
                 batch,
                 revision.clone(),
                 retry_allowed,
+                1,
                 run.clone(),
                 observed,
                 log_text,
@@ -840,18 +866,39 @@ async fn dispatch_run_ci(
             };
             if observed.deterministic == Some(false) {
                 journal_failure_observed(store, batch, &active_run, &observed)?;
-                // The same tree passed on the rerun: the batch passed. Nothing is blamed, no
-                // target run is started, and the PRs land on the tested revision.
+                // Keep the first failed-then-passed observation even if verification fails.
                 store
                     .append_journal(&JournalLine {
                         kind: "flake_rerun_passed".into(),
                         detail: serde_json::json!({ "batch": batch.0, "run": active_run.0, "heads": heads, "tests": tests }),
                     })
                     .map_err(|e| EffectsError::Ci(e.to_string()))?;
-                if let Some(pr) = isolated_pr(engine, batch) {
+                if let Some(pr) = solo {
                     comment_on_flake(store, github, opts, pr, &tests, &journal).await?;
+                    observed.deterministic = Some(true);
+                    let Some((confirmation, _, _)) = maybe_redispatch_for_flake(
+                        store,
+                        ci,
+                        batch,
+                        revision.clone(),
+                        true,
+                        2,
+                        active_run,
+                        observed,
+                        log_text,
+                    )
+                    .await?
+                    else {
+                        return Ok(vec![]);
+                    };
+                    if confirmation.deterministic != Some(false) {
+                        return Ok(vec![EngineEvent::BatchFlakeHeld {
+                            batch,
+                            reason: "two distinct same-tree reruns did not pass".into(),
+                        }]);
+                    }
                 }
-                if isolated_pr(engine, batch).is_none() && !tests.is_empty() {
+                if solo.is_none() && !tests.is_empty() {
                     return Ok(vec![EngineEvent::BatchCiFailed {
                         batch,
                         reason: format!(
@@ -2192,9 +2239,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_flake_in_the_prs_own_test_is_rerun_and_can_land() {
-        use wiremock::matchers::body_json;
+    async fn a_named_flake_can_land_after_two_passing_reruns() {
+        check_named_flake_confirmation("finished").await;
+    }
 
+    #[tokio::test]
+    async fn a_repeated_flake_holds_the_pr_and_its_stack() {
+        check_named_flake_confirmation("failed").await;
+    }
+
+    async fn check_named_flake_confirmation(final_status: &str) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use wiremock::matchers::body_json;
         let server = MockServer::start().await;
         let mut config =
             coalesce_connectors::DepotConfig::new("proj", "acme", "queue").with_token("test-token");
@@ -2231,23 +2287,28 @@ mod tests {
             })))
             .mount(&server)
             .await;
+        let dispatches = AtomicUsize::new(0);
         Mock::given(method("POST"))
             .and(path("/depot.ci.v1.CIService/DispatchWorkflow"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!({"runId": "retry"})),
-            )
-            .expect(1)
+            .respond_with(move |_: &wiremock::Request| {
+                let index = dispatches.fetch_add(1, Ordering::Relaxed);
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"runId": format!("retry-{index}")}))
+            })
+            .expect(2)
             .mount(&server)
             .await;
-        Mock::given(method("POST"))
-            .and(path("/depot.ci.v1.CIService/GetRunStatus"))
-            .and(body_json(serde_json::json!({"runId": "retry"})))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "finished"})),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
+        for (id, status) in [("retry-0", "finished"), ("retry-1", final_status)] {
+            Mock::given(method("POST"))
+                .and(path("/depot.ci.v1.CIService/GetRunStatus"))
+                .and(body_json(serde_json::json!({"runId": id})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "status": status,
+                    "workflows": [{"jobs": [{"jobId": "pytest", "status": status}]}]
+                })))
+                .mount(&server)
+                .await;
+        }
         Mock::given(method("POST"))
             .and(path("/repos/acme/queue/issues/1/comments"))
             .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
@@ -2300,12 +2361,46 @@ mod tests {
         let events = dispatch_run_ci(&store, &github, &ci, &engine, batch, revision, &opts)
             .await
             .unwrap();
-        assert_eq!(events, vec![EngineEvent::BatchCiPassed { batch }]);
+        assert_eq!(events.len(), 1);
         let step = engine.step(events.into_iter().next().unwrap()).unwrap();
-        assert!(step
+        let lands = step
             .commands
             .iter()
-            .any(|command| matches!(command, EngineCommand::LandTestedRevision { .. })));
+            .any(|command| matches!(command, EngineCommand::LandTestedRevision { .. }));
+        assert_eq!(lands, final_status == "finished");
+        if final_status == "failed" {
+            assert!(step.snapshot.flake_held.contains(&pr));
+            for (number, depends_on) in [(2, vec![pr]), (3, vec![])] {
+                engine
+                    .step(EngineEvent::Enqueue {
+                        pr: PullRequestId(number),
+                        priority: 0,
+                        integration_deferred: false,
+                        prerequisites_met: true,
+                        depends_on,
+                        lane: String::new(),
+                        arm_generation: 0,
+                        max_batch_size_override: None,
+                    })
+                    .unwrap();
+            }
+            let next = engine.snapshot().batches.last().unwrap();
+            assert_eq!(next.pull_requests, [PullRequestId(3)]);
+            assert!(next.speculative_base.is_empty());
+            let next_batch = next.id;
+            engine
+                .step(EngineEvent::BatchRevisionReady {
+                    batch: next_batch,
+                    revision: Revision("independent".into()),
+                })
+                .unwrap();
+            let step = engine
+                .step(EngineEvent::BatchCiPassed { batch: next_batch })
+                .unwrap();
+            assert!(step.commands.iter().any(|command| matches!(command,
+            EngineCommand::LandTestedRevision { pull_requests, .. } if pull_requests == &[PullRequestId(3)]
+        )));
+        }
         assert!(!store
             .read_journal()
             .unwrap()

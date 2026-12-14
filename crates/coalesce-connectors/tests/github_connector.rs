@@ -56,6 +56,7 @@ async fn github_lists_labeled_armed_prs() {
                 "number": 7,
                 "draft": false,
                 "mergeable_state": "clean",
+                "body": "Stack on the other change.\n\nDepends-On: #8\nDepends-On: #9",
                 "labels": [{ "name": "merge-queue" }],
                 "base": { "ref": "main" }
             },
@@ -69,6 +70,16 @@ async fn github_lists_labeled_armed_prs() {
         ])))
         .mount(&server)
         .await;
+    for (number, merged) in [(8, false), (9, true)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/acme/queue/pulls/{number}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "merged": merged, "base": {"ref": "main"}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
     Mock::given(method("GET"))
         .and(path("/repos/acme/queue/pulls/7"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -88,6 +99,7 @@ async fn github_lists_labeled_armed_prs() {
     let armed = gh.list_armed_pull_requests().await.expect("list");
     assert_eq!(armed.len(), 1);
     assert_eq!(armed[0].armed.pr, PullRequestId(7));
+    assert_eq!(armed[0].armed.depends_on, [PullRequestId(8)]);
     assert!(armed[0].checks_green);
 }
 

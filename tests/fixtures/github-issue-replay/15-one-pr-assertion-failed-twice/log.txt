@@ -1,0 +1,4 @@
+=================== short test summary info ===================
+FAILED tests/test_probe.py::test_probe_salt - assert 0 > 0
+FAILED tests/test_probe.py::test_probe_light - assert 0 > 0
+=================== 2 failed, 1 passed ===================

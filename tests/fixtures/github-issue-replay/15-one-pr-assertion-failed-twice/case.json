@@ -1,0 +1,24 @@
+{
+  "id": "15-one-pr-assertion-failed-twice",
+  "language": "python",
+  "summary": "One PR; a test fails with a plain assertion, fails again on the rerun, and passes on the target. The graph clears the PR.",
+  "arming_order": [
+    31
+  ],
+  "prs": [
+    {
+      "number": 31,
+      "title": "say what a step means in barnacle",
+      "changed_files": [
+        "tidepool/barnacle.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_probe.py::test_probe_salt",
+      "tests/test_probe.py::test_probe_light"
+    ]
+  }
+}

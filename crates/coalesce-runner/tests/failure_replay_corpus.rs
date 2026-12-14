@@ -68,8 +68,8 @@ fn github_issues_replay_corpus_matches_answers() {
     ensure_github_issue_git_fixtures(&corpus);
     let report = replay_failure_corpus(&corpus, &FailureReplayConfig::default()).expect("replay");
     assert_eq!(
-        report.cases_run, 14,
-        "expected 14 GitHub issue replay cases"
+        report.cases_run, 15,
+        "expected 15 GitHub issue replay cases"
     );
     assert_eq!(
         report.failed,

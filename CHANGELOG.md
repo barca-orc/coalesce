@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.39 (2026-12-14)
+
+- **Blame (item 80, regression from #31):** the graph can no longer overrule a repeated failure. A one-PR batch that failed twice (a failed retry, or two failed attempts; `repeat_failed`), with a target result for the failing tests, rejects its PR even when the graph clears it. The graph only orders probes. The graph-cleared retry now applies only to a single failed run with a known target result; with no target result the decision is to defer (the target run comes first), not retry (variant 10c).
+- **Fixtures:** github-issue-replay case 15 is case 12 with `retry_failed: true`; expected: reject 31 (15 cases).
+
 ## 0.0.38 (2026-12-14)
 
 - **Replay cost (item 68):** run accounting no longer reads the answer key. It counts what the decision and the engine would start. A deferred multi-PR decision adds the engine's worst-case probes: up to the rank budget alone, then halving down to one suspect, then that suspect alone, over graph survivors (the union across failures) with no solo run yet. It also adds a target run when any failing test has no target result, or when probes will reach a culprit (the engine checks the target before evicting). A deferred one-PR decision adds its target run. New `target_runs` field; `projected_probe_runs` is now a bound.

@@ -346,16 +346,26 @@ fn single_pr_batch_outcome(
         });
     }
 
-    // In a one-PR batch the only failed run is the batch itself. When the graph (sound with
-    // no solo run) says the PR cannot reach any failing test, one failure against a target
-    // pass cannot tell a flake from a fault: run again (once, see the run loop), reject nobody.
+    // A one-PR batch that failed twice, with a target result for the failing tests, is the
+    // PR's own failure: reject it. The graph only orders probes; it cannot overrule this.
+    if case.observed.repeat_failed && case.observed.target_known() {
+        return Some(BatchOutcomeDecision {
+            reject: vec![pr],
+            land: vec![],
+            retry: false,
+        });
+    }
+
+    // With one failed run and a target result, a PR the graph clears for every failing test
+    // may have hit a flake: run again once. A second failure then rejects it (above). With no
+    // target result, the next step is the target run, not a retry.
     let graph_clears_pr = failures.iter().all(|f| {
         blamed
             .iter()
             .find(|b| b.failure == *f)
             .is_some_and(|b| b.eliminated_prs.contains(&pr))
     });
-    if graph_clears_pr {
+    if graph_clears_pr && case.observed.target_known() {
         return Some(BatchOutcomeDecision {
             reject: vec![],
             land: vec![],
@@ -651,6 +661,51 @@ mod tests {
         let analyses = analyses_from_blame(&case, &blamed);
         let d = decide_with_replay_rules(&case, &analyses, &blamed);
         assert!(d.reject.is_empty() && d.land.is_empty() && d.retry, "{d:?}");
+    }
+
+    #[test]
+    fn a_second_failure_with_a_target_pass_rejects_even_when_the_graph_clears() {
+        let case = minimal_case(
+            ObservedFailures {
+                target: crate::case::TargetResult::Passed,
+                batch_failed: vec!["tests/a.py::test_x".into()],
+                repeat_failed: true,
+                ..Default::default()
+            },
+            vec![101],
+        );
+        let blamed = vec![BlameResult {
+            failure: "tests/a.py::test_x".into(),
+            implicated_prs: vec![],
+            eliminated_prs: vec![101],
+            rank_details: vec![],
+        }];
+        let analyses = analyses_from_blame(&case, &blamed);
+        let d = decide_with_replay_rules(&case, &analyses, &blamed);
+        assert_eq!(d.reject, vec![101], "{d:?}");
+    }
+
+    #[test]
+    fn graph_cleared_one_pr_with_no_target_result_defers() {
+        let case = minimal_case(
+            ObservedFailures {
+                batch_failed: vec!["tests/a.py::test_x".into()],
+                ..Default::default()
+            },
+            vec![101],
+        );
+        let blamed = vec![BlameResult {
+            failure: "tests/a.py::test_x".into(),
+            implicated_prs: vec![],
+            eliminated_prs: vec![101],
+            rank_details: vec![],
+        }];
+        let analyses = analyses_from_blame(&case, &blamed);
+        let d = decide_with_replay_rules(&case, &analyses, &blamed);
+        assert!(
+            d.reject.is_empty() && d.land.is_empty() && !d.retry,
+            "{d:?}"
+        );
     }
 
     #[test]

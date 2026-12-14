@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.66 (2026-12-14)
+
+- **Queue:** detect cycles in host PR dependency declarations before enqueueing. Hold cyclic PRs with one notice and keep unrelated PRs moving.
+
 ## 0.0.65 (2026-12-14)
 
 - **Queue:** confirm consecutive failures with one more isolated CI run before checking the target for rejection evidence. A passing confirmation holds the PR without rejection.

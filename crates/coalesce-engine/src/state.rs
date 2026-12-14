@@ -178,6 +178,8 @@ pub struct EngineSnapshot {
     pub interaction_held: BTreeSet<PullRequestId>,
     #[serde(default)]
     pub order_held: BTreeSet<PullRequestId>,
+    #[serde(default)]
+    pub dependency_cycles: Vec<Vec<PullRequestId>>,
     /// Target revision our own target run found red. On it, a host "green" report (which may
     /// mean no data) does not lift the halt, and no further target run is started.
     #[serde(default)]
@@ -218,6 +220,7 @@ impl Default for EngineSnapshot {
             flake_held: BTreeSet::new(),
             interaction_held: BTreeSet::new(),
             order_held: BTreeSet::new(),
+            dependency_cycles: Vec::new(),
             target_red_by_run: None,
             target_head_revision: crate::ids::Revision("develop".into()),
             last_tested_target_revision: None,
@@ -291,6 +294,19 @@ impl Engine {
         }
 
         match event {
+            EngineEvent::HostDependencyCycles {
+                cycles,
+                updated_dependencies,
+            } => {
+                for (pr, dependencies) in updated_dependencies {
+                    self.invalidate_batches_referencing_pr(pr);
+                    if let Some(item) = self.inner.queue.iter_mut().find(|item| item.pr == pr) {
+                        item.depends_on = dependencies;
+                    }
+                }
+                self.update_dependency_cycles(cycles, &mut commands);
+                self.refresh_dependency_status();
+            }
             EngineEvent::Enqueue {
                 pr,
                 priority,
@@ -378,6 +394,17 @@ impl Engine {
                 }
             }
             EngineEvent::HeldPullRequestUpdated { pr } => {
+                if self
+                    .inner
+                    .dependency_cycles
+                    .iter()
+                    .any(|cycle| cycle.contains(&pr))
+                {
+                    return Ok(StepResult {
+                        snapshot: self.inner.clone(),
+                        commands,
+                    });
+                }
                 self.inner.flake_held.remove(&pr);
                 self.inner.interaction_held.remove(&pr);
                 self.inner.order_held.remove(&pr);
@@ -2462,8 +2489,16 @@ impl Engine {
     /// PRs whose own target run found the target red wait for a new target revision.
     fn release_held_for_red_target(&mut self) {
         self.inner.target_red_revision = None;
+        let cyclic: BTreeSet<_> = self
+            .inner
+            .dependency_cycles
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
         for item in &mut self.inner.queue {
-            if !self.inner.flake_held.contains(&item.pr)
+            if !cyclic.contains(&item.pr)
+                && !self.inner.flake_held.contains(&item.pr)
                 && !self.inner.interaction_held.contains(&item.pr)
                 && !self.inner.order_held.contains(&item.pr)
                 && self.inner.held_until_target_moves.contains(&item.pr)
@@ -2473,10 +2508,73 @@ impl Engine {
             }
         }
         self.inner.held_until_target_moves.retain(|pr| {
-            self.inner.flake_held.contains(pr)
+            cyclic.contains(pr)
+                || self.inner.flake_held.contains(pr)
                 || self.inner.interaction_held.contains(pr)
                 || self.inner.order_held.contains(pr)
         });
+    }
+
+    fn update_dependency_cycles(
+        &mut self,
+        cycles: Vec<Vec<PullRequestId>>,
+        commands: &mut Vec<EngineCommand>,
+    ) {
+        if self.inner.dependency_cycles == cycles {
+            return;
+        }
+        let previously_held: BTreeSet<_> = self
+            .inner
+            .dependency_cycles
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        let cyclic: BTreeSet<_> = cycles.iter().flatten().copied().collect();
+        for pr in cyclic.difference(&previously_held).copied() {
+            self.invalidate_batches_referencing_pr(pr);
+            self.inner.awaiting_target_run.remove(&pr);
+            if let Some(item) = self.inner.queue.iter_mut().find(|item| item.pr == pr) {
+                item.status = QueueItemStatus::BisectHeld;
+                self.inner.held_until_target_moves.insert(pr);
+                self.drop_from_bisect(pr);
+            }
+        }
+        for pr in previously_held.difference(&cyclic) {
+            if self.inner.flake_held.contains(pr)
+                || self.inner.interaction_held.contains(pr)
+                || self.inner.order_held.contains(pr)
+            {
+                continue;
+            }
+            self.inner.held_until_target_moves.remove(pr);
+            if let Some(item) = self
+                .inner
+                .queue
+                .iter_mut()
+                .find(|item| item.pr == *pr && item.status == QueueItemStatus::BisectHeld)
+            {
+                item.status = QueueItemStatus::WaitingForDependencies;
+            }
+        }
+        for cycle in &cycles {
+            if let Some(&pr) = cycle
+                .first()
+                .filter(|_| !self.inner.dependency_cycles.contains(cycle))
+            {
+                let names = cycle
+                    .iter()
+                    .map(|pr| format!("#{}", pr.0))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                commands.push(EngineCommand::NotifyUser {
+                    pr,
+                    reason: format!("Held {names} because their `Depends-On` declarations form a cycle. Remove a dependency in that cycle to resume CI."),
+                });
+            }
+        }
+        self.inner.dependency_cycles = cycles;
+        self.refresh_dependency_status();
     }
 
     /// An evicted PR leaves every bisect segment; with no segment left and no probe running,

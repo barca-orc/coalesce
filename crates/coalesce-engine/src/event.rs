@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 /// Inputs to the engine. Effect adapters translate webhooks / polls into these.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EngineEvent {
+    HostDependencyCycles {
+        cycles: Vec<Vec<PullRequestId>>,
+        updated_dependencies: Vec<(PullRequestId, Vec<PullRequestId>)>,
+    },
     Enqueue {
         pr: PullRequestId,
         #[serde(default)]

@@ -1,0 +1,28 @@
+{
+  "id": "16-one-pr-target-fails-in-pr-order",
+  "language": "python",
+  "summary": "The target passes normally but reproduces the failures when run in the PR suite\u2019s order.",
+  "arming_order": [
+    31
+  ],
+  "prs": [
+    {
+      "number": 31,
+      "title": "say what a step means in barnacle",
+      "changed_files": [
+        "tidepool/barnacle.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_probe.py::test_probe_salt",
+      "tests/test_probe.py::test_probe_light"
+    ],
+    "target_failed_in_pr_order": [
+      "tests/test_probe.py::test_probe_salt",
+      "tests/test_probe.py::test_probe_light"
+    ]
+  }
+}

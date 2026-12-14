@@ -73,6 +73,12 @@ pub struct ObservedFailures {
     /// Failing batch tests that passed on the target.
     #[serde(default)]
     pub target_passed: Vec<String>,
+    /// Tests that passed on the target when run in the failing PR suite’s order.
+    #[serde(default)]
+    pub target_passed_in_pr_order: Vec<String>,
+    /// Tests that failed on the target when run in the failing PR suite’s order.
+    #[serde(default)]
+    pub target_failed_in_pr_order: Vec<String>,
     /// Failing batch tests that do not exist on the target (the batch adds them).
     #[serde(default)]
     pub target_absent: Vec<String>,
@@ -109,6 +115,12 @@ impl ObservedFailures {
             || listed(&self.develop_failed)
             || listed(&self.target_passed)
             || listed(&self.target_absent)
+            || self.target_passed_in_pr_order_for(failed)
+    }
+
+    pub(crate) fn target_passed_in_pr_order_for(&self, failed: &str) -> bool {
+        let matches = |tests: &[String]| tests.iter().any(|t| pytest_node_ids_match(t, failed));
+        matches(&self.target_passed_in_pr_order) && !matches(&self.target_failed_in_pr_order)
     }
 
     /// Every failing batch test has a recorded target result.

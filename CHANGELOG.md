@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.41 (2026-12-14)
+
+- **Attribution:** hold an isolated PR cleared by the dependency graph when target CI did not verify the failure in the PR suite’s order. Replay can use an explicit result from the order-matched target run.
+
 ## 0.0.40 (2026-12-14)
 
 - **Runner (item 81):** a batch whose same-tree rerun passes now passes: the runner journals `flake_rerun_passed`, records the pass as the PR's isolating run (one-PR batches), and reports `BatchCiPassed`. Nothing is blamed, no target run starts, and the PRs land on the tested revision. Before, the runner reported a transient failure, the target run evicted the healthy PR, and the replay's "retry" started one more run whose result nobody used.

@@ -441,6 +441,10 @@ pub async fn run_tick(
                     !snapshot.flake_held.contains(pr)
                         && !snapshot.interaction_held.contains(pr)
                         && !snapshot.order_held.contains(pr)
+                        && !snapshot
+                            .dependency_cycles
+                            .iter()
+                            .any(|cycle| cycle.contains(pr))
                 }))
                 && *tip == host.branch_tip;
             if needs_recheck

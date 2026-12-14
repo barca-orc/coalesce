@@ -8,6 +8,7 @@ use crate::queue::{BatchStatus, QueueItemStatus};
 use crate::state::EngineSnapshot;
 use crate::EngineEvent;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the host observes outside the engine (CI branches, merge queue UI, VCS tip).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +94,34 @@ pub fn reconcile_to_events(
     host: &HostReconcileView,
 ) -> ReconcilePlan {
     let mut events = Vec::new();
+    let cycles = host_dependency_cycles(snapshot, host);
+    let cycle_members: BTreeSet<_> = cycles.iter().flatten().copied().collect();
+    let updated_dependencies: Vec<_> = host
+        .armed_pull_requests
+        .iter()
+        .filter(|armed| {
+            snapshot.is_some_and(|snap| {
+                snap.queue.iter().any(|item| {
+                    item.pr == armed.pr
+                        && item.depends_on != armed.depends_on
+                        && !matches!(
+                            item.status,
+                            QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                        )
+                })
+            })
+        })
+        .map(|armed| (armed.pr, armed.depends_on.clone()))
+        .collect();
+    if !cycles.is_empty()
+        || !updated_dependencies.is_empty()
+        || snapshot.is_some_and(|snap| !snap.dependency_cycles.is_empty())
+    {
+        events.push(EngineEvent::HostDependencyCycles {
+            cycles,
+            updated_dependencies,
+        });
+    }
 
     let tip_changed = snapshot.is_none_or(|s| s.target_head_revision != host.branch_tip);
     if tip_changed {
@@ -111,7 +140,7 @@ pub fn reconcile_to_events(
     let queue_prs = snapshot.map(queue_pr_set).unwrap_or_default();
 
     for armed in &host.armed_pull_requests {
-        if !queue_prs.contains(&armed.pr) {
+        if !queue_prs.contains(&armed.pr) && !cycle_members.contains(&armed.pr) {
             events.push(EngineEvent::Enqueue {
                 pr: armed.pr,
                 priority: armed.priority,
@@ -196,6 +225,67 @@ pub fn reconcile_to_events(
     }
 
     ReconcilePlan { events }
+}
+
+fn host_dependency_cycles(
+    snapshot: Option<&EngineSnapshot>,
+    host: &HostReconcileView,
+) -> Vec<Vec<PullRequestId>> {
+    let merged: BTreeSet<_> = host.merged_pull_requests.iter().copied().collect();
+    let mut graph: BTreeMap<_, _> = host
+        .armed_pull_requests
+        .iter()
+        .filter(|item| !merged.contains(&item.pr))
+        .map(|item| (item.pr, item.depends_on.as_slice()))
+        .collect();
+    if let Some(snapshot) = snapshot {
+        for item in &snapshot.queue {
+            if !merged.contains(&item.pr)
+                && !matches!(
+                    item.status,
+                    QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+                )
+            {
+                graph.entry(item.pr).or_insert(&item.depends_on);
+            }
+        }
+    }
+    let mut incoming: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (&pr, deps) in &graph {
+        for dep in deps.iter().filter(|dep| graph.contains_key(dep)) {
+            incoming.entry(*dep).or_default().push(pr);
+        }
+    }
+    fn reachable(
+        start: PullRequestId,
+        mut edges: impl FnMut(PullRequestId) -> Vec<PullRequestId>,
+    ) -> BTreeSet<PullRequestId> {
+        let mut pending = edges(start);
+        let mut visited = BTreeSet::new();
+        while let Some(pr) = pending.pop() {
+            if visited.insert(pr) {
+                pending.extend(edges(pr));
+            }
+        }
+        visited
+    }
+    let mut found = BTreeSet::new();
+    let mut cycles = Vec::new();
+    for &pr in graph.keys() {
+        if found.contains(&pr) {
+            continue;
+        }
+        let forward = reachable(pr, |id| {
+            graph.get(&id).map_or_else(Vec::new, |deps| deps.to_vec())
+        });
+        if forward.contains(&pr) {
+            let reverse = reachable(pr, |id| incoming.get(&id).cloned().unwrap_or_default());
+            let group: Vec<_> = forward.intersection(&reverse).copied().collect();
+            found.extend(group.iter().copied());
+            cycles.push(group);
+        }
+    }
+    cycles
 }
 
 fn push_batch_facts(events: &mut Vec<EngineEvent>, run: &HostBatchRun) {
@@ -284,6 +374,75 @@ mod tests {
             .events
             .iter()
             .any(|e| matches!(e, EngineEvent::TargetBranchHealth { red: false })));
+    }
+
+    #[test]
+    fn host_cycles_hold_only_the_cycle_and_notify_once() {
+        use crate::EngineCommand;
+
+        let armed = |pr, depends_on: Vec<u64>| HostArmedPullRequest {
+            pr: PullRequestId(pr),
+            priority: 0,
+            lane: String::new(),
+            integration_deferred: false,
+            prerequisites_met: true,
+            depends_on: depends_on.into_iter().map(PullRequestId).collect(),
+            arm_generation: 0,
+        };
+        let mut host = HostReconcileView {
+            branch_tip: Revision("tip".into()),
+            armed_pull_requests: vec![armed(1, vec![2]), armed(2, vec![1]), armed(3, vec![])],
+            batch_runs: vec![],
+            merged_pull_requests: vec![],
+            tip_failed_tests: vec![],
+        };
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
+        let mut commands = vec![];
+        for _ in 0..2 {
+            let plan = reconcile_to_events(Some(engine.snapshot()), &host);
+            for event in plan.events {
+                commands.extend(engine.step(event).unwrap().commands);
+            }
+        }
+        assert_eq!(
+            engine.snapshot().dependency_cycles,
+            [vec![PullRequestId(1), PullRequestId(2)]]
+        );
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|cmd| matches!(cmd, EngineCommand::NotifyUser { .. }))
+                .count(),
+            1
+        );
+        assert!(commands.iter().any(|cmd| matches!(cmd,
+            EngineCommand::StartBatch { pull_requests, .. } if pull_requests == &[PullRequestId(3)]
+        )));
+        let batch = engine.snapshot().batches[0].id;
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch,
+                revision: Revision("healthy".into()),
+            })
+            .unwrap();
+        let passed = engine.step(EngineEvent::BatchCiPassed { batch }).unwrap();
+        assert!(passed
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, EngineCommand::LandTestedRevision { .. })));
+
+        host.armed_pull_requests[1].depends_on.clear();
+        let plan = reconcile_to_events(Some(engine.snapshot()), &host);
+        apply_reconcile_plan(&mut engine, &plan).unwrap();
+        assert!(engine.snapshot().dependency_cycles.is_empty());
+        assert!(engine
+            .snapshot()
+            .queue
+            .iter()
+            .any(|item| item.pr == PullRequestId(2)));
     }
 
     #[test]

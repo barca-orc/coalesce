@@ -8,12 +8,14 @@ pub struct FailureReference {
     pub kind: FailureKind,
     pub test_file: Option<PathBuf>,
     pub pytest_node: Option<String>,
+    pub vitest_test: Option<String>,
     pub shard: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailureKind {
     PytestNode,
+    VitestTest,
     TestFile,
     Shard,
     Unknown,
@@ -38,6 +40,9 @@ pub fn pytest_node_ids_match(a: &str, b: &str) -> bool {
 
 pub fn pytest_base_id(node_id: &str) -> &str {
     if let Some((file, name)) = node_id.split_once("::") {
+        if file.contains(" > ") {
+            return node_id;
+        }
         if let Some(open) = name.find('[').filter(|_| name.ends_with(']')) {
             return &node_id[..file.len() + 2 + open];
         }
@@ -46,6 +51,9 @@ pub fn pytest_base_id(node_id: &str) -> &str {
 }
 
 pub fn failure_reference_id(r: &FailureReference) -> String {
+    if let Some(test) = &r.vitest_test {
+        return test.clone();
+    }
     if let Some(node) = &r.pytest_node {
         return node.clone();
     }
@@ -65,14 +73,36 @@ pub fn parse_failure_reference(raw: &str) -> FailureReference {
             kind: FailureKind::Shard,
             test_file: None,
             pytest_node: None,
+            vitest_test: None,
             shard: Some(trimmed.to_string()),
         };
     }
-    if let Some((path, _node)) = trimmed.split_once("::") {
+    if let Some((path, selector)) = trimmed.split_once(" > ") {
+        if has_vitest_source_extension(Path::new(path)) && !selector.trim().is_empty() {
+            return FailureReference {
+                kind: FailureKind::VitestTest,
+                test_file: Some(PathBuf::from(path)),
+                pytest_node: None,
+                vitest_test: Some(trimmed.to_owned()),
+                shard: None,
+            };
+        }
+    }
+    if let Some((path, node)) = trimmed.split_once("::") {
+        if has_vitest_source_extension(Path::new(path)) && !node.trim().is_empty() {
+            return FailureReference {
+                kind: FailureKind::VitestTest,
+                test_file: Some(PathBuf::from(path)),
+                pytest_node: None,
+                vitest_test: Some(format!("{path} > {}", node.trim())),
+                shard: None,
+            };
+        }
         return FailureReference {
             kind: FailureKind::PytestNode,
             test_file: Some(PathBuf::from(path)),
             pytest_node: Some(trimmed.to_string()),
+            vitest_test: None,
             shard: None,
         };
     }
@@ -81,6 +111,7 @@ pub fn parse_failure_reference(raw: &str) -> FailureReference {
             kind: FailureKind::TestFile,
             test_file: Some(PathBuf::from(trimmed)),
             pytest_node: None,
+            vitest_test: None,
             shard: None,
         };
     }
@@ -88,8 +119,16 @@ pub fn parse_failure_reference(raw: &str) -> FailureReference {
         kind: FailureKind::Unknown,
         test_file: None,
         pytest_node: None,
+        vitest_test: None,
         shard: None,
     }
+}
+
+pub fn has_vitest_source_extension(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
+    )
 }
 
 /// Whether a path has a source extension used by the CI failure parser.

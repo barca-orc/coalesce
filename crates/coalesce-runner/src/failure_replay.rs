@@ -555,7 +555,11 @@ fn same_test(a: &str, b: &str) -> bool {
     if a != b {
         return false;
     }
-    // Pytest supplies a node ID. Vitest can supply the failing file as its identity.
+    let reference = coalesce_parser::parse_failure_reference(a);
+    if reference.kind == coalesce_parser::FailureKind::VitestTest {
+        return true;
+    }
+    // Preserve compatibility with historical file-level records.
     let file = match a.split_once("::") {
         Some((file, node)) if !node.is_empty() => file,
         Some(_) => return false,
@@ -888,26 +892,27 @@ mod tests {
     }
 
     #[test]
-    fn recorded_repeats_accept_vitest_files_and_exclude_job_labels() {
+    fn recorded_repeats_match_vitest_cases_and_exclude_job_labels() {
         let fixture = include_str!(
             "../../../tests/fixtures/github-issue-replay/15-one-pr-assertion-failed-twice/case.json"
         );
         let dir = tempfile::tempdir().unwrap();
-        let test = "tests/probe.test.ts";
+        let test = "tests/probe.test.ts > suite > check";
         let job_label = "unit (shard 1/4)";
         for (log, original, retry, repeated) in [
             (
-                format!("\x1b[31m FAIL \x1b[0m {test} > suite > check"),
+                format!("\x1b[31m FAIL \x1b[0m {test}"),
                 test,
-                test,
+                "tests/probe.test.ts::suite > check",
                 true,
             ),
             (
-                format!(" FAIL {test} > suite > check"),
+                format!(" FAIL {test}"),
                 test,
-                "tests/other.test.ts",
+                "tests/probe.test.ts > suite > another check",
                 false,
             ),
+            (format!(" FAIL {test}"), test, "tests/probe.test.ts", false),
             (String::new(), job_label, job_label, false),
         ] {
             let mut case: BatchBlameCase = serde_json::from_str(fixture).unwrap();

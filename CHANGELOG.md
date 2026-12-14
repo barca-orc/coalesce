@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.63 (2026-12-14)
+
+- **CI logs:** retain Vitest project, suite and case names. Different failures in the same file cannot corroborate a live rejection. Historical file-only records remain readable.
+
 ## 0.0.62 (2026-12-14)
 
 - **Queue:** continue slower target-only rechecks when target health stays unknown, with one notice after five attempts. Unrelated batches can continue.

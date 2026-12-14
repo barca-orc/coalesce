@@ -30,6 +30,14 @@ Local equivalent: [`scripts/run-queue-local.sh`](../scripts/run-queue-local.sh) 
 
 PR CI should stay on Depot or GHA `ci.yml` so auto-merge prerequisites clear before the operator arms the PR.
 
+### Run selected checks during failure isolation
+
+Set `scoped_ci` in the GitHub repository configuration for either CI backend. Set `workflow` to a diagnostic workflow and `independent_checks` to the stable check keys that it can run individually. For Depot use job keys. For GitHub Actions use workflow job names. List additional CI configuration and script paths in `ci_paths`.
+
+The workflow accepts `coalesce_checks` as a JSON array of check keys. After running the selection, print one standalone receipt in the failed run's logs. For example, `COALESCE_CHECKS {"revision":"<tested SHA>","checks":["unit"]}`. Preserve the received order and report the revision that actually ran.
+
+Coalesce accepts a scoped failure for isolation only when the receipt matches the tested revision and every requested check. Full CI runs if any failed check cannot be selected, a batch changes protected CI files, scoped CI passes, or its receipt is unavailable. Landing still requires full CI.
+
 ## Repo settings (one-time)
 
 1. **Secrets:** `DEPOT_TOKEN`, `DEPOT_PROJECT_ID` (from `depot projects list` or the Depot dashboard — see [`depot-barca-org.md`](depot-barca-org.md)).

@@ -32,6 +32,43 @@ impl<'a> HostCi<'a> {
         }
     }
 
+    pub async fn failed_check_keys(&self, run: &CiRunId) -> Result<Vec<String>, EffectsError> {
+        let mut checks = match self {
+            Self::Depot(depot) => depot
+                .per_job_results(run)
+                .await?
+                .into_iter()
+                .filter(|job| job.status == "failed")
+                .map(|job| job.job_key)
+                .collect::<Vec<_>>(),
+            Self::GitHubActions(github) => github.failed_ci_jobs(run).await?,
+        };
+        checks.sort();
+        checks.dedup();
+        Ok(checks)
+    }
+
+    pub async fn trigger_scoped_probe(
+        &self,
+        batch: BatchId,
+        revision: &Revision,
+        workflow: &str,
+        checks: &str,
+    ) -> Result<CiRunId, EffectsError> {
+        match self {
+            Self::Depot(depot) => {
+                depot
+                    .trigger_scoped_probe(batch, revision, workflow, checks)
+                    .await
+            }
+            Self::GitHubActions(github) => {
+                github
+                    .trigger_scoped_probe(batch, revision, workflow, checks)
+                    .await
+            }
+        }
+    }
+
     pub async fn poll_until_complete(&self, run: &CiRunId) -> Result<CiStatus, EffectsError> {
         match self {
             HostCi::Depot(d) => d.poll_until_complete(run).await,

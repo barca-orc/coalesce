@@ -49,12 +49,24 @@ pub struct GitHubConfig {
     /// Optional target workflow that accepts a JSON `coalesce_test_order` input.
     #[serde(default)]
     pub ordered_ci_workflow: Option<String>,
+    /// Opt-in diagnostic workflow and provider check keys it can run independently.
+    #[serde(default)]
+    pub scoped_ci: Option<ScopedCiConfig>,
     /// PAT or app installation token; falls back to `GITHUB_TOKEN` env.
     #[serde(default)]
     pub token: Option<String>,
     /// REST base (`https://api.github.com` or wiremock in tests).
     #[serde(default = "default_api_base")]
     pub api_base: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScopedCiConfig {
+    pub workflow: String,
+    pub independent_checks: Vec<String>,
+    /// Additional repository paths that control CI behavior.
+    #[serde(default)]
+    pub ci_paths: Vec<std::path::PathBuf>,
 }
 
 fn default_target_branch() -> String {
@@ -93,6 +105,7 @@ impl GitHubConfig {
             disarm_auto_merge_on_evict: true,
             ci_workflow: None,
             ordered_ci_workflow: None,
+            scoped_ci: None,
             token: None,
             api_base: default_api_base(),
         }

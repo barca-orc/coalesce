@@ -897,6 +897,203 @@ async fn redecide_deferred_batches(
 
 /// Run `RunCi` through Depot so we can journal the run id for log/blame follow-up.
 #[allow(clippy::too_many_arguments)]
+#[derive(serde::Deserialize, serde::Serialize)]
+struct ScopedProbe {
+    revision: Revision,
+    checks: Vec<String>,
+}
+
+fn verified_scoped_probe(log: &str, probe: &ScopedProbe) -> bool {
+    let mut receipts = log.lines().filter_map(|line| {
+        line.split_once("COALESCE_CHECKS ")
+            .map(|(_, receipt)| receipt)
+    });
+    let Some(receipt) = receipts
+        .next()
+        .and_then(|text| serde_json::from_str::<ScopedProbe>(text).ok())
+    else {
+        return false;
+    };
+    receipts.next().is_none()
+        && receipt.revision == probe.revision
+        && receipt.checks == probe.checks
+}
+
+fn is_ci_definition(path: &std::path::Path) -> bool {
+    [
+        ".github",
+        ".depot",
+        ".ci",
+        "ci",
+        ".circleci",
+        "Jenkinsfile",
+        ".gitlab-ci.yml",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+}
+
+async fn scoped_probe_checks(
+    store: &StateStore,
+    github: &GitHubConnector,
+    engine: &Engine,
+    batch: BatchId,
+) -> Option<Vec<String>> {
+    let config = github.config().scoped_ci.as_ref()?;
+    if config.workflow.trim().is_empty() {
+        return None;
+    }
+    let snapshot = engine.snapshot();
+    let probe = snapshot
+        .batches
+        .iter()
+        .find(|row| row.id == batch && row.is_bisect_probe)?;
+    let session = snapshot.bisect.session.as_ref()?;
+    let origin = snapshot.batches.iter().rev().find(|row| {
+        row.id.0 < batch.0
+            && !row.is_bisect_probe
+            && row.tested_base_revision == probe.tested_base_revision
+            && row.pull_requests.len() == session.original_prs.len()
+            && row
+                .pull_requests
+                .iter()
+                .all(|pr| session.original_prs.contains(pr))
+    })?;
+    let journal = store.read_journal().ok()?;
+    let checks: Vec<String> = serde_json::from_value(
+        journal
+            .iter()
+            .rev()
+            .find(|line| {
+                line.kind == "failed_check_keys"
+                    && line.detail["batch"].as_u64() == Some(u64::from(origin.id.0))
+            })?
+            .detail["checks"]
+            .clone(),
+    )
+    .ok()?;
+    if checks.is_empty()
+        || checks
+            .iter()
+            .any(|key| key.is_empty() || !config.independent_checks.contains(key))
+    {
+        return None;
+    }
+    let heads = batch_pr_heads_from_journal(store, origin.id).ok()?;
+    for pr in origin
+        .queue_scope_prs()
+        .into_iter()
+        .chain(probe.queue_scope_prs())
+    {
+        let head = heads.get(&pr.0)?;
+        if github.pull_head_sha(pr).await.ok().as_ref() != Some(head)
+            || github
+                .scoped_ci_change_paths(pr)
+                .await
+                .ok()?
+                .iter()
+                .any(|path| {
+                    is_ci_definition(path)
+                        || config
+                            .ci_paths
+                            .iter()
+                            .any(|prefix| path.starts_with(prefix))
+                })
+        {
+            return None;
+        }
+    }
+    Some(checks)
+}
+
+enum ScopedRun {
+    Unavailable,
+    Pending,
+    Failed(CiRunId),
+}
+
+/// Scoped CI may contribute a verified failure to the search. A pass still requires full CI
+/// on the tested tree before the engine can clear any queue member.
+async fn scoped_probe_run(
+    store: &StateStore,
+    github: &GitHubConnector,
+    ci: &HostCi<'_>,
+    engine: &Engine,
+    batch: BatchId,
+    revision: &Revision,
+) -> Result<ScopedRun, EffectsError> {
+    let Some(config) = github.config().scoped_ci.as_ref() else {
+        return Ok(ScopedRun::Unavailable);
+    };
+    let journal = store
+        .read_journal()
+        .map_err(|error| EffectsError::Ci(error.to_string()))?;
+    let for_batch = |line: &&JournalLine| line.detail["batch"].as_u64() == Some(u64::from(batch.0));
+    if journal
+        .iter()
+        .filter(for_batch)
+        .any(|line| line.kind == "scoped_probe_fallback")
+    {
+        return Ok(ScopedRun::Unavailable);
+    }
+    let (probe, run) = if let Some(line) = journal
+        .iter()
+        .rev()
+        .filter(for_batch)
+        .find(|line| line.kind == "scoped_probe_started")
+    {
+        let probe = serde_json::from_value::<ScopedProbe>(line.detail["probe"].clone())
+            .map_err(|error| EffectsError::Ci(error.to_string()))?;
+        let run = CiRunId(line.detail["run"].as_str().unwrap_or_default().to_owned());
+        (probe, run)
+    } else {
+        let Some(checks) = scoped_probe_checks(store, github, engine, batch).await else {
+            return Ok(ScopedRun::Unavailable);
+        };
+        let probe = ScopedProbe {
+            revision: revision.clone(),
+            checks,
+        };
+        let encoded = serde_json::to_string(&probe.checks)
+            .map_err(|error| EffectsError::Ci(error.to_string()))?;
+        let Ok(run) = ci
+            .trigger_scoped_probe(batch, revision, &config.workflow, &encoded)
+            .await
+        else {
+            return Ok(ScopedRun::Unavailable);
+        };
+        store
+            .append_journal(&JournalLine {
+                kind: "scoped_probe_started".into(),
+                detail: serde_json::json!({"batch": batch.0, "probe": probe, "run": run.0}),
+            })
+            .map_err(|error| EffectsError::Ci(error.to_string()))?;
+        (probe, run)
+    };
+    if &probe.revision == revision {
+        match ci.poll_until_complete(&run).await {
+            Ok(CiStatus::Transient { .. }) => return Ok(ScopedRun::Pending),
+            Ok(CiStatus::Failed { .. }) => {
+                if let Ok(log) = ci.fetch_run_log(&run).await {
+                    if verified_scoped_probe(&log.text, &probe)
+                        && !named_batch_tests(&log.text).is_empty()
+                    {
+                        return Ok(ScopedRun::Failed(run));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    store
+        .append_journal(&JournalLine {
+            kind: "scoped_probe_fallback".into(),
+            detail: serde_json::json!({"batch": batch.0, "run": run.0}),
+        })
+        .map_err(|error| EffectsError::Ci(error.to_string()))?;
+    Ok(ScopedRun::Unavailable)
+}
+
 async fn dispatch_run_ci(
     store: &StateStore,
     github: &GitHubConnector,
@@ -913,7 +1110,13 @@ async fn dispatch_run_ci(
     let run = if let Some(existing) = latest_ci_run_for_batch(store, batch)? {
         existing
     } else {
-        let run = match ci.trigger_batch(batch, revision.clone()).await {
+        let dispatched = match scoped_probe_run(store, github, ci, engine, batch, &revision).await?
+        {
+            ScopedRun::Pending => return Ok(vec![]),
+            ScopedRun::Failed(run) => Ok(run),
+            ScopedRun::Unavailable => ci.trigger_batch(batch, revision.clone()).await,
+        };
+        let run = match dispatched {
             Ok(run) => run,
             Err(e) => {
                 if let Some(reason) = dispatch_error_deferrable(&e) {
@@ -1004,6 +1207,16 @@ async fn dispatch_run_ci(
                             .map_err(|e| EffectsError::Ci(e.to_string()))?;
                         return start_target_health_check(store, ci, tip, false).await;
                     }
+                }
+            }
+            if first_batch_failure && github.config().scoped_ci.is_some() {
+                if let Ok(checks) = ci.failed_check_keys(&run).await {
+                    store
+                        .append_journal(&JournalLine {
+                            kind: "failed_check_keys".into(),
+                            detail: serde_json::json!({"batch": batch.0, "checks": checks}),
+                        })
+                        .map_err(|error| EffectsError::Ci(error.to_string()))?;
                 }
             }
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;
@@ -2632,6 +2845,28 @@ mod tests {
             assert!(flake_confirmation_tests(&store.read_journal().unwrap(), batch).is_none());
             server.verify().await;
         }
+    }
+
+    #[test]
+    fn scoped_probe_receipt_must_describe_the_selected_checks_and_exact_tree() {
+        let probe = ScopedProbe {
+            revision: Revision("tree".into()),
+            checks: vec!["unit".into()],
+        };
+        let receipt = r#"COALESCE_CHECKS {"revision":"tree","checks":["unit"]}"#;
+        assert!(verified_scoped_probe(receipt, &probe));
+        assert!(!verified_scoped_probe(
+            r#"COALESCE_CHECKS {"revision":"old","checks":["unit"]}"#,
+            &probe
+        ));
+        assert!(!verified_scoped_probe(
+            r#"COALESCE_CHECKS {"revision":"tree","checks":["lint"]}"#,
+            &probe
+        ));
+        assert!(!verified_scoped_probe(
+            &format!("{receipt}\n{receipt}"),
+            &probe
+        ));
     }
 
     #[test]

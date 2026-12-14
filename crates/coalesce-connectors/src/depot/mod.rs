@@ -70,7 +70,12 @@ impl DepotConnector {
         };
         let id = self
             .client
-            .dispatch_workflow_with_inputs(&revision.0, 0, workflow, Some(order))
+            .dispatch_workflow_with_inputs(
+                &revision.0,
+                0,
+                workflow,
+                Some(("coalesce_test_order", order)),
+            )
             .await?;
         Ok(Some(CiRunId(ci_run_id(&id))))
     }
@@ -83,6 +88,25 @@ impl DepotConnector {
             logs.push(self.client.job_attempt_logs(&job.job_id).await?);
         }
         Ok(RawCiLog::from_text(logs.join("\n")))
+    }
+
+    pub async fn trigger_scoped_probe(
+        &self,
+        batch: BatchId,
+        revision: &Revision,
+        workflow: &str,
+        checks: &str,
+    ) -> Result<CiRunId, EffectsError> {
+        let run = self
+            .client
+            .dispatch_workflow_with_inputs(
+                &revision.0,
+                batch.0,
+                workflow,
+                Some(("coalesce_checks", checks)),
+            )
+            .await?;
+        Ok(CiRunId(ci_run_id(&run)))
     }
 
     pub async fn per_job_results(

@@ -62,6 +62,22 @@ impl GitHubConnector {
         })
     }
 
+    /// Includes previous paths for renames. A capped file list is insufficient for CI selection.
+    pub async fn scoped_ci_change_paths(
+        &self,
+        pr: PullRequestId,
+    ) -> Result<Vec<PathBuf>, EffectsError> {
+        let files = self.client.pull_files(pr.0).await?;
+        if files.len() >= 2000 {
+            return Err(EffectsError::Ci("PR file list may be incomplete".into()));
+        }
+        Ok(files
+            .into_iter()
+            .flat_map(|file| std::iter::once(file.filename).chain(file.previous_filename))
+            .map(PathBuf::from)
+            .collect())
+    }
+
     pub fn config(&self) -> &GitHubConfig {
         &self.config
     }
@@ -260,8 +276,29 @@ impl GitHubConnector {
                 "target branch moved before CI dispatch".into(),
             ));
         }
-        self.dispatch_fresh_workflow(workflow, branch, &revision, order)
-            .await
+        self.dispatch_fresh_workflow(
+            workflow,
+            branch,
+            &revision,
+            order.map(|value| ("coalesce_test_order", value)),
+        )
+        .await
+    }
+
+    pub async fn trigger_scoped_probe(
+        &self,
+        batch: BatchId,
+        revision: &Revision,
+        workflow: &str,
+        checks: &str,
+    ) -> Result<CiRunId, EffectsError> {
+        self.dispatch_fresh_workflow(
+            workflow,
+            &self.batch_ref_name(batch),
+            revision,
+            Some(("coalesce_checks", checks)),
+        )
+        .await
     }
 
     async fn dispatch_fresh_workflow(
@@ -269,14 +306,14 @@ impl GitHubConnector {
         workflow: &str,
         branch: &str,
         revision: &Revision,
-        order: Option<&str>,
+        input: Option<(&str, &str)>,
     ) -> Result<CiRunId, EffectsError> {
         let previous = self
             .client
             .dispatched_workflow_runs_at_head(workflow, branch, revision)
             .await?;
         self.client
-            .dispatch_actions_workflow_with_order(workflow, branch, order)
+            .dispatch_actions_workflow(workflow, branch, input)
             .await?;
         for _ in 0..30 {
             let runs = self

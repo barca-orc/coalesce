@@ -276,6 +276,13 @@ fn main() {
                 target_run_limit_secs,
                 target_recheck_secs,
             };
+            if write_mode == RunWriteMode::Live
+                && host_runtime
+                    .as_ref()
+                    .is_some_and(|runtime| !runtime.ci().has_ordered_ci_workflow())
+            {
+                eprintln!("warning: ordered_ci_workflow is missing from the active CI provider configuration. Graph-cleared failures may require manual review after one ordinary retry. See docs/ordered-target-ci.md.");
+            }
             if budget_secs > 0 {
                 let gh_cfg_path = github_config.clone();
                 let depot_cfg_path = depot_config.clone();

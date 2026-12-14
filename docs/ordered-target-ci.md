@@ -33,6 +33,6 @@ After checkout and dependency setup, run the wrapper with the input. Use equival
 
 The target receipt must show the requested revision and exact file order, and include the failing test IDs that actually ran. A passing workflow with a missing or mismatched receipt cannot authorize rejection. When the target reproduces the failure, the PR gets an ordinary rerun.
 
-Without a usable ordered workflow or receipt, the queue holds the PR and comments once for that PR head. The hold lasts 15 minutes by default, or the value of `--target-recheck-secs`. The same head gets one ordinary retry. Further unresolved failures remain held for a new commit or review. Run polling observes `--target-run-limit-secs`.
+Live mode warns at startup when the active provider has no `ordered_ci_workflow`. The hold comment identifies the missing setting. Without a usable workflow or receipt, the queue comments once for that PR head and schedules one ordinary retry after 15 minutes by default, or the value of `--target-recheck-secs`. If the retry still needs order evidence, the result is deferred for review. Adding the missing workflow and restarting the runner gives that head one additional validation attempt. A new commit also reopens validation. Run polling observes `--target-run-limit-secs`.
 
 The journal records the order, revision, run ID, test IDs and outcome. For corpus replay, the observation overlay accepts the verified test IDs under `target_passed_in_pr_order` or `target_failed_in_pr_order`.

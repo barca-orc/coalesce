@@ -52,6 +52,14 @@ impl DepotConnector {
         Ok(CiRunId(ci_run_id(&run_id)))
     }
 
+    pub fn has_ordered_ci_workflow(&self) -> bool {
+        self.client
+            .config()
+            .ordered_ci_workflow
+            .as_deref()
+            .is_some_and(|workflow| !workflow.trim().is_empty())
+    }
+
     pub async fn trigger_ordered_tip_check(
         &self,
         revision: Revision,

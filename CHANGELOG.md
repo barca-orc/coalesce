@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.61 (2026-12-14)
+
+- **Queue:** warn when ordered target CI is missing and explain the setting in hold comments. Enabling it gives deferred PR heads one fresh validation attempt.
+
 ## 0.0.60 (2026-12-14)
 
 - **Queue:** investigate up to ten interaction pairs in initial graph rank order. A five-PR batch can test every dependency-valid pair before holding the unresolved group.

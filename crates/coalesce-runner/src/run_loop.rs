@@ -388,7 +388,12 @@ pub async fn run_tick(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let due = crate::ordered_validation::release_due_orders(store, engine.snapshot(), now)?;
+            let due = crate::ordered_validation::release_due_orders(
+                store,
+                engine.snapshot(),
+                now,
+                rt.ci().has_ordered_ci_workflow(),
+            )?;
             for event in due {
                 let step = engine.step(event)?;
                 command_count += drain_after_step(

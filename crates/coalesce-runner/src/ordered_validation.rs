@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 const MARKER: &str = "COALESCE_TEST_ORDER_V1 ";
+pub(crate) const MISSING_ORDERED_WORKFLOW: &str =
+    "The dependency graph cleared this PR and the active CI provider is missing `ordered_ci_workflow` (see docs/ordered-target-ci.md)";
 const MAX_FILES: usize = 128;
 const MAX_BYTES: usize = 16 * 1024;
 
@@ -109,6 +111,8 @@ struct HeldOrder {
     pr: u64,
     head: Revision,
     retry_at: Option<u64>,
+    #[serde(default)]
+    reason: String,
 }
 
 fn same_head(line: &JournalLine, pr: PullRequestId, head: &Revision) -> bool {
@@ -164,7 +168,7 @@ pub(crate) async fn hold_for_order(
         let next_step = if tried {
             "Further validation requires a new commit or manual review.".to_owned()
         } else {
-            format!("The queue will run ordinary CI once more after {delay} seconds.")
+            format!("The queue will run ordinary CI once more after {delay} seconds. A repeat failure needs test-order evidence or manual review.")
         };
         let message = format!("Held for test-order validation. {reason}. {next_step}");
         if let Err(error) = github.queue_message(pr, &message).await {
@@ -178,6 +182,7 @@ pub(crate) fn release_due_orders(
     store: &StateStore,
     snapshot: &EngineSnapshot,
     now: u64,
+    ordered_workflow_configured: bool,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
     if snapshot.target_branch_red {
         return Ok(vec![]);
@@ -209,6 +214,27 @@ pub(crate) fn release_due_orders(
         }
     }
     for pr in &snapshot.order_held {
+        if let Some(held) = latest.get(pr).filter(|held| {
+            ordered_workflow_configured
+                && held.retry_at.is_none()
+                && held.reason == MISSING_ORDERED_WORKFLOW
+        }) {
+            let previous = journal.iter().find(|line| {
+                line.kind == "order_hold_workflow_retry" && same_head(line, *pr, &held.head)
+            });
+            if previous.is_none() {
+                record(
+                    store,
+                    "order_hold_workflow_retry",
+                    serde_json::json!({ "pr": pr.0, "head": held.head.0, "batch": held.batch }),
+                )?;
+            }
+            if previous
+                .is_none_or(|line| line.detail["batch"].as_u64() == Some(u64::from(held.batch)))
+            {
+                events.push(EngineEvent::RetryAfterOrderHold { pr: *pr });
+            }
+        }
         if let Some(held) = latest
             .get(pr)
             .filter(|held| held.retry_at.is_some_and(|retry_at| retry_at <= now))
@@ -235,6 +261,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn adding_the_ordered_workflow_releases_a_configuration_hold_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = StateStore::new(directory.path());
+        store.ensure_dir().unwrap();
+        let pr = PullRequestId(1);
+        let mut snapshot = EngineSnapshot::default();
+        snapshot.order_held.insert(pr);
+        let record_hold = |batch| {
+            record(
+                &store,
+                "order_validation_held",
+                serde_json::json!({
+                    "batch": batch, "pr": pr.0, "head": "tested", "retry_at": null,
+                    "reason": MISSING_ORDERED_WORKFLOW,
+                }),
+            )
+            .unwrap()
+        };
+        record_hold(1);
+        assert!(release_due_orders(&store, &snapshot, 100, false)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            release_due_orders(&store, &snapshot, 100, true).unwrap(),
+            vec![EngineEvent::RetryAfterOrderHold { pr }]
+        );
+        record_hold(2);
+        assert!(release_due_orders(&store, &snapshot, 101, true)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn an_order_hold_schedules_one_retry_at_the_default_interval() {
         let directory = tempfile::tempdir().unwrap();
         let store = StateStore::new(directory.path());
@@ -250,12 +309,12 @@ mod tests {
             serde_json::json!({ "batch": 1, "pr": pr.0, "head": "tested", "retry_at": retry_at }),
         )
         .unwrap();
-        assert!(release_due_orders(&store, &snapshot, retry_at - 1)
+        assert!(release_due_orders(&store, &snapshot, retry_at - 1, false)
             .unwrap()
             .is_empty());
         for _ in 0..2 {
             assert!(matches!(
-                &release_due_orders(&store, &snapshot, retry_at).unwrap()[..],
+                &release_due_orders(&store, &snapshot, retry_at, false).unwrap()[..],
                 [EngineEvent::RetryAfterOrderHold { pr: retry_pr }] if *retry_pr == pr
             ));
         }

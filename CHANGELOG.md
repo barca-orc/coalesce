@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.25 (2026-12-14)
+
+- **Ranking (probe order only):** new hand-set signals; elimination is unchanged.
+  - Log: the owner of the innermost frame before an error line (+40); the owner of a module an import error reports missing (+60). On an import-error line the innermost frame is the importer, so it gets no credit.
+  - Changes: per file, code lines changed (comments and blank lines ignored), names defined on changed lines, and body edits. A reachable file whose change touches nothing reachable code uses (comment-only, or only new unused names) earns no reachable credit; otherwise +2 per changed code line (up to 10).
+  - A changed file that defines a function an error line calls (`where 6 = cost('none')`) earns +30 when its change can affect reachable code.
+  - A changed test file that shares a module with the failing test earns reachable credit.
+  - Python reads a non-UTF-8 file's imports lossily and still marks the file unparseable.
+- **Fixtures:** `prepare_fixture_case` fills the base file list and per-file changes, from `base/` + `prs/` or from git, for suites and replay. Live leaves changes unknown, so scoring is as before there.
+- **DAG:** **42/42** pass every check; `known-failures.json` is empty. Breaker top-1 in 34 of 40 ranked cases (was 15), mean rank 1.15.
+
 ## 0.0.24 (2026-12-14)
 
 - **Graph (sound without solo runs):** the graph alone now keeps every real breaker in the DAG corpus; it no longer relies on the recorded solo run. New rules, none keyed on names:

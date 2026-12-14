@@ -320,8 +320,16 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
             .strip_prefix(workspace)
             .map_err(|e| ParseError::IoMessage(e.to_string()))?
             .to_path_buf();
-        let source = match std::fs::read_to_string(path) {
-            Ok(s) => s,
+        let source = match std::fs::read(path) {
+            Ok(bytes) => match String::from_utf8(bytes) {
+                Ok(s) => s,
+                // Not UTF-8 (e.g. a latin-1 coding line): imports are ASCII, so read them
+                // lossily, but the file stays unparseable since its contents are not certain.
+                Err(e) => {
+                    graph.unparseable.insert(rel.clone());
+                    String::from_utf8_lossy(e.as_bytes()).into_owned()
+                }
+            },
             Err(_) => {
                 graph.unparseable.insert(rel);
                 continue;

@@ -1,8 +1,8 @@
 //! Reconcile → classify → blame → evidence → decision (shadow-run #6–8, #11).
 
 use coalesce_blame::{
-    analyses_from_blame, apply_log_to_blame_ranks, base_fixture_files, blame_by_imports,
-    classify_failure, decide_with_replay_rules, materialize_batch_tree, BatchBlameCase,
+    analyses_from_blame, apply_log_to_blame_ranks, blame_by_imports, classify_failure,
+    decide_with_replay_rules, materialize_batch_tree, prepare_fixture_case, BatchBlameCase,
     BatchOutcomeDecision, BlameResult, FailureAnalysis, FailureClass,
 };
 use coalesce_parser::ParseError;
@@ -100,7 +100,7 @@ pub fn run_failure_pipeline(
 ) -> Result<FailurePipelineResult, FailurePipelineError> {
     let case_json = std::fs::read_to_string(fixture_root.join("case.json"))?;
     let mut case: BatchBlameCase = serde_json::from_str(&case_json)?;
-    case.base_fixture_files = base_fixture_files(fixture_root);
+    prepare_fixture_case(fixture_root, &mut case);
     let tmp = tempfile::tempdir()?;
     materialize_batch_tree(fixture_root, &case, tmp.path())?;
     run_failure_pipeline_on_case(tmp.path(), case)

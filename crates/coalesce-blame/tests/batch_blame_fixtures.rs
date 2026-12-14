@@ -1,8 +1,8 @@
 use coalesce_attribution::AttributionConfig;
 use coalesce_blame::{
-    analyses_from_blame, analyze_batch_from_blame, base_fixture_files,
-    belief_from_import_implication, blame_by_imports, decide_with_replay_rules, first_probe_prs,
-    materialize_batch_tree, BatchBlameAnswer, BatchBlameCase, FailureCauseTag, FailureClass,
+    analyses_from_blame, analyze_batch_from_blame, belief_from_import_implication,
+    blame_by_imports, decide_with_replay_rules, first_probe_prs, materialize_batch_tree,
+    prepare_fixture_case, BatchBlameAnswer, BatchBlameCase, FailureCauseTag, FailureClass,
     LogEvidenceConfig,
 };
 use std::fs;
@@ -16,7 +16,7 @@ fn fixtures_root() -> PathBuf {
 fn load_case(case_dir: &Path) -> BatchBlameCase {
     let case_json = fs::read_to_string(case_dir.join("case.json")).expect("case.json");
     let mut case: BatchBlameCase = serde_json::from_str(&case_json).expect("parse case");
-    case.base_fixture_files = base_fixture_files(case_dir);
+    prepare_fixture_case(case_dir, &mut case);
     case
 }
 

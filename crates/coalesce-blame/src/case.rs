@@ -1,6 +1,6 @@
 use crate::failure_classifier::{CiJobObservation, ClassifyFailureInput, FailureClass};
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -29,6 +29,19 @@ pub struct BatchBlameCase {
     /// Paths under fixture `base/` (replay only); used for graph elimination.
     #[serde(skip, default)]
     pub base_fixture_files: BTreeSet<PathBuf>,
+    /// PR → file → what the change did to its code. Missing: unknown.
+    #[serde(skip, default)]
+    pub file_changes: BTreeMap<u64, BTreeMap<PathBuf, FileChange>>,
+}
+
+/// One PR's change to one file, ignoring comments and blank lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileChange {
+    pub code_lines: usize,
+    /// Names defined on changed lines (`TAX = ...`, `def cost`, `export const X`).
+    pub names: BTreeSet<String>,
+    /// Some changed line defines no name (a body edit): it may affect anything in the file.
+    pub body_edit: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

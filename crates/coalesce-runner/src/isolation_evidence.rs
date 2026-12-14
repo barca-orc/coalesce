@@ -297,6 +297,7 @@ mod tests {
                 },
                 materialize: Default::default(),
                 base_fixture_files: Default::default(),
+                file_changes: Default::default(),
             };
             apply_evidence(
                 &evidence_from_journal(journal, &[1, 2], "tip"),

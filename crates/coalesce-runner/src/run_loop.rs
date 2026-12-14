@@ -273,6 +273,7 @@ impl HostRuntime {
 
 pub(crate) const DEFAULT_TARGET_RECHECK_SECS: u64 = 15 * 60;
 const RED_TARGET_NOTICE: &str = "red_target_slow_rechecks_notice";
+const UNKNOWN_TARGET_NOTICE: &str = "unknown_target_slow_rechecks_notice";
 
 async fn notify_slow_target_rechecks(
     store: &StateStore,
@@ -284,28 +285,43 @@ async fn notify_slow_target_rechecks(
     use coalesce_engine::QueueItemStatus;
 
     let tip = &snapshot.target_head_revision;
-    if journal.iter().any(|line| {
-        line.kind == RED_TARGET_NOTICE && line.detail["revision"].as_str() == Some(&tip.0)
-    }) {
+    let notice = if snapshot.target_branch_red {
+        RED_TARGET_NOTICE
+    } else {
+        UNKNOWN_TARGET_NOTICE
+    };
+    if journal
+        .iter()
+        .any(|line| line.kind == notice && line.detail["revision"].as_str() == Some(&tip.0))
+    {
         return Ok(());
     }
-    let Some(item) = snapshot.queue.iter().find(|item| {
-        !matches!(
-            item.status,
-            QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
-        )
-    }) else {
+    let Some(item) = snapshot
+        .queue
+        .iter()
+        .filter(|item| {
+            !matches!(
+                item.status,
+                QueueItemStatus::Merged | QueueItemStatus::Evicted { .. }
+            )
+        })
+        .min_by_key(|item| {
+            !snapshot.target_branch_red && !snapshot.held_until_target_moves.contains(&item.pr)
+        })
+    else {
         return Ok(());
     };
     store.append_journal(&JournalLine {
-        kind: RED_TARGET_NOTICE.into(),
+        kind: notice.into(),
         detail: serde_json::json!({"revision": tip.0, "pr": item.pr.0, "interval": interval}),
     })?;
-    let message = format!(
-        "The target is still failing after {FAST_TARGET_RECHECKS} rechecks. The queue is paused and will recheck the target every {interval} seconds."
-    );
+    let message = if snapshot.target_branch_red {
+        format!("The target is still failing after {FAST_TARGET_RECHECKS} rechecks. The queue is paused and will recheck the target every {interval} seconds.")
+    } else {
+        format!("Target health is still unknown after {FAST_TARGET_RECHECKS} rechecks. Affected batches remain held and the queue will recheck the target every {interval} seconds.")
+    };
     if let Err(error) = github.queue_message(item.pr, &message).await {
-        tracing::warn!(pr = item.pr.0, %error, "could not confirm red-target queue comment");
+        tracing::warn!(pr = item.pr.0, %error, "could not confirm target recheck comment");
     }
     Ok(())
 }
@@ -414,33 +430,36 @@ pub async fn run_tick(
             let tip = &snapshot.target_head_revision;
             let journal = store.read_journal()?;
             let attempts = target_recheck_attempts(&journal, &tip.0);
-            let recheck_interval =
-                target_recheck_interval(interval, attempts, snapshot.target_branch_red);
-            if let Some(slow) = recheck_interval.filter(|_| {
-                opts.write_mode.writes_github_outcomes()
-                    && snapshot.target_branch_red
-                    && *tip == host.branch_tip
-                    && attempts >= FAST_TARGET_RECHECKS
-                    && !pending_tip_runs(&journal)
-                        .iter()
-                        .any(|run| run.batch.is_none() && run.revision == tip.0)
-            }) {
-                notify_slow_target_rechecks(store, &rt.github, snapshot, &journal, slow).await?;
-            }
+            let recheck_interval = target_recheck_interval(interval, attempts);
             let waiting_for_target = snapshot.batches.iter().any(|batch| {
                 matches!(batch.status, coalesce_engine::BatchStatus::Testing { .. })
                     && crate::command_exec::batch_waiting_for_target_health(&journal, batch.id)
             });
-            if (snapshot.target_branch_red
+            let needs_recheck = (snapshot.target_branch_red
                 || waiting_for_target
                 || snapshot.held_until_target_moves.iter().any(|pr| {
                     !snapshot.flake_held.contains(pr)
                         && !snapshot.interaction_held.contains(pr)
                         && !snapshot.order_held.contains(pr)
                 }))
-                && *tip == host.branch_tip
-                && recheck_interval.is_some_and(|interval| recheck_due(&journal, now, interval))
+                && *tip == host.branch_tip;
+            if needs_recheck
+                && opts.write_mode.writes_github_outcomes()
+                && attempts >= FAST_TARGET_RECHECKS
+                && !pending_tip_runs(&journal)
+                    .iter()
+                    .any(|run| run.batch.is_none() && run.revision == tip.0)
             {
+                notify_slow_target_rechecks(
+                    store,
+                    &rt.github,
+                    snapshot,
+                    &journal,
+                    recheck_interval,
+                )
+                .await?;
+            }
+            if needs_recheck && recheck_due(&journal, now, recheck_interval) {
                 let events =
                     crate::command_exec::start_target_health_check(store, &rt.ci(), tip, true)
                         .await?;
@@ -679,11 +698,26 @@ mod tests {
 
     #[tokio::test]
     async fn a_red_target_recheck_notice_is_posted_once() {
+        check_target_notice(
+            true,
+            "**Merge queue:** The target is still failing after 5 rechecks. The queue is paused and will recheck the target every 3600 seconds.",
+        ).await;
+    }
+
+    #[tokio::test]
+    async fn an_unknown_target_recheck_notice_is_posted_once() {
+        check_target_notice(
+            false,
+            "**Merge queue:** Target health is still unknown after 5 rechecks. Affected batches remain held and the queue will recheck the target every 3600 seconds.",
+        ).await;
+    }
+
+    async fn check_target_notice(red: bool, message: &str) {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/repos/acme/queue/issues/1/comments"))
             .and(body_json(serde_json::json!({
-                "body": "**Merge queue:** The target is still failing after 5 rechecks. The queue is paused and will recheck the target every 3600 seconds."
+                "body": message
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
             .expect(1)
@@ -710,6 +744,9 @@ mod tests {
                 arm_generation: 0,
                 max_batch_size_override: None,
             })
+            .unwrap();
+        engine
+            .step(EngineEvent::TargetBranchHealth { red })
             .unwrap();
         for _ in 0..2 {
             notify_slow_target_rechecks(

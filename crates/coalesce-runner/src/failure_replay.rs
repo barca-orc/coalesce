@@ -375,7 +375,7 @@ fn overlay_production_observation(
     overlay_job_file(case_dir, "tip_jobs.json", case)?;
     let log_text = fs::read_to_string(case_dir.join("log.txt")).unwrap_or_default();
     let batch_failures = &case.observed.batch_failed;
-    let matches_batch = |test: &str| batch_failures.iter().any(|failed| same_test(test, failed));
+    let matches_batch = |test: &String| batch_failures.iter().any(|failed| same_test(test, failed));
     let retry_repeated_test = overlay.retry_failed_tests.iter().any(matches_batch);
     let repeat = RepeatEvidence {
         retry_repeated_test,

@@ -34,7 +34,6 @@
     }
   ],
   "observed": {
-    "target": "passed",
     "develop_failed": [],
     "batch_failed": [
       "tests/test_manifest.py::test_every_test_file_is_listed"

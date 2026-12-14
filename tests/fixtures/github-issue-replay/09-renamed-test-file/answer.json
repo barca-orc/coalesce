@@ -14,10 +14,12 @@
       ]
     }
   ],
-  "reject": [],
+  "reject": [
+    91
+  ],
   "land": [],
   "retry": false,
-  "notes": "The failing test file is the file that the PR moved. No target branch result is recorded, so the step now is to run the failed tests on the target and reject nobody yet; once the target passes, the answer is to reject PR 91.",
+  "notes": "The failing test file is the file that the PR moved. The failing test exists only at its new path, which the target does not have, so no target run can show it passing there: the test is absent on the target, a known target state, and the lone PR is rejected.",
   "at_fault": [
     91
   ]

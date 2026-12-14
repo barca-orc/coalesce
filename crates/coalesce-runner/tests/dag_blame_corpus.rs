@@ -129,9 +129,11 @@ fn check_case(case_dir: &Path) -> CaseResult {
     let mut unproven = case.clone();
     unproven.observed.solo_on_tip_failed.clear();
     // With no recorded target result, the batch failure may be the target's own: decide nothing.
-    if case.observed.develop_failed.is_empty() {
+    // (A test the batch adds has no target result to withhold.)
+    if case.observed.develop_failed.is_empty() && case.observed.target_absent.is_empty() {
         let mut no_target = case.clone();
         no_target.observed.target = coalesce_blame::TargetResult::Unknown;
+        no_target.observed.target_passed.clear();
         check(
             "unknown_target",
             run_failure_pipeline_on_case(tmp.path(), no_target)

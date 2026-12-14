@@ -10,14 +10,39 @@ pub enum HostCi<'a> {
 }
 
 impl<'a> HostCi<'a> {
-    pub fn has_ordered_ci_workflow(&self) -> bool {
+    fn configured_ordered_workflow(&self) -> Option<&str> {
         match self {
-            Self::Depot(depot) => depot.has_ordered_ci_workflow(),
-            Self::GitHubActions(github) => github
-                .config()
-                .ordered_ci_workflow
-                .as_deref()
-                .is_some_and(|workflow| !workflow.trim().is_empty()),
+            Self::Depot(depot) => depot.ordered_ci_workflow(),
+            Self::GitHubActions(github) => github.config().ordered_ci_workflow.as_deref(),
+        }
+        .filter(|workflow| !workflow.trim().is_empty())
+    }
+
+    pub fn has_ordered_ci_workflow(&self) -> bool {
+        self.configured_ordered_workflow().is_some()
+    }
+
+    pub async fn ordered_workflow(&self, github: &GitHubConnector) -> Option<String> {
+        if let Some(workflow) = self.configured_ordered_workflow() {
+            return Some(workflow.to_owned());
+        }
+        if matches!(self, Self::GitHubActions(_)) && github.config().ci_workflow.is_none() {
+            return None;
+        }
+        let directory = match self {
+            Self::Depot(_) => ".depot/workflows",
+            Self::GitHubActions(_) => ".github/workflows",
+        };
+        let name = "coalesce-ordered-target.yml";
+        match github
+            .file_exists_on_target(&format!("{directory}/{name}"))
+            .await
+        {
+            Ok(exists) => exists.then(|| name.to_owned()),
+            Err(error) => {
+                tracing::warn!(%error, "could not rediscover ordered target CI");
+                None
+            }
         }
     }
 
@@ -104,14 +129,23 @@ impl<'a> HostCi<'a> {
         }
     }
 
-    pub async fn trigger_ordered_tip_check(
+    pub async fn trigger_ordered_workflow(
         &self,
+        workflow: &str,
         revision: Revision,
         order: &str,
-    ) -> Result<Option<CiRunId>, EffectsError> {
+    ) -> Result<CiRunId, EffectsError> {
         match self {
-            HostCi::Depot(d) => d.trigger_ordered_tip_check(revision, order).await,
-            HostCi::GitHubActions(g) => g.trigger_ordered_tip_check(revision, order).await,
+            Self::Depot(depot) => {
+                depot
+                    .trigger_ordered_workflow(workflow, revision, order)
+                    .await
+            }
+            Self::GitHubActions(github) => {
+                github
+                    .trigger_ordered_workflow(workflow, revision, order)
+                    .await
+            }
         }
     }
 
@@ -127,5 +161,48 @@ impl<'a> HostCi<'a> {
             HostCi::Depot(d) => d.trigger_tip_check(revision).await,
             HostCi::GitHubActions(g) => g.trigger_tip_check(revision).await,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use coalesce_connectors::GitHubConfig;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn ordered_workflow_discovery_recovers_without_recreating_the_connector() {
+        let server = MockServer::start().await;
+        let github = GitHubConnector::new(GitHubConfig {
+            api_base: server.uri(),
+            token: Some("test-token".into()),
+            ci_workflow: Some("batch.yml".into()),
+            ..GitHubConfig::new("acme", "queue")
+        })
+        .unwrap();
+        let ci = HostCi::GitHubActions(&github);
+        let workflow_path =
+            "/repos/acme/queue/contents/.github/workflows/coalesce-ordered-target.yml";
+        {
+            let _transient = Mock::given(method("GET"))
+                .and(path(workflow_path))
+                .respond_with(ResponseTemplate::new(502))
+                .mount_as_scoped(&server)
+                .await;
+            assert_eq!(ci.ordered_workflow(&github).await, None);
+        }
+        Mock::given(method("GET"))
+            .and(path(workflow_path))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"type": "file"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            ci.ordered_workflow(&github).await.as_deref(),
+            Some("coalesce-ordered-target.yml")
+        );
     }
 }

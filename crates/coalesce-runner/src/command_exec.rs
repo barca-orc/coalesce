@@ -2027,16 +2027,17 @@ async fn request_ordered_target(
                 && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
         })
         .and_then(|line| serde_json::from_value(line.detail["files"].clone()).ok());
-    let configured = ci.has_ordered_ci_workflow();
-    if configured && *ordinary_result == RunResult::Passed {
-        if let Some(files) = files {
+    let workflow = ci.ordered_workflow(github).await;
+    let has_receipt = files.is_some();
+    if *ordinary_result == RunResult::Passed {
+        if let (Some(workflow), Some(files)) = (workflow.as_deref(), files) {
             let tests = batch_failed_from_journal(store, batch)?;
             let request = serde_json::json!({ "files": files, "tests": tests }).to_string();
             match ci
-                .trigger_ordered_tip_check(revision.clone(), &request)
+                .trigger_ordered_workflow(workflow, revision.clone(), &request)
                 .await
             {
-                Ok(Some(run)) => {
+                Ok(run) => {
                     store
                         .append_journal(&JournalLine {
                             kind: "ordered_tip_run_started".into(),
@@ -2048,17 +2049,18 @@ async fn request_ordered_target(
                         .map_err(|e| EffectsError::Ci(e.to_string()))?;
                     return Ok(vec![]);
                 }
-                Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(%error, "could not dispatch ordered target validation")
                 }
             }
         }
     }
-    let reason = if configured {
-        "The dependency graph cleared this PR and CI could not run the target in the PR's test order"
-    } else {
+    let reason = if workflow.is_none() {
         MISSING_ORDERED_WORKFLOW
+    } else if !has_receipt {
+        "The batch CI must print the COALESCE_TEST_ORDER_V1 order record for the tested revision (see docs/ordered-target-ci.md)"
+    } else {
+        "The dependency graph cleared this PR and CI could not run the target in the PR's test order"
     };
     let events = hold_for_order(
         store,

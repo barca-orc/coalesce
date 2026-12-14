@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.76 (2026-12-14)
+
+- **CI:** rediscover ordered target CI without a runner restart and explain when batch CI omitted its test-order record.
+
 ## 0.0.75 (2026-12-14)
 
 - **Replay:** apply the unambiguous Vitest file match to explicitly failed retry records as well as individual job attempts.

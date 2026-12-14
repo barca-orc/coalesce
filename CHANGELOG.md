@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.32 (2026-12-14)
+
+- **Engine (item 74, regression since 0.0.26):** after the bad PR was evicted the queue could stop for good. When a PR was evicted while another probe ran, the next replan still counted it as the last suspect, and `start_probe_batch` pushed it back into `bisect_segments`, so the bisect never ended and new batches never formed. Now an evicted or merged PR leaves every bisect segment, is dropped from the session belief before a replan, and is never re-queued as a probe. The session closes once no segment is left and no probe runs.
+- **Tests:** a host-driven engine test (5 PRs, bad PR 1, 2 or 4, with a prior that points at the bad PR and target results answered before CI results, as in the live order) requires the rest to land. It fails without the fix.
+
 ## 0.0.31 (2026-12-14)
 
 - **Blame (bar A, one-PR batches):** in a one-PR batch the only failed run is the batch itself. When the graph clears that PR for every failing test, one failure against a target pass cannot tell a flake from a fault, so the decision is to run again (at most once) and reject nobody. Fixes the audit's variants 03a, 03b and 04a, which rejected a harmless PR.

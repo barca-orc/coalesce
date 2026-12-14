@@ -36,7 +36,7 @@ pub struct StateStore {
     dir: PathBuf,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JournalLine {
     pub kind: String,
     #[serde(default)]

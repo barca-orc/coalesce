@@ -3,7 +3,6 @@
 use crate::state_store::JournalLine;
 use coalesce_blame::BatchOutcomeDecision;
 use coalesce_engine::{BatchId, CiFailureKind, EngineEvent, EngineSnapshot, PullRequestId};
-use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingDecision {
@@ -47,14 +46,26 @@ pub fn engine_events_from_decision(
 }
 
 /// Decisions journaled as `batch_outcome_decision` not yet followed by `decision_applied`.
+/// The latest `batch_outcome_decision` per batch, unless a `decision_applied` already covers
+/// it. A later decision for the same batch (after an isolating or target run) stays pending.
 pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecision> {
-    let mut applied_batches: HashSet<u32> = HashSet::new();
-    for line in lines {
-        if line.kind == "decision_applied" {
-            if let Some(batch) = line.detail.get("batch").and_then(|v| v.as_u64()) {
-                applied_batches.insert(batch as u32);
-            }
+    let mut applied_through: std::collections::HashMap<u32, usize> =
+        std::collections::HashMap::new();
+    for (at, line) in lines.iter().enumerate() {
+        if line.kind != "decision_applied" {
+            continue;
         }
+        let Some(batch) = line.detail.get("batch").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        // Older journals omit `journal_index`: the marker covers everything before it.
+        let index = line
+            .detail
+            .get("journal_index")
+            .and_then(|v| v.as_u64())
+            .map_or(at, |i| i as usize);
+        let slot = applied_through.entry(batch as u32).or_insert(0);
+        *slot = (*slot).max(index);
     }
 
     let mut latest: std::collections::HashMap<u32, PendingDecision> =
@@ -67,9 +78,6 @@ pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecis
             continue;
         };
         let batch = BatchId(batch as u32);
-        if applied_batches.contains(&batch.0) {
-            continue;
-        }
         let decision = BatchOutcomeDecision {
             reject: json_u64_vec(line.detail.get("reject")),
             land: json_u64_vec(line.detail.get("land")),
@@ -88,7 +96,14 @@ pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecis
             },
         );
     }
-    latest.into_values().collect()
+    latest
+        .into_values()
+        .filter(|p| {
+            applied_through
+                .get(&p.batch.0)
+                .is_none_or(|&done| p.journal_index > done)
+        })
+        .collect()
 }
 
 fn json_u64_vec(value: Option<&serde_json::Value>) -> Vec<u64> {
@@ -101,6 +116,40 @@ fn json_u64_vec(value: Option<&serde_json::Value>) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn line(kind: &str, detail: serde_json::Value) -> JournalLine {
+        JournalLine {
+            kind: kind.into(),
+            detail,
+        }
+    }
+
+    #[test]
+    fn later_decision_after_applied_defer_is_pending() {
+        let lines = vec![
+            line(
+                "batch_outcome_decision",
+                serde_json::json!({"batch": 4, "reject": [], "land": []}),
+            ),
+            line(
+                "decision_applied",
+                serde_json::json!({"batch": 4, "journal_index": 0}),
+            ),
+            line(
+                "batch_outcome_decision",
+                serde_json::json!({"batch": 4, "reject": [9], "land": []}),
+            ),
+        ];
+        let pending = pending_decisions_from_journal(&lines);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].decision.reject, vec![9]);
+        let mut done = lines.clone();
+        done.push(line(
+            "decision_applied",
+            serde_json::json!({"batch": 4, "journal_index": 2}),
+        ));
+        assert!(pending_decisions_from_journal(&done).is_empty());
+    }
 
     #[test]
     fn rejects_become_dequeue_events() {

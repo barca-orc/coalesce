@@ -35,6 +35,8 @@ pub struct EliminationRankInput<'a> {
     pub case: &'a BatchBlameCase,
     pub failure: &'a FailureReference,
     pub failure_raw: &'a str,
+    /// The failure names a workspace source file and any required test selector was resolved.
+    pub failure_resolved: bool,
     pub graph: &'a ImportGraph,
     pub reachable_files: &'a BTreeSet<PathBuf>,
     /// What reachable sources read from disk by path literal or glob.
@@ -104,7 +106,7 @@ fn should_eliminate_pr(
     let Some(entry) = entry else {
         return false;
     };
-    if meta.changed_files.is_empty() {
+    if !input.failure_resolved || meta.changed_files.is_empty() {
         return false;
     }
     if solo_on_tip_failed_for(meta.number, input) {

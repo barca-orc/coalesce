@@ -29,7 +29,9 @@ pub use evidence::{analyze_batch_from_blame, analyze_failure_from_evidence};
 pub use failure_classifier::{
     classify_failure, CiJobObservation, ClassifyFailureInput, FailureClass,
 };
-pub use failure_paths::{file_index_for_case, normalize_failure_ids, path_exists_in_index};
+pub use failure_paths::{
+    file_index_for_case, normalize_failure_id, normalize_failure_ids, path_exists_in_index,
+};
 pub use graph_rank::{
     expected_halving_runs, expected_isolation_runs, is_unmodeled_change_path, PrRankDetail,
 };

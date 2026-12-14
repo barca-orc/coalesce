@@ -13,7 +13,7 @@ pub use ci_failure::{
     failure_entry_file, failure_reference_id, parse_failure_reference, pytest_base_id,
     pytest_node_ids_match, scan_ci_log, FailureKind, FailureReference, LogLocation,
 };
-pub use ci_log::{digest_ci_log, CiLogDigest};
+pub use ci_log::{digest_ci_log, strip_ansi, CiLogDigest};
 pub use error::ParseError;
 pub use graph::{DependencyGraph, TargetId, TargetKind};
 pub use imports::{normalize_path, python_module_to_file, resolve_python_relative, ImportGraph};

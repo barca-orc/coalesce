@@ -1,6 +1,7 @@
 //! Structured digest of **already-fetched** CI stdout/stderr (no network).
 
 use crate::ci_failure::{parse_failure_reference, scan_ci_log, FailureReference, LogLocation};
+use std::borrow::Cow;
 
 /// Parsed view of a CI log blob. Acquisition (Depot, `gh run view`, etc.) stays in effects ports.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -11,17 +12,72 @@ pub struct CiLogDigest {
     pub locations: Vec<LogLocation>,
 }
 
-/// A pytest id from the text after `FAILED `/`ERROR `: up to the closing `]` of its
-/// parameters (which may hold spaces), else up to ` - ` or the end.
+/// A pytest id from the text after `FAILED `/`ERROR `: up to the `]` that closes its
+/// parameters (which may hold spaces and nested brackets), else up to ` - ` or the end.
 fn pytest_id(rest: &str) -> &str {
     let rest = rest.trim();
-    if let (Some(open), Some(close)) = (rest.find('['), rest.find(']')) {
-        if open < close && !rest[..open].contains(' ') {
-            return &rest[..=close];
+    if let Some(open) = rest.find('[') {
+        if !rest[..open].contains(' ') {
+            let mut depth = 0usize;
+            for (i, c) in rest.char_indices().skip_while(|(i, _)| *i < open) {
+                match c {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return &rest[..=i];
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
     let end = rest.find(" - ").unwrap_or(rest.len());
     rest[..end].split_whitespace().next().unwrap_or("")
+}
+
+/// Remove ANSI escape sequences (colours, cursor moves) that test runners print on a TTY.
+pub fn strip_ansi(text: &str) -> Cow<'_, str> {
+    if !text.contains('\u{1b}') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                // CSI: parameters, then one final byte in '@'..='~'.
+                while let Some(c) = chars.next_if(|c| *c != '\n') {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                // OSC: up to BEL or ESC '\\'.
+                while let Some(c) = chars.next_if(|c| *c != '\n') {
+                    if c == '\u{7}' {
+                        break;
+                    }
+                    if c == '\u{1b}' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            _ => {
+                chars.next_if(|c| *c != '\n');
+            }
+        }
+    }
+    Cow::Owned(out)
 }
 
 fn is_test_file(path: &str) -> bool {
@@ -32,18 +88,75 @@ fn is_test_file(path: &str) -> bool {
             .is_some_and(|n| n.starts_with("test_"))
 }
 
-/// Vitest/Jest summary line ` FAIL  tests/a.test.ts > suite > name`: the test file.
+fn strip_ci_prefix(line: &str) -> &str {
+    let mut line = line;
+    if let Some((prefix, rest)) = line.split_once([' ', '\t']) {
+        let stamp = prefix.trim_matches(['[', ']']);
+        let time = if let Some((date, time)) = stamp.split_once('T') {
+            let date = date.as_bytes();
+            if date.len() == 10
+                && date[4] == b'-'
+                && date[7] == b'-'
+                && [0, 1, 2, 3, 5, 6, 8, 9]
+                    .iter()
+                    .all(|&i| date[i].is_ascii_digit())
+            {
+                time
+            } else {
+                ""
+            }
+        } else {
+            stamp
+        }
+        .as_bytes();
+        if time.get(2) == Some(&b':')
+            && time.get(5) == Some(&b':')
+            && [0, 1, 3, 4, 6, 7]
+                .iter()
+                .all(|&i| time.get(i).is_some_and(u8::is_ascii_digit))
+        {
+            line = rest;
+        }
+    }
+
+    if let Some((worker, rest)) = line
+        .strip_prefix("[gw")
+        .and_then(|text| text.split_once(']'))
+    {
+        if !worker.is_empty() && worker.bytes().all(|c| c.is_ascii_digit()) {
+            line = rest.trim_start();
+            if let Some((progress, remaining)) = line
+                .strip_prefix('[')
+                .and_then(|text| text.split_once("%]"))
+            {
+                if progress
+                    .trim()
+                    .parse::<u8>()
+                    .is_ok_and(|number| number <= 100)
+                {
+                    line = remaining.trim_start();
+                }
+            }
+        }
+    }
+    line
+}
+
+/// Vitest summary line ` FAIL  [project] tests/a.test.ts > suite > name`.
 fn vitest_failed_file(line: &str) -> Option<&str> {
-    let rest = line
+    let mut rest = line
         .strip_prefix(' ')
         .unwrap_or(line)
-        .strip_prefix("FAIL ")?;
-    let path = rest
-        .trim_start()
-        .split(" > ")
-        .next()?
-        .split_whitespace()
-        .next()?;
+        .strip_prefix("FAIL ")?
+        .trim_start();
+    if let Some((_, tail)) = rest
+        .strip_prefix('[')
+        .and_then(|tag| tag.split_once(']'))
+        .or_else(|| rest.strip_prefix('|').and_then(|tag| tag.split_once('|')))
+    {
+        rest = tail.trim_start();
+    }
+    let path = rest.split(" > ").next()?.split_whitespace().next()?;
     is_test_file(path).then_some(path)
 }
 
@@ -52,6 +165,8 @@ fn vitest_failed_file(line: &str) -> Option<&str> {
 /// Summary lines start in column 0 (pytest) or column 1 (Vitest); an indented `FAILED` line
 /// printed by a test is output, not a failure.
 pub fn digest_ci_log(text: &str) -> CiLogDigest {
+    let cleaned = strip_ansi(text);
+    let text = cleaned.as_ref();
     let mut primary_failures = Vec::new();
     let mut seen_nodes = std::collections::BTreeSet::new();
     let mut add = |node: &str| {
@@ -59,7 +174,7 @@ pub fn digest_ci_log(text: &str) -> CiLogDigest {
             primary_failures.push(parse_failure_reference(node));
         }
     };
-    for line in text.lines() {
+    for line in text.lines().map(strip_ci_prefix) {
         if let Some(rest) = line.strip_prefix("FAILED ") {
             add(pytest_id(rest));
         } else if let Some(rest) = line.strip_prefix("ERROR ") {
@@ -111,6 +226,38 @@ shop/orders.py:4: TypeError
         assert_eq!(ids(log), vec!["tests/test_a.py::test_x[big order]"]);
         let log = "FAILED tests/test_a.py::test_y - assert 1 == 2\n";
         assert_eq!(ids(log), vec!["tests/test_a.py::test_y"]);
+    }
+
+    #[test]
+    fn colour_codes_do_not_hide_vitest_failures() {
+        let log = "\u{1b}[31m\u{1b}[1m FAIL \u{1b}[22m\u{1b}[39m tests/total.test.ts\u{1b}[2m > \u{1b}[22mtotal > adds\n";
+        assert_eq!(ids(log), vec!["tests/total.test.ts"]);
+        let log = "\u{1b}[31mFAILED\u{1b}[0m tests/test_a.py::test_y - assert 0\n";
+        assert_eq!(ids(log), vec!["tests/test_a.py::test_y"]);
+    }
+
+    #[test]
+    fn pytest_ids_with_nested_brackets_are_kept_whole() {
+        let log = "FAILED tests/test_a.py::test_x[rows[0]-big order] - AssertionError\n";
+        assert_eq!(ids(log), vec!["tests/test_a.py::test_x[rows[0]-big order]"]);
+    }
+
+    #[test]
+    fn known_ci_prefixes_preserve_real_failures_and_output_indentation() {
+        let log = concat!(
+            "2026-12-14T05:00:00.123Z \u{1b}[31mFAIL [unit] tests/one.test.ts > checks\u{1b}[0m\n",
+            "[05:00:01] [gw2] [ 50%] FAILED tests/test_a.py::test_x[rows[0] big order] - AssertionError\n",
+            "2026-12-14T05:00:02Z     FAILED tests/test_b.py::printed_by_a_test\n",
+            " FAIL |browser| tests/two.spec.ts > checks\n",
+        );
+        assert_eq!(
+            ids(log),
+            vec![
+                "tests/one.test.ts",
+                "tests/test_a.py::test_x[rows[0] big order]",
+                "tests/two.spec.ts",
+            ]
+        );
     }
 
     #[test]

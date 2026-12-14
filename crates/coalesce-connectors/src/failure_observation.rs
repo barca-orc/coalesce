@@ -45,6 +45,8 @@ pub fn observed_with_retry_pass(mut observed: ObservedCiFailure) -> ObservedCiFa
 
 /// Parse batch failures from a Depot run's jobs + log. Does not infer tip-red or flakes from log text.
 pub fn observed_from_depot_jobs(jobs: &[JobStatus], log_text: &str) -> ObservedCiFailure {
+    let cleaned = coalesce_parser::strip_ansi(log_text);
+    let log_text = cleaned.as_ref();
     let mut failed_job_names: Vec<String> = Vec::new();
     for job in jobs {
         let status = job.status.to_lowercase();

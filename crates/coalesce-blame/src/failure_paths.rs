@@ -1,34 +1,67 @@
 //! Resolve CI failure strings against materialized workspace roots.
 
-use coalesce_parser::{failure_entry_file, parse_failure_reference};
+use coalesce_parser::{failure_entry_file, normalize_path, parse_failure_reference};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub fn normalize_failure_ids(workspace: &Path, language: &str, failures: &mut [String]) {
     if language != "python" {
         return;
     }
-    let roots = coalesce_parser_python::discover_python_source_roots(workspace);
-    for raw in failures.iter_mut() {
-        let reference = parse_failure_reference(raw);
-        let Some(entry) = failure_entry_file(&reference) else {
-            continue;
-        };
-        let entry = entry.to_path_buf();
-        if workspace.join(&entry).is_file() {
-            continue;
-        }
-        for root in &roots {
-            let candidate = if root.as_os_str().is_empty() {
-                entry.clone()
-            } else {
-                root.join(&entry)
-            };
-            if workspace.join(&candidate).is_file() {
-                *raw = candidate.to_string_lossy().into_owned();
-                break;
-            }
-        }
+    let index = file_index_for_case(workspace);
+    for raw in failures {
+        normalize_failure_id(workspace, &index, raw);
     }
+}
+
+/// Resolve the path portion without changing a pytest test name or parameter.
+pub fn normalize_failure_id(workspace: &Path, index: &BTreeMap<PathBuf, ()>, raw: &mut String) {
+    let reference = parse_failure_reference(raw);
+    let Some(entry) = failure_entry_file(&reference) else {
+        return;
+    };
+    let Some(path) = resolve_failure_entry(workspace, index, entry) else {
+        return;
+    };
+    if path != entry {
+        *raw = match raw.split_once("::") {
+            Some((_, node)) => format!("{}::{node}", path.display()),
+            None => path.to_string_lossy().into_owned(),
+        };
+    }
+}
+
+/// Match a reported path to a unique source file, including logs relative to a package root.
+pub(crate) fn resolve_failure_entry<'a>(
+    workspace: &Path,
+    index: &'a BTreeMap<PathBuf, ()>,
+    path: &Path,
+) -> Option<&'a Path> {
+    if path
+        .components()
+        .any(|component| component == std::path::Component::ParentDir)
+        || !matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("py" | "ts" | "tsx" | "mts" | "rs")
+        )
+    {
+        return None;
+    }
+    let path = normalize_path(path);
+    if let Ok(relative) = path.strip_prefix(workspace) {
+        return index
+            .get_key_value(relative)
+            .map(|(path, _)| path.as_path());
+    }
+    let mut matches = index.keys().filter(|candidate| {
+        if path.is_absolute() {
+            candidate.components().count() >= 2 && path.ends_with(candidate)
+        } else {
+            candidate.ends_with(&path)
+        }
+    });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first.as_path())
 }
 
 pub fn file_index_for_case(workspace: &Path) -> std::collections::BTreeMap<PathBuf, ()> {

@@ -636,15 +636,29 @@ mod tests {
     }
 
     #[test]
-    fn two_prs_that_each_failed_alone_are_both_rejected() {
-        for _ in 0..32 {
-            let (case, analyses, blamed) = three_pr_case(
-                &["tests/a.py::t"],
-                &[(1, "tests/a.py::t"), (2, "tests/a.py::t")],
-            );
-            let d = decide_with_replay_rules(&case, &analyses, &blamed);
-            assert_eq!(d.reject, vec![1, 2], "{d:?}");
-            assert_eq!(d.land, vec![3], "{d:?}");
+    fn independently_failed_prs_are_rejected_in_every_batch_order() {
+        let test = "tests/a.py::t";
+        for solo in [vec![(1, test)], vec![(1, test), (2, test)]] {
+            let expected_reject: Vec<_> = solo.iter().map(|(pr, _)| *pr).collect();
+            let expected_land: Vec<_> =
+                (1..=3).filter(|pr| !expected_reject.contains(pr)).collect();
+            for order in [
+                [1, 2, 3],
+                [1, 3, 2],
+                [2, 1, 3],
+                [2, 3, 1],
+                [3, 1, 2],
+                [3, 2, 1],
+            ] {
+                let (mut case, _, blamed) = three_pr_case(&[test], &solo);
+                case.arming_order = order.to_vec();
+                let analyses = analyses_from_blame(&case, &blamed);
+                let mut decision = decide_with_replay_rules(&case, &analyses, &blamed);
+                decision.reject.sort_unstable();
+                decision.land.sort_unstable();
+                assert_eq!(decision.reject, expected_reject, "{order:?}");
+                assert_eq!(decision.land, expected_land, "{order:?}");
+            }
         }
     }
 

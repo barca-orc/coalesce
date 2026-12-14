@@ -10,6 +10,31 @@ pub use imports::{
     imports_in_python_source,
 };
 
+/// Check whether a pytest selector names a function or a method defined in this source file.
+pub fn defines_pytest_node(source: &str, node: &str) -> bool {
+    use ruff_python_ast::Stmt;
+    let Ok(module) = ruff_python_parser::parse_module(source) else {
+        return false;
+    };
+    let mut suite = module.suite();
+    let mut parts = node.split("::").peekable();
+    while let Some(name) = parts.next() {
+        if parts.peek().is_none() {
+            return suite
+                .iter()
+                .any(|stmt| matches!(stmt, Stmt::FunctionDef(def) if def.name.as_str() == name));
+        }
+        let Some(class) = suite.iter().find_map(|stmt| match stmt {
+            Stmt::ClassDef(class) if class.name.as_str() == name => Some(class),
+            _ => None,
+        }) else {
+            return false;
+        };
+        suite = &class.body;
+    }
+    false
+}
+
 pub struct PythonParser;
 
 impl LanguageParser for PythonParser {

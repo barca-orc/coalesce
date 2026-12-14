@@ -37,15 +37,12 @@ pub fn pytest_node_ids_match(a: &str, b: &str) -> bool {
 }
 
 pub fn pytest_base_id(node_id: &str) -> &str {
-    let Some(open) = node_id.rfind('[') else {
-        return node_id;
-    };
-    let probe = node_id.rfind("::").unwrap_or(0);
-    if node_id.ends_with(']') && open > probe {
-        &node_id[..open]
-    } else {
-        node_id
+    if let Some((file, name)) = node_id.split_once("::") {
+        if let Some(open) = name.find('[').filter(|_| name.ends_with(']')) {
+            return &node_id[..file.len() + 2 + open];
+        }
     }
+    node_id
 }
 
 pub fn failure_reference_id(r: &FailureReference) -> String {
@@ -79,7 +76,12 @@ pub fn parse_failure_reference(raw: &str) -> FailureReference {
             shard: None,
         };
     }
-    if trimmed.contains('/') || trimmed.ends_with(".ts") || trimmed.ends_with(".py") {
+    if trimmed.contains('/')
+        || matches!(
+            Path::new(trimmed).extension().and_then(|ext| ext.to_str()),
+            Some("py" | "rs" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
+        )
+    {
         return FailureReference {
             kind: FailureKind::TestFile,
             test_file: Some(PathBuf::from(trimmed)),
@@ -172,6 +174,17 @@ mod tests {
             f.test_file.as_ref().map(|p| p.display().to_string()),
             Some("tests/test_close_once.py".into())
         );
+    }
+
+    #[test]
+    fn nested_parameters_match_only_their_own_base_id() {
+        let first = "tests/a.py::TestGroup::test_rows[rows[0]::large]";
+        let second = "tests/a.py::TestGroup::test_rows[rows[1]::large]";
+        assert!(pytest_node_ids_match(
+            first,
+            "tests/a.py::TestGroup::test_rows"
+        ));
+        assert!(!pytest_node_ids_match(first, second));
     }
 
     #[test]

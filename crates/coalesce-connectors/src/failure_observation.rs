@@ -6,6 +6,7 @@ use coalesce_parser::{digest_ci_log, failure_reference_id};
 #[derive(Clone, Debug, Default)]
 pub struct ObservedCiFailure {
     pub batch_failed: Vec<String>,
+    pub failed_jobs: Vec<String>,
     /// Filled from host tip suite observation, not job-name heuristics.
     pub develop_failed: Vec<String>,
     /// `false` when a same-tree CI redispatch passed (flake).
@@ -60,11 +61,12 @@ pub fn observed_from_depot_jobs(jobs: &[JobStatus], log_text: &str) -> ObservedC
 
     let mut batch_failed = failures_from_log(log_text);
     if batch_failed.is_empty() {
-        batch_failed = failed_job_names;
+        batch_failed.clone_from(&failed_job_names);
     }
 
     ObservedCiFailure {
         batch_failed,
+        failed_jobs: failed_job_names,
         develop_failed: Vec::new(),
         deterministic: Some(true),
         log_excerpt: log_text.chars().take(32_768).collect(),

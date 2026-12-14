@@ -30,6 +30,13 @@ pub struct CheckRunRow {
     pub conclusion: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct WorkflowJob {
+    pub id: u64,
+    pub name: String,
+    pub conclusion: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct GitHubClient {
     http: Client,
@@ -534,25 +541,23 @@ impl GitHubClient {
             .collect())
     }
 
-    pub async fn workflow_run_log_excerpt(&self, run_id: u64) -> Result<String, EffectsError> {
+    pub async fn workflow_jobs(&self, run_id: u64) -> Result<Vec<WorkflowJob>, EffectsError> {
         #[derive(Deserialize)]
         struct Jobs {
-            jobs: Vec<JobRow>,
-        }
-        #[derive(Deserialize)]
-        struct JobRow {
-            id: u64,
-            name: String,
-            conclusion: Option<String>,
+            jobs: Vec<WorkflowJob>,
         }
         let jobs: Jobs = self
             .get_json(&format!("/actions/runs/{run_id}/jobs?per_page=20"))
             .await?;
+        Ok(jobs.jobs)
+    }
+
+    pub async fn workflow_run_log_excerpt(&self, run_id: u64) -> Result<String, EffectsError> {
+        let jobs = self.workflow_jobs(run_id).await?;
         let failed = jobs
-            .jobs
             .iter()
             .find(|j| j.conclusion.as_deref() == Some("failure"))
-            .or(jobs.jobs.first());
+            .or(jobs.first());
         let Some(job) = failed else {
             return Ok(String::new());
         };

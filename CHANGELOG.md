@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.64 (2026-12-14)
+
+- **Queue:** retry cancelled isolated CI once. When a rerun cannot confirm a named test failure, explain the hold and include matching failed job names when available.
+
 ## 0.0.63 (2026-12-14)
 
 - **CI logs:** retain Vitest project, suite and case names. Different failures in the same file cannot corroborate a live rejection. Historical file-only records remain readable.

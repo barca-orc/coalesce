@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.48 (2026-12-14)
+
+- **CI logs:** read colored pytest and Vitest failures, preserve nested pytest parameters, and recognize CI timestamps, pytest worker prefixes, and Vitest project tags.
+- **Attribution:** retain suspects when a failing source path is missing or ambiguous, or when a logged pytest selector does not resolve to a test in the source.
+
 ## 0.0.47 (2026-12-14)
 
 - **Replay:** count recorded same-tree reruns and target runs. Cost projections allow a rerun for each failed probe, including probes of PRs the graph cleared. Journal replay reports the total of distinct run IDs and can estimate CI minutes from a supplied rate.

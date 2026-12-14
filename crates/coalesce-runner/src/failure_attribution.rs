@@ -65,6 +65,7 @@ pub async fn build_blame_case_for_batch<P: PullRequestPort + ?Sized>(
                 tip_failed_tests.to_vec()
             },
             deterministic: observed.deterministic,
+            log_excerpt: observed.log_excerpt.clone(),
             ..ObservedFailures::default()
         },
         materialize: Default::default(),

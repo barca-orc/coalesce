@@ -5,9 +5,9 @@ use crate::failure_pipeline::{
 };
 use crate::run_accounting::{account_runs, RecordedRuns, RunAccounting, RunAccountingInput};
 use coalesce_blame::{
-    expected_halving_runs, expected_isolation_runs, materialize_batch_tree, merge_job_observations,
-    merge_solo_from_job_records, normalize_failure_ids, prepare_fixture_case, BatchBlameAnswer,
-    BatchBlameCase, JobObservationFile, TargetResult,
+    expected_halving_runs, expected_isolation_runs, file_index_for_case, materialize_batch_tree,
+    merge_job_observations, merge_solo_from_job_records, normalize_failure_id,
+    prepare_fixture_case, BatchBlameAnswer, BatchBlameCase, JobObservationFile, TargetResult,
 };
 use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
 use serde::{Deserialize, Serialize};
@@ -353,20 +353,22 @@ struct ProductionObservationOverlay {
 /// Merge optional `log.txt` + `observed_depot.json` over `case.json` (production import).
 fn overlay_production_observation(
     case_dir: &Path,
+    workspace: &Path,
     case: &mut BatchBlameCase,
 ) -> Result<RecordedRuns, FailureReplayError> {
     let overlay_path = case_dir.join("observed_depot.json");
-    let overlay: ProductionObservationOverlay = if overlay_path.is_file() {
+    let mut overlay: ProductionObservationOverlay = if overlay_path.is_file() {
         let text = fs::read_to_string(&overlay_path)?;
         serde_json::from_str(&text)?
     } else {
         ProductionObservationOverlay::default()
     };
     let log_path = case_dir.join("log.txt");
+    let raw_log = fs::read_to_string(&log_path).unwrap_or_default();
+    let log_text = coalesce_parser::strip_ansi(&raw_log);
     if log_path.is_file() || !overlay.jobs.is_empty() {
-        let log_text = fs::read_to_string(&log_path).unwrap_or_default();
         if !log_text.is_empty() {
-            case.observed.log_excerpt = log_text.clone();
+            case.observed.log_excerpt = log_text.to_string();
         }
         let observed = observed_from_depot_jobs(&overlay.jobs, &log_text);
         if !observed.batch_failed.is_empty() {
@@ -388,8 +390,31 @@ fn overlay_production_observation(
     if let Some(target) = overlay.target {
         case.observed.target = target;
     }
-    overlay_job_file(case_dir, "observed_jobs.json", case)?;
-    overlay_job_file(case_dir, "tip_jobs.json", case)?;
+    let index = file_index_for_case(workspace);
+    let resolve = |id: &mut String| normalize_failure_id(workspace, &index, id);
+    let observed = &mut case.observed;
+    for failures in [
+        &mut observed.batch_failed,
+        &mut observed.develop_failed,
+        &mut observed.target_passed,
+        &mut observed.target_absent,
+        &mut observed.target_passed_in_pr_order,
+        &mut observed.target_failed_in_pr_order,
+        &mut overlay.retry_failed_tests,
+    ] {
+        failures.iter_mut().for_each(resolve);
+    }
+    observed
+        .solo_on_tip_failed
+        .values_mut()
+        .flatten()
+        .for_each(resolve);
+    overlay
+        .jobs
+        .iter_mut()
+        .for_each(|job| resolve(&mut job.job_display_name));
+    overlay_job_file(case_dir, "observed_jobs.json", case, resolve)?;
+    overlay_job_file(case_dir, "tip_jobs.json", case, resolve)?;
     let observed = &case.observed;
     let ordinary_target_run = observed.target != TargetResult::Unknown
         || !observed.target_passed.is_empty()
@@ -406,7 +431,6 @@ fn overlay_production_observation(
             .target_runs
             .unwrap_or(u32::from(ordinary_target_run) + u32::from(ordered_target_run)),
     };
-    let log_text = fs::read_to_string(case_dir.join("log.txt")).unwrap_or_default();
     let batch_failures = &case.observed.batch_failed;
     let matches_batch = |test: &String| batch_failures.iter().any(|failed| same_test(test, failed));
     let retry_repeated_test = overlay.retry_failed_tests.iter().any(matches_batch);
@@ -502,15 +526,18 @@ fn overlay_job_file(
     case_dir: &Path,
     name: &str,
     case: &mut BatchBlameCase,
+    resolve: impl Fn(&mut String),
 ) -> Result<(), FailureReplayError> {
     let path = case_dir.join(name);
     if !path.is_file() {
         return Ok(());
     }
     let text = fs::read_to_string(&path)?;
-    let file: JobObservationFile = serde_json::from_str(&text).map_err(|e| {
+    let mut file: JobObservationFile = serde_json::from_str(&text).map_err(|e| {
         FailureReplayError::Corpus(format!("{}: invalid JSON overlay: {e}", path.display()))
     })?;
+    file.jobs.iter_mut().for_each(|job| resolve(&mut job.name));
+    file.tip_failed_tests.iter_mut().for_each(resolve);
     merge_job_observations(&mut case.observed, &file);
     merge_solo_from_job_records(&mut case.observed, &file, &case.arming_order);
     Ok(())
@@ -522,26 +549,12 @@ pub fn replay_failure_case(
 ) -> Result<FailureReplayCaseRow, FailureReplayError> {
     let case_json = fs::read_to_string(case_dir.join("case.json"))?;
     let mut case: BatchBlameCase = serde_json::from_str(&case_json)?;
+    let tmp = tempfile::tempdir().map_err(FailureReplayError::Io)?;
+    materialize_batch_tree(case_dir, &case, tmp.path())
+        .map_err(|e| FailureReplayError::Corpus(e.to_string()))?;
+    let recorded = overlay_production_observation(case_dir, tmp.path(), &mut case)?;
     prepare_fixture_case(case_dir, &mut case);
-    let recorded = overlay_production_observation(case_dir, &mut case)?;
-    let use_overlay = case_dir.join("observed_depot.json").is_file()
-        || case_dir.join("log.txt").is_file()
-        || case_dir.join("observed_jobs.json").is_file()
-        || case_dir.join("tip_jobs.json").is_file()
-        || case.materialize.git_repo.is_some();
-    let pipeline = if use_overlay {
-        let tmp = tempfile::tempdir().map_err(FailureReplayError::Io)?;
-        materialize_batch_tree(case_dir, &case, tmp.path())
-            .map_err(|e| FailureReplayError::Corpus(e.to_string()))?;
-        normalize_failure_ids(tmp.path(), &case.language, &mut case.observed.batch_failed);
-        run_failure_pipeline_on_case(tmp.path(), case)?
-    } else {
-        let tmp = tempfile::tempdir().map_err(FailureReplayError::Io)?;
-        materialize_batch_tree(case_dir, &case, tmp.path())
-            .map_err(|e| FailureReplayError::Corpus(e.to_string()))?;
-        normalize_failure_ids(tmp.path(), &case.language, &mut case.observed.batch_failed);
-        run_failure_pipeline_on_case(tmp.path(), case)?
-    };
+    let pipeline = run_failure_pipeline_on_case(tmp.path(), case)?;
     let answer_json = fs::read_to_string(answer_json_path(case_dir, config))?;
     let answer: BatchBlameAnswer = serde_json::from_str(&answer_json)?;
     let meta = load_replay_meta(case_dir);
@@ -756,7 +769,8 @@ mod tests {
         ] {
             let mut case: BatchBlameCase = serde_json::from_str(fixture).unwrap();
             fs::write(dir.path().join("observed_depot.json"), overlay.to_string()).unwrap();
-            let recorded = overlay_production_observation(dir.path(), &mut case).unwrap();
+            let recorded =
+                overlay_production_observation(dir.path(), dir.path(), &mut case).unwrap();
             assert_eq!(recorded.batch_retries, Some(1));
             assert_eq!(case.observed.repeat_failed, expected);
         }
@@ -769,6 +783,31 @@ mod tests {
             RepeatEvidence::default(),
             "assert 1 == 2"
         ));
+    }
+
+    #[test]
+    fn log_and_target_report_match_across_project_roots_without_losing_parameters() {
+        let fixture = include_str!(
+            "../../../tests/fixtures/github-issue-replay/15-one-pr-assertion-failed-twice/case.json"
+        );
+        let mut case: BatchBlameCase = serde_json::from_str(fixture).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("app/tests")).unwrap();
+        fs::write(
+            dir.path().join("app/tests/test_probe.py"),
+            "def test_probe_salt(): pass",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("log.txt"),
+            "FAILED tests/test_probe.py::test_probe_salt[rows[0] big] - failure",
+        )
+        .unwrap();
+        fs::write(dir.path().join("observed_jobs.json"), r#"{"jobs":[{"name":"app/tests/test_probe.py::test_probe_salt","batch":"failed","tip":"passed"}]}"#).unwrap();
+        overlay_production_observation(dir.path(), dir.path(), &mut case).unwrap();
+        let expected = "app/tests/test_probe.py::test_probe_salt[rows[0] big]";
+        assert_eq!(case.observed.batch_failed, [expected]);
+        assert_eq!(case.observed.target_passed, [expected]);
     }
 
     #[test]

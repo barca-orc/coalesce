@@ -1,15 +1,14 @@
 use crate::case::BatchBlameCase;
-use crate::failure_paths::file_index_for_case;
+use crate::failure_paths::{file_index_for_case, resolve_failure_entry};
 use crate::graph_rank::{rank_suspects_after_elimination, EliminationRankInput, PrRankDetail};
 use crate::log_blame::{log_implicated_prs, log_strong_prs};
 use crate::path_literals::{disk_reads_named_in, DiskReads};
-use coalesce_parser::failure_entry_file;
 use coalesce_parser::parse_failure_reference;
 use coalesce_parser::FailureKind;
 use coalesce_parser::ImportGraph;
 use coalesce_parser::WorkspaceRoot;
 use coalesce_parser_python::{
-    build_import_graph as python_imports, discover_python_source_roots,
+    build_import_graph as python_imports, defines_pytest_node, discover_python_source_roots,
     import_targets_including_missing,
 };
 use coalesce_parser_rust::build_import_graph as rust_imports;
@@ -40,18 +39,15 @@ pub fn blame_by_imports(
     let log_strong = log_strong_prs(&case.observed.log_excerpt, case);
     let mut results = Vec::new();
     for raw in &case.observed.batch_failed {
-        let reference = parse_failure_reference(raw);
         results.push(blame_row_for_failure(
             workspace,
             case,
-            case.language.as_str(),
             &graph,
-            &reference,
             raw,
             &file_index,
             &log_prs,
             &log_strong,
-        )?);
+        ));
     }
     Ok(results)
 }
@@ -85,78 +81,62 @@ fn refresh_blame_ranks_from_log(
     let log_prs = log_implicated_prs(log_text, case);
     let log_strong = log_strong_prs(log_text, case);
     for row in blamed {
-        let reference = parse_failure_reference(&row.failure);
-        let entry = failure_entry_file(&reference);
-        let Some(entry) = entry else {
-            continue;
-        };
-        let (reach, disk) = reach_and_disk_reads(workspace, graph, entry, &file_index);
-        let input = EliminationRankInput {
+        *row = blame_row_for_failure(
             workspace,
             case,
-            failure: &reference,
-            failure_raw: &row.failure,
             graph,
-            reachable_files: &reach,
-            disk_reads: &disk,
-            log_path_prs: &log_prs,
-            log_strong: &log_strong,
-        };
-        let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);
-        row.implicated_prs = suspects;
-        row.eliminated_prs = eliminated;
-        row.rank_details = details;
+            &row.failure,
+            &file_index,
+            &log_prs,
+            &log_strong,
+        );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn blame_row_for_failure(
     workspace: &Path,
     case: &BatchBlameCase,
-    language: &str,
     graph: &ImportGraph,
-    reference: &coalesce_parser::FailureReference,
     failure_raw: &str,
     file_index: &std::collections::BTreeMap<std::path::PathBuf, ()>,
     log_path_prs: &[u64],
     log_strong: &std::collections::BTreeMap<u64, f64>,
-) -> Result<BlameResult, coalesce_parser::ParseError> {
-    let Some(entry) = failure_entry_file(reference) else {
-        if reference.kind == FailureKind::Shard {
-            let reachable = BTreeSet::new();
-            let input = EliminationRankInput {
-                workspace,
-                case,
-                failure: reference,
-                failure_raw,
-                graph,
-                reachable_files: &reachable,
-                disk_reads: &DiskReads::default(),
-                log_path_prs,
-                log_strong,
-            };
-            let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);
-            return Ok(BlameResult {
-                failure: failure_raw.to_string(),
-                implicated_prs: suspects,
-                eliminated_prs: eliminated,
-                rank_details: details,
-            });
-        }
-        return Ok(BlameResult {
+) -> BlameResult {
+    let mut reference = parse_failure_reference(failure_raw);
+    if reference.kind == FailureKind::Unknown {
+        return BlameResult {
             failure: failure_raw.to_string(),
             implicated_prs: case.arming_order.clone(),
             eliminated_prs: Vec::new(),
             rank_details: Vec::new(),
-        });
-    };
-    let _ = language;
-    let (reachable, disk) = reach_and_disk_reads(workspace, graph, entry, file_index);
+        };
+    }
+    reference.test_file = reference
+        .test_file
+        .as_deref()
+        .and_then(|path| resolve_failure_entry(workspace, file_index, path))
+        .map(Path::to_path_buf);
+    let (reachable, disk) = reference
+        .test_file
+        .as_deref()
+        .map(|entry| reach_and_disk_reads(workspace, graph, entry, file_index))
+        .unwrap_or_default();
+    let failure_resolved = reference.test_file.as_deref().is_some_and(|file| {
+        if file.extension().is_none_or(|ext| ext != "py") {
+            return true;
+        }
+        let Some((_, node)) = coalesce_parser::pytest_base_id(failure_raw).split_once("::") else {
+            return true;
+        };
+        std::fs::read_to_string(workspace.join(file))
+            .is_ok_and(|source| defines_pytest_node(&source, node))
+    });
     let input = EliminationRankInput {
         workspace,
         case,
-        failure: reference,
+        failure: &reference,
         failure_raw,
+        failure_resolved,
         graph,
         reachable_files: &reachable,
         disk_reads: &disk,
@@ -164,12 +144,12 @@ fn blame_row_for_failure(
         log_strong,
     };
     let (suspects, eliminated, details) = rank_suspects_after_elimination(&input);
-    Ok(BlameResult {
+    BlameResult {
         failure: failure_raw.to_string(),
         implicated_prs: suspects,
         eliminated_prs: eliminated,
         rank_details: details,
-    })
+    }
 }
 
 /// One graph over every language in the tree: a test in one language may run code in another.
@@ -247,6 +227,53 @@ mod tests {
     use super::*;
     use crate::case::{BatchBlameCase, ObservedFailures, PullRequestMeta};
     use tempfile::tempdir;
+
+    #[test]
+    fn log_rank_keeps_prs_when_the_file_or_test_node_cannot_be_resolved() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("app/tests")).unwrap();
+        std::fs::write(
+            root.join("app/tests/test_jobs.py"),
+            "def test_real(): pass\n",
+        )
+        .unwrap();
+        let mut case = BatchBlameCase {
+            id: "log-path".into(),
+            language: "python".into(),
+            summary: String::new(),
+            arming_order: vec![1],
+            prs: vec![PullRequestMeta {
+                number: 1,
+                title: String::new(),
+                changed_files: vec![PathBuf::from("app/jobs.py")],
+            }],
+            observed: ObservedFailures::default(),
+            materialize: Default::default(),
+            base_fixture_files: Default::default(),
+            file_changes: Default::default(),
+        };
+        let real = "tests/test_jobs.py::test_real[spread[0] big]";
+        let check = |case: &mut BatchBlameCase, name: &str, expected: &[u64]| {
+            case.observed.batch_failed = vec![name.into()];
+            case.observed.log_excerpt = format!("FAILED {name} - assertion");
+            let mut blamed = blame_by_imports(root, case).unwrap();
+            assert_eq!(blamed[0].eliminated_prs, expected);
+            apply_log_to_blame_ranks(root, case, &mut blamed, &case.observed.log_excerpt).unwrap();
+            assert_eq!(blamed[0].eliminated_prs, expected);
+            assert_eq!(blamed[0].failure, name);
+        };
+        check(&mut case, real, &[1]);
+        check(&mut case, "tests/test_jobs.py::test_missing", &[]);
+        check(&mut case, "tests/missing_test.py::test_real", &[]);
+        std::fs::create_dir_all(root.join("other/tests")).unwrap();
+        std::fs::write(
+            root.join("other/tests/test_jobs.py"),
+            "def test_real(): pass\n",
+        )
+        .unwrap();
+        check(&mut case, real, &[]);
+    }
 
     #[test]
     fn transitive_reach_includes_deleted_module_owner() {

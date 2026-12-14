@@ -429,6 +429,22 @@ fn named_batch_tests(log: &str) -> Vec<String> {
         .collect()
 }
 
+fn repeated_test_failures(first: &[String], retry: &[String]) -> Vec<String> {
+    first
+        .iter()
+        .filter(|name| is_repeatable_failure_identity(name) && retry.contains(name))
+        .cloned()
+        .collect()
+}
+
+fn is_repeatable_failure_identity(name: &str) -> bool {
+    let reference = coalesce_parser::parse_failure_reference(name);
+    coalesce_parser::failure_entry_file(&reference).is_some_and(|file| {
+        reference.kind != coalesce_parser::FailureKind::TestFile
+            || !coalesce_parser::has_vitest_source_extension(file)
+    })
+}
+
 pub(crate) fn flake_confirmation_tests(
     lines: &[JournalLine],
     batch: BatchId,
@@ -437,13 +453,16 @@ pub(crate) fn flake_confirmation_tests(
         line.kind == "flake_target_confirmation_required"
             && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
     })?;
-    Some(
-        line.detail["tests"]
-            .as_array()?
-            .iter()
-            .filter_map(|test| test.as_str().map(str::to_owned))
-            .collect(),
-    )
+    let tests: Vec<_> = line.detail["tests"]
+        .as_array()?
+        .iter()
+        .filter_map(|test| {
+            test.as_str()
+                .filter(|name| is_repeatable_failure_identity(name))
+                .map(str::to_owned)
+        })
+        .collect();
+    (!tests.is_empty()).then_some(tests)
 }
 
 fn recurring_flake(
@@ -937,11 +956,7 @@ async fn dispatch_run_ci(
                 } else {
                     vec![]
                 };
-                let repeated: Vec<_> = tests
-                    .iter()
-                    .filter(|name| retry_tests.contains(name))
-                    .cloned()
-                    .collect();
+                let repeated = repeated_test_failures(&tests, &retry_tests);
                 if repeated.is_empty() {
                     let mut unconfirmed = tests;
                     unconfirmed.extend(retry_tests);
@@ -2254,6 +2269,21 @@ mod tests {
     use coalesce_engine::EngineConfig;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn only_the_same_named_vitest_case_corroborates_an_isolated_failure() {
+        let first = named_batch_tests(" FAIL tests/cart.test.ts > cart > resets [empty]");
+        let different = named_batch_tests(" FAIL tests/cart.test.ts > cart > resets [filled]");
+        assert!(repeated_test_failures(&first, &different).is_empty());
+        assert_eq!(repeated_test_failures(&first, &first), first);
+        let file_only = named_batch_tests(" FAIL tests/cart.test.ts");
+        assert!(repeated_test_failures(&file_only, &file_only).is_empty());
+        let journal = [JournalLine {
+            kind: "flake_target_confirmation_required".into(),
+            detail: serde_json::json!({"batch": 1, "tests": file_only}),
+        }];
+        assert!(flake_confirmation_tests(&journal, BatchId(1)).is_none());
+    }
 
     #[test]
     fn flake_history_is_scoped_to_the_test_and_tested_pr_head() {

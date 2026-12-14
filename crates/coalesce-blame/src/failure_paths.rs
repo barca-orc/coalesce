@@ -20,10 +20,14 @@ pub fn normalize_failure_id(workspace: &Path, index: &BTreeMap<PathBuf, ()>, raw
     let Some(entry) = failure_entry_file(&reference) else {
         return;
     };
-    let Some(path) = resolve_failure_entry(workspace, index, entry) else {
-        return;
-    };
-    if path != entry {
+    let path = resolve_failure_entry(workspace, index, entry).unwrap_or(entry);
+    if let Some((_, selector)) = reference
+        .vitest_test
+        .as_deref()
+        .and_then(|id| id.split_once(" > "))
+    {
+        *raw = format!("{} > {selector}", path.display());
+    } else if path != entry {
         *raw = match raw.split_once("::") {
             Some((_, node)) => format!("{}::{node}", path.display()),
             None => path.to_string_lossy().into_owned(),

@@ -15,6 +15,13 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 fn pytest_node_ids_equal(a: &str, b: &str) -> bool {
     fn pytest_base_id(node_id: &str) -> &str {
+        if node_id
+            .split("::")
+            .next()
+            .is_some_and(|file| file.contains(" > "))
+        {
+            return node_id;
+        }
         let Some(open) = node_id.rfind('[') else {
             return node_id;
         };

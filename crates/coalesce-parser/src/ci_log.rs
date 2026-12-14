@@ -144,21 +144,33 @@ pub fn strip_ci_prefix(line: &str) -> &str {
 }
 
 /// Vitest summary line ` FAIL  [project] tests/a.test.ts > suite > name`.
-fn vitest_failed_file(line: &str) -> Option<&str> {
+fn vitest_failure(line: &str) -> Option<String> {
     let mut rest = line
         .strip_prefix(' ')
         .unwrap_or(line)
         .strip_prefix("FAIL ")?
         .trim_start();
-    if let Some((_, tail)) = rest
+    let mut project = None;
+    if let Some((tag, tail)) = rest
         .strip_prefix('[')
         .and_then(|tag| tag.split_once(']'))
         .or_else(|| rest.strip_prefix('|').and_then(|tag| tag.split_once('|')))
     {
         rest = tail.trim_start();
+        project = Some(tag.trim());
     }
-    let path = rest.split(" > ").next()?.split_whitespace().next()?;
-    is_test_file(path).then_some(path)
+    let (path, selector) = rest
+        .split_once(" > ")
+        .map_or((rest, None), |(path, name)| (path, Some(name.trim())));
+    let path = path.trim();
+    if !is_test_file(path) {
+        return None;
+    }
+    Some(match (selector.filter(|name| !name.is_empty()), project) {
+        (Some(name), Some(tag)) => format!("{path} > [{tag}] {name}"),
+        (Some(name), None) => format!("{path} > {name}"),
+        (None, _) => path.to_owned(),
+    })
 }
 
 /// Parse free-form CI output into failures and file locations.
@@ -180,8 +192,8 @@ pub fn digest_ci_log(text: &str) -> CiLogDigest {
             add(pytest_id(rest));
         } else if let Some(rest) = line.strip_prefix("ERROR ") {
             add(pytest_id(rest));
-        } else if let Some(file) = vitest_failed_file(line) {
-            add(file);
+        } else if let Some(test) = vitest_failure(line) {
+            add(&test);
         }
     }
     let locations = scan_ci_log(text);
@@ -216,9 +228,9 @@ shop/orders.py:4: TypeError
     }
 
     #[test]
-    fn vitest_fail_lines_name_the_test_file() {
+    fn vitest_fail_lines_name_the_test_case() {
         let log = " FAIL  tests/total.test.ts > total > adds tax\nsrc/rates.ts:3:7\n";
-        assert_eq!(ids(log), vec!["tests/total.test.ts"]);
+        assert_eq!(ids(log), vec!["tests/total.test.ts > total > adds tax"]);
     }
 
     #[test]
@@ -232,7 +244,7 @@ shop/orders.py:4: TypeError
     #[test]
     fn colour_codes_do_not_hide_vitest_failures() {
         let log = "\u{1b}[31m\u{1b}[1m FAIL \u{1b}[22m\u{1b}[39m tests/total.test.ts\u{1b}[2m > \u{1b}[22mtotal > adds\n";
-        assert_eq!(ids(log), vec!["tests/total.test.ts"]);
+        assert_eq!(ids(log), vec!["tests/total.test.ts > total > adds"]);
         let log = "\u{1b}[31mFAILED\u{1b}[0m tests/test_a.py::test_y - assert 0\n";
         assert_eq!(ids(log), vec!["tests/test_a.py::test_y"]);
     }
@@ -254,9 +266,9 @@ shop/orders.py:4: TypeError
         assert_eq!(
             ids(log),
             vec![
-                "tests/one.test.ts",
+                "tests/one.test.ts > [unit] checks",
                 "tests/test_a.py::test_x[rows[0] big order]",
-                "tests/two.spec.ts",
+                "tests/two.spec.ts > [browser] checks",
             ]
         );
     }

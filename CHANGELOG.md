@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.16 (2026-12-14)
+
+- **DAG harness:** union graph survivors across batch failures; do not refill all PRs when elimination clears everyone.
+- **Replay:** log-only overlay no longer overwrites explicit `deterministic: false` flake signals in `case.json`.
+- **Fixtures:** correct DAG answers for cases 22 and 36; case 22 marks timing failure non-deterministic; `known-failures` **21/42** pass all checks (was 19/42 on 0.0.15).
+
 ## 0.0.15 (2026-12-14)
 
 - **Blame (bar A):** reject only on recorded solo-on-tip failure (or singleton culprit evidence); multi-PR culprit pairs defer rather than reject by PR id or arming index; import neighbour sets no longer imply reject.

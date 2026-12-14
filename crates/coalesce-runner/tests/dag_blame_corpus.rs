@@ -51,21 +51,28 @@ fn prepare_case(case_dir: &Path, mut case: BatchBlameCase) -> BatchBlameCase {
     case
 }
 
-/// Graph eliminate → rank (`BlameResult` from the first failed test).
+/// Graph eliminate → rank (survivors unioned across batch failures; scores = max per PR).
 fn analyse(tree: &Path, case_dir: &Path, case: &BatchBlameCase) -> Result<Analysis, String> {
     let mut blamed = blame_by_imports(tree, case).map_err(|e| e.to_string())?;
     apply_log_to_blame_ranks(tree, case, &mut blamed, &case.observed.log_excerpt)
         .map_err(|e| e.to_string())?;
-    let Some(row) = blamed.first() else {
+    if blamed.is_empty() {
         return Err("no blame rows".into());
-    };
-    let mut survivors: BTreeSet<u64> = row.implicated_prs.iter().copied().collect();
-    if survivors.is_empty() {
-        survivors = case.arming_order.iter().copied().collect();
     }
+    let mut survivors: BTreeSet<u64> = BTreeSet::new();
     let mut scores: BTreeMap<u64, f64> = case.arming_order.iter().map(|pr| (*pr, 0.0)).collect();
-    for d in &row.rank_details {
-        scores.insert(d.pr, d.score);
+    for row in &blamed {
+        survivors.extend(row.implicated_prs.iter().copied());
+        for d in &row.rank_details {
+            scores
+                .entry(d.pr)
+                .and_modify(|s| {
+                    if d.score > *s {
+                        *s = d.score;
+                    }
+                })
+                .or_insert(d.score);
+        }
     }
     let _ = case_dir;
     Ok(Analysis { survivors, scores })

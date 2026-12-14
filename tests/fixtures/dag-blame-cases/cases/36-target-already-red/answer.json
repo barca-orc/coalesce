@@ -7,7 +7,7 @@
     }
   ],
   "reject": [],
-  "land": [1, 2, 3],
+  "land": [3601, 3602, 3603],
   "retry": false,
   "dag": {
     "breaker": [],

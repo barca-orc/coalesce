@@ -22,6 +22,7 @@
   ],
   "observed": {
     "develop_failed": [],
-    "batch_failed": ["tests/test_timer.py::test_spin"]
+    "batch_failed": ["tests/test_timer.py::test_spin"],
+    "deterministic": false
   }
 }

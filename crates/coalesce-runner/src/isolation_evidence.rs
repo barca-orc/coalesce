@@ -131,6 +131,18 @@ pub fn apply_evidence(evidence: &IsolationEvidence, observed: &mut ObservedFailu
             observed.develop_failed.push(t.clone());
         }
     }
+    // A target run of the full suite that names its failures passed every other test.
+    if evidence.target == TargetResult::Failed {
+        for f in observed.batch_failed.clone() {
+            let failed_there = evidence
+                .target_failed
+                .iter()
+                .any(|t| coalesce_parser::pytest_node_ids_match(t, &f));
+            if !failed_there && !observed.target_passed.contains(&f) {
+                observed.target_passed.push(f);
+            }
+        }
+    }
 }
 
 fn strings(v: Option<&serde_json::Value>) -> Vec<String> {

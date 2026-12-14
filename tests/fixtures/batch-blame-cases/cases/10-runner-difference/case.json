@@ -24,7 +24,6 @@
     }
   ],
   "observed": {
-    "target": "passed",
     "develop_failed": [],
     "batch_failed": [
       "tests/flow.test.ts"

@@ -1,4 +1,5 @@
 use crate::failure_classifier::{CiJobObservation, ClassifyFailureInput, FailureClass};
+use coalesce_parser::pytest_node_ids_match;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -65,9 +66,16 @@ pub enum TargetResult {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ObservedFailures {
-    /// Explicit target result. An empty `develop_failed` alone does not mean the target passed.
+    /// Explicit target result. An empty `develop_failed` alone does not mean the target passed;
+    /// `failed` with no tests listed says nothing about any one test.
     #[serde(default)]
     pub target: TargetResult,
+    /// Failing batch tests that passed on the target.
+    #[serde(default)]
+    pub target_passed: Vec<String>,
+    /// Failing batch tests that do not exist on the target (the batch adds them).
+    #[serde(default)]
+    pub target_absent: Vec<String>,
     #[serde(default)]
     pub develop_failed: Vec<String>,
     #[serde(default)]
@@ -90,9 +98,19 @@ pub struct ObservedFailures {
 }
 
 impl ObservedFailures {
-    /// The target has a recorded result: explicit, or failing tests listed in `develop_failed`.
+    /// The target's result for this one test is recorded: it failed there, passed there, does
+    /// not exist there, or the whole target run passed.
+    pub fn target_known_for(&self, failed: &str) -> bool {
+        let listed = |tests: &[String]| tests.iter().any(|t| pytest_node_ids_match(t, failed));
+        self.target == TargetResult::Passed
+            || listed(&self.develop_failed)
+            || listed(&self.target_passed)
+            || listed(&self.target_absent)
+    }
+
+    /// Every failing batch test has a recorded target result.
     pub fn target_known(&self) -> bool {
-        self.target != TargetResult::Unknown || !self.develop_failed.is_empty()
+        !self.batch_failed.is_empty() && self.batch_failed.iter().all(|f| self.target_known_for(f))
     }
 
     pub fn classify_signal(
@@ -162,4 +180,40 @@ pub struct AnswerFailure {
     pub invisible_to_imports: Vec<InvisibleImport>,
     #[serde(default)]
     pub culprit_sets: Vec<Vec<u64>>,
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    fn observed(target: TargetResult, develop_failed: &[&str]) -> ObservedFailures {
+        ObservedFailures {
+            target,
+            batch_failed: vec!["tests/a.py::t".into()],
+            develop_failed: develop_failed.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_unrelated_red_test_on_the_target_says_nothing_about_this_one() {
+        assert!(!observed(TargetResult::Unknown, &["tests/b.py::other"]).target_known());
+    }
+
+    #[test]
+    fn a_failed_target_with_no_test_list_is_unknown() {
+        assert!(!observed(TargetResult::Failed, &[]).target_known());
+    }
+
+    #[test]
+    fn a_pass_failure_or_absence_of_this_test_is_known() {
+        assert!(observed(TargetResult::Passed, &[]).target_known());
+        assert!(observed(TargetResult::Unknown, &["tests/a.py::t"]).target_known());
+        let mut absent = observed(TargetResult::Unknown, &[]);
+        absent.target_absent = vec!["tests/a.py::t".into()];
+        assert!(absent.target_known());
+        let mut passed = observed(TargetResult::Failed, &["tests/b.py::other"]);
+        passed.target_passed = vec!["tests/a.py::t".into()];
+        assert!(passed.target_known());
+    }
 }

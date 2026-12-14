@@ -233,6 +233,52 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), ParseError> {
 pub fn prepare_fixture_case(case_dir: &Path, case: &mut BatchBlameCase) {
     case.base_fixture_files = base_fixture_files(case_dir);
     case.file_changes = file_changes(case_dir, case);
+    mark_tests_absent_on_target(case_dir, case);
+}
+
+/// Files on the target tree: `base/`, or the git base commit.
+fn target_tree_files(case_dir: &Path, case: &BatchBlameCase) -> BTreeSet<PathBuf> {
+    if !case.base_fixture_files.is_empty() {
+        return case.base_fixture_files.clone();
+    }
+    let (Some(repo), Some(base)) = (
+        case.materialize.git_repo.as_deref(),
+        case.materialize.base_sha.as_deref(),
+    ) else {
+        return BTreeSet::new();
+    };
+    let repo = resolve_git_repo(case_dir, repo);
+    let Some(out) = repo.to_str().and_then(|r| {
+        Command::new("git")
+            .args(["-C", r, "ls-tree", "-r", "--name-only", base])
+            .output()
+            .ok()
+    }) else {
+        return BTreeSet::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// A failing test whose file is not on the target tree cannot have a target result: the
+/// batch adds it. Record it as absent rather than passed.
+fn mark_tests_absent_on_target(case_dir: &Path, case: &mut BatchBlameCase) {
+    let tree = target_tree_files(case_dir, case);
+    if tree.is_empty() {
+        return;
+    }
+    for failed in case.observed.batch_failed.clone() {
+        let reference = coalesce_parser::parse_failure_reference(&failed);
+        let Some(file) = coalesce_parser::failure_entry_file(&reference) else {
+            continue;
+        };
+        if !tree.contains(file) && !case.observed.target_absent.contains(&failed) {
+            case.observed.target_absent.push(failed);
+        }
+    }
 }
 
 fn code_lines(text: &str) -> Vec<&str> {

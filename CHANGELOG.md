@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.29 (2026-12-14)
+
+- **Blame (bar A, target rule):** the target result is known per failing test. It is known only if the target failed that test (`develop_failed`), passed it (`target_passed`, from job records or a full target run that named other failures), does not have it (`target_absent`), or the whole target run passed. An unrelated red test on the target no longer counts as known; `"target": "failed"` with no test list is unknown.
+- **Absent on target:** a failing test whose file is not on the target tree (the batch adds or moves it) is recorded as absent, its own known state, not as passed. Fixture preparation detects it from `base/` or the git base commit.
+- **Fixtures:** eight constructed cases whose failing test the PR adds no longer claim `"target": "passed"`; they rely on the absent state. Github cases 09 and 11 (the failing test exists only at a path the target lacks) again expect the lone PR to be rejected, with `at_fault` kept. The DAG `unknown_target` check skips tests the batch adds, which have no target result to withhold.
+
 ## 0.0.28 (2026-12-14)
 
 - **Engine (bar A, live eviction):** a PR is evicted only after it failed alone and the target passed the same tests. Every failed one-PR batch or probe, whatever the failure kind and degree of parallelism, now runs the target first (`ValidateTip`). While that run is pending the PR is held (not retested), and nothing built on it may land. Previously probes skipped the target run, so a red target could evict most of a batch.

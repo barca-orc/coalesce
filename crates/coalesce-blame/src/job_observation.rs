@@ -52,6 +52,15 @@ pub fn merge_job_observations(observed: &mut ObservedFailures, file: &JobObserva
         }
     }
     observed.develop_failed = develop;
+    for failed in observed.batch_failed.clone() {
+        let tip_passed = file
+            .jobs
+            .iter()
+            .any(|j| pytest_node_ids_match(&j.name, &failed) && is_passed(&j.tip));
+        if tip_passed && !observed.target_passed.contains(&failed) {
+            observed.target_passed.push(failed);
+        }
+    }
     if observed.target == TargetResult::Unknown {
         observed.target = target_from_job_records(file, &observed.batch_failed);
     }

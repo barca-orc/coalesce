@@ -744,14 +744,79 @@ async fn dispatch_run_tip_checks(
         })
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
 
-    let batch_failed = batch_failed_from_journal(store, batch)?;
     let run = ci.trigger_tip_check(base_revision.clone()).await?;
+    store
+        .append_journal(&JournalLine {
+            kind: TIP_RUN_STARTED.into(),
+            detail: serde_json::json!({
+                "batch": batch.0,
+                "run": run.0,
+                "revision": base_revision.0,
+                "started_at": unix_now(),
+            }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
     let status = ci.poll_until_complete(&run).await?;
+    finish_tip_run(
+        store,
+        github,
+        ci,
+        engine,
+        opts,
+        batch,
+        &base_revision,
+        &run,
+        status,
+    )
+    .await
+}
+
+pub(crate) const TIP_RUN_STARTED: &str = "tip_run_started";
+pub(crate) const DEFAULT_TARGET_RUN_LIMIT_SECS: u64 = 30 * 60;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn tip_validation_unknown(
+    store: &StateStore,
+    batch: coalesce_engine::BatchId,
+    run: &CiRunId,
+    reason: &str,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    store
+        .append_journal(&JournalLine {
+            kind: "tip_validation_unknown".into(),
+            detail: serde_json::json!({ "batch": batch.0, "run": run.0, "reason": reason }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    Ok(vec![EngineEvent::TipValidationUnknown {
+        batch,
+        reason: reason.into(),
+    }])
+}
+
+/// Turn a target run's status into the engine event; a run still going stays pending.
+#[allow(clippy::too_many_arguments)]
+async fn finish_tip_run(
+    store: &StateStore,
+    github: &GitHubConnector,
+    ci: &HostCi<'_>,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
+    batch: coalesce_engine::BatchId,
+    base_revision: &Revision,
+    run: &CiRunId,
+    status: coalesce_effects::CiStatus,
+) -> Result<Vec<EngineEvent>, EffectsError> {
     let outcome = match status {
         coalesce_effects::CiStatus::Passed => Some(RunResult::Passed),
         coalesce_effects::CiStatus::Failed { .. } => {
             // Test names only from the log's summary lines: a failed job's name is not a test.
-            let (_, log_text) = ci_observed_failure(ci, &run).await?;
+            let (_, log_text) = ci_observed_failure(ci, run).await?;
             let named: Vec<String> = coalesce_parser::digest_ci_log(&log_text)
                 .primary_failures
                 .iter()
@@ -762,11 +827,13 @@ async fn dispatch_run_tip_checks(
         }
         coalesce_effects::CiStatus::Cancelled { .. } => None,
         coalesce_effects::CiStatus::Transient { reason } => {
+            // Still running (or the poll timed out): read it again on the next tick.
             store
                 .append_journal(&JournalLine {
                     kind: "tip_validation_deferred".into(),
                     detail: serde_json::json!({
                         "batch": batch.0,
+                        "run": run.0,
                         "reason": reason,
                     }),
                 })
@@ -776,18 +843,14 @@ async fn dispatch_run_tip_checks(
     };
     // Only a passed run, or a failed run that names its tests, says anything about a test.
     let Some(result) = outcome else {
-        let reason = "target run gave no test result (failed without names, or cancelled)";
-        store
-            .append_journal(&JournalLine {
-                kind: "tip_validation_unknown".into(),
-                detail: serde_json::json!({ "batch": batch.0, "run": run.0, "reason": reason }),
-            })
-            .map_err(|e| EffectsError::Ci(e.to_string()))?;
-        return Ok(vec![EngineEvent::TipValidationUnknown {
+        return tip_validation_unknown(
+            store,
             batch,
-            reason: reason.into(),
-        }]);
+            run,
+            "target run gave no test result (failed without names, or cancelled)",
+        );
     };
+    let batch_failed = batch_failed_from_journal(store, batch)?;
     let tip_failed = match &result {
         RunResult::Passed => Vec::new(),
         RunResult::Failed(tests) => tests.clone(),
@@ -814,6 +877,46 @@ async fn dispatch_run_tip_checks(
         batch_failed,
         tip_failed,
     }])
+}
+
+/// Target runs started on an earlier tick with no result yet: read each again; past the
+/// limit, its result is unknown and nobody is evicted.
+pub async fn resume_pending_tip_runs(
+    store: &StateStore,
+    github: &GitHubConnector,
+    ci: &HostCi<'_>,
+    engine: &Engine,
+    opts: &RunOptions<'_>,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let limit = opts
+        .target_run_limit_secs
+        .unwrap_or(DEFAULT_TARGET_RUN_LIMIT_SECS);
+    let mut events = Vec::new();
+    for pending in crate::isolation_evidence::pending_tip_runs(&journal) {
+        let batch = coalesce_engine::BatchId(pending.batch);
+        let run = CiRunId(pending.run.clone());
+        if unix_now().saturating_sub(pending.started_at) > limit {
+            events.extend(tip_validation_unknown(
+                store,
+                batch,
+                &run,
+                "target run did not finish within the limit",
+            )?);
+            continue;
+        }
+        let status = ci.poll_until_complete(&run).await?;
+        let revision = Revision(pending.revision.clone());
+        events.extend(
+            finish_tip_run(
+                store, github, ci, engine, opts, batch, &revision, &run, status,
+            )
+            .await?,
+        );
+    }
+    Ok(events)
 }
 
 async fn dispatch_one(

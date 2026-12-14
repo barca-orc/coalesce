@@ -32,6 +32,7 @@ async fn memory_connector_drains_start_batch_through_passed_ci() {
         failure_fixture: None,
         failure_workspace: None,
         flake_redispatch: true,
+        target_run_limit_secs: None,
     };
     let mut pending = step.commands;
     let step2 = engine
@@ -94,6 +95,7 @@ async fn mid_bisect_checkpoint_dispatches_run_ci_via_memory() {
         failure_fixture: None,
         failure_workspace: None,
         flake_redispatch: true,
+        target_run_limit_secs: None,
     };
     drain_memory_command_queue(&mut engine, &store, &memory, &opts, step.commands)
         .await

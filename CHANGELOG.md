@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.34 (2026-12-14)
+
+- **Runner (item 75):** a target run longer than the 60 s poll window is no longer lost. Each target run journals `tip_run_started` (run id, revision, start time). A run still going is deferred and read again on every tick until it finishes. Past `--target-run-limit-secs` (default 1800, well above a typical 3-minute run) its result is unknown: `TipValidationUnknown`, so nobody is evicted and the PR waits for a new target revision. Before, the PR waited forever and the PRs behind it never landed.
+
 ## 0.0.33 (2026-12-14)
 
 - **Engine/runner (item 76):** a target run with no usable result evicts nobody. Only a passed target run, or a failed one whose log names its tests, is a target result. A cancelled run, or a failed run whose log names no test (a failed job's name is not a test), sends the new `TipValidationUnknown` event. The PR that failed alone leaves the bisect and waits for a new target revision, without being retested on the same tip, while the rest of the batch continues. Before, an empty list read as "these tests passed on the target" and evicted healthy PRs (1 of 1 and 5 of 5 in the audit).

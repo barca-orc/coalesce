@@ -34,6 +34,7 @@ async fn budget_loop_runs_multiple_ticks() {
         failure_fixture: None,
         failure_workspace: None,
         flake_redispatch: false,
+        target_run_limit_secs: None,
     };
 
     let summary = run_until_budget(

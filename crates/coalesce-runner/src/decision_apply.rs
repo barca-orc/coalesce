@@ -3,6 +3,7 @@
 use crate::state_store::JournalLine;
 use coalesce_blame::BatchOutcomeDecision;
 use coalesce_engine::{BatchId, CiFailureKind, EngineEvent, EngineSnapshot, PullRequestId};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingDecision {
@@ -47,10 +48,12 @@ pub fn engine_events_from_decision(
 
 /// Decisions journaled as `batch_outcome_decision` not yet followed by `decision_applied`.
 /// The latest `batch_outcome_decision` per batch, unless a `decision_applied` already covers
-/// it. A later decision for the same batch (after an isolating or target run) stays pending.
+/// it. A later decision for the same batch (after an isolating or target run) stays pending,
+/// except a retry: a batch is retried at most once, so a flake cannot start runs forever.
 pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecision> {
     let mut applied_through: std::collections::HashMap<u32, usize> =
         std::collections::HashMap::new();
+    let mut retried: HashSet<u32> = HashSet::new();
     for (at, line) in lines.iter().enumerate() {
         if line.kind != "decision_applied" {
             continue;
@@ -66,6 +69,9 @@ pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecis
             .map_or(at, |i| i as usize);
         let slot = applied_through.entry(batch as u32).or_insert(0);
         *slot = (*slot).max(index);
+        if line.detail.get("retry").and_then(|v| v.as_bool()) == Some(true) {
+            retried.insert(batch as u32);
+        }
     }
 
     let mut latest: std::collections::HashMap<u32, PendingDecision> =
@@ -103,7 +109,17 @@ pub fn pending_decisions_from_journal(lines: &[JournalLine]) -> Vec<PendingDecis
                 .get(&p.batch.0)
                 .is_none_or(|&done| p.journal_index > done)
         })
+        .filter(|p| !(p.decision.retry && retried.contains(&p.batch.0)))
         .collect()
+}
+
+/// A decision still has something to act on: its batch exists and has not passed.
+pub fn decision_still_applies(snapshot: &EngineSnapshot, batch: BatchId) -> bool {
+    snapshot
+        .batches
+        .iter()
+        .find(|b| b.id == batch)
+        .is_some_and(|b| !matches!(b.status, coalesce_engine::BatchStatus::Passed { .. }))
 }
 
 fn json_u64_vec(value: Option<&serde_json::Value>) -> Vec<u64> {
@@ -122,6 +138,34 @@ mod tests {
             kind: kind.into(),
             detail,
         }
+    }
+
+    #[test]
+    fn a_batch_is_retried_at_most_once() {
+        let lines = vec![
+            line(
+                "batch_outcome_decision",
+                serde_json::json!({"batch": 4, "reject": [], "land": [], "retry": true}),
+            ),
+            line(
+                "decision_applied",
+                serde_json::json!({"batch": 4, "journal_index": 0, "retry": true}),
+            ),
+            line(
+                "batch_outcome_decision",
+                serde_json::json!({"batch": 4, "reject": [], "land": [], "retry": true}),
+            ),
+        ];
+        assert!(pending_decisions_from_journal(&lines).is_empty());
+        let mut later = lines.clone();
+        later.push(line(
+            "batch_outcome_decision",
+            serde_json::json!({"batch": 4, "reject": [9], "land": [], "retry": false}),
+        ));
+        assert_eq!(
+            pending_decisions_from_journal(&later)[0].decision.reject,
+            vec![9]
+        );
     }
 
     #[test]

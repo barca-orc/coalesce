@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.27 (2026-12-14)
+
+- **Run loop (fixes a #23 regression):** after one flake, the queue started a CI run on every tick. A batch is now retried at most once: a later retry decision for the same batch is never pending. A decision for a batch that is gone or has passed is skipped (journaled as skipped). The re-decision after an isolating run journals only rejects or lands, never a retry.
+
 ## 0.0.26 (2026-12-14)
 
 - **Engine (bar A):** a prior or posterior mass is never enough to evict a PR from a multi-PR set. Where the planner used to evict at `evict_threshold`, it now probes the top suspect alone; only a failed one-PR probe evicts. A graph/log prior can no longer reject anyone without a run.

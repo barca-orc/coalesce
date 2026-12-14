@@ -1,7 +1,9 @@
 //! One host tick: load state → reconcile → step → persist → failure pipeline on CI fail.
 
 use crate::command_exec::{drain_command_queue, CommandExecError, HostDispatcherKind};
-use crate::decision_apply::{engine_events_from_decision, pending_decisions_from_journal};
+use crate::decision_apply::{
+    decision_still_applies, engine_events_from_decision, pending_decisions_from_journal,
+};
 use crate::failure_attribution::{attribution_bundle_for_batch, merge_attribution_into_failed};
 use crate::failure_pipeline::FailurePipelineError;
 use crate::host_ci::HostCi;
@@ -292,6 +294,17 @@ pub async fn run_tick(
 
     let journal = store.read_journal()?;
     for pending in pending_decisions_from_journal(&journal) {
+        if !decision_still_applies(engine.snapshot(), pending.batch) {
+            store.append_journal(&JournalLine {
+                kind: "decision_applied".into(),
+                detail: serde_json::json!({
+                    "batch": pending.batch.0,
+                    "journal_index": pending.journal_index,
+                    "skipped": "batch settled",
+                }),
+            })?;
+            continue;
+        }
         decisions.push(pending.decision.clone());
         for event in
             engine_events_from_decision(pending.batch, &pending.decision, engine.snapshot())

@@ -502,7 +502,8 @@ async fn redecide_deferred_batches(
         apply_journal_evidence(store, engine, &mut case)?;
         let pipeline = run_failure_pipeline_on_case(workspace, case)?;
         let d = &pipeline.decision;
-        if !d.reject.is_empty() || !d.land.is_empty() || d.retry {
+        // Only isolating evidence changes a decision here; a retry is never re-issued.
+        if !d.reject.is_empty() || !d.land.is_empty() {
             journal_failure_pipeline(store, batch, &pipeline, "isolating run recorded")?;
         }
     }

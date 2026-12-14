@@ -120,11 +120,17 @@ pub fn decision_still_applies(snapshot: &EngineSnapshot, batch: BatchId) -> bool
         .iter()
         .find(|b| b.id == batch)
         .is_some_and(|b| {
+            let interaction = snapshot
+                .bisect
+                .session
+                .as_ref()
+                .filter(|session| session.interaction.is_some());
             !matches!(b.status, coalesce_engine::BatchStatus::Passed { .. })
-                && !b
-                    .pull_requests
-                    .iter()
-                    .any(|pr| snapshot.flake_held.contains(pr))
+                && !b.pull_requests.iter().any(|pr| {
+                    snapshot.flake_held.contains(pr)
+                        || snapshot.interaction_held.contains(pr)
+                        || interaction.is_some_and(|session| session.original_prs.contains(pr))
+                })
         })
 }
 

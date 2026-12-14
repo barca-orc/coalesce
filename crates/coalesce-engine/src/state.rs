@@ -511,10 +511,10 @@ impl Engine {
             }
         }
 
+        self.continue_interaction_investigation(&mut commands);
         if run_maybe_start_batch {
             self.maybe_start_batch(&mut commands);
         }
-        self.continue_interaction_investigation(&mut commands);
         self.drain_ready_to_merge_probes(&mut commands);
         self.kick_foreign_bisect_if_idle(&mut commands);
         self.resume_primary_bisect_when_foreign_idle(&mut commands);

@@ -17,6 +17,12 @@ pub struct ListedPull {
     pub body: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct PullFile {
+    pub filename: String,
+    pub patch: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CheckRunRow {
     pub name: String,
@@ -308,23 +314,19 @@ impl GitHubClient {
         Ok(())
     }
 
-    pub async fn pull_changed_paths(&self, pr: u64) -> Result<Vec<String>, EffectsError> {
-        #[derive(Deserialize)]
-        struct FileEntry {
-            filename: String,
-        }
-        let mut paths = Vec::new();
+    pub async fn pull_files(&self, pr: u64) -> Result<Vec<PullFile>, EffectsError> {
+        let mut out = Vec::new();
         for page in 1..=20 {
-            let files: Vec<FileEntry> = self
+            let files: Vec<PullFile> = self
                 .get_json(&format!("/pulls/{pr}/files?per_page=100&page={page}"))
                 .await?;
             let n = files.len();
-            paths.extend(files.into_iter().map(|f| f.filename));
+            out.extend(files);
             if n < 100 {
                 break;
             }
         }
-        Ok(paths)
+        Ok(out)
     }
 
     pub async fn post_issue_comment(&self, pr: u64, body: &str) -> Result<(), EffectsError> {

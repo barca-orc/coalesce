@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.57 (2026-12-14)
+
+- **Queue:** prioritize dependency graph ranking during live multi-PR isolation, including changed lines and symbols from GitHub patches where available. Keep graph-cleared PRs available to fallback probes and require isolated failure evidence for rejection.
+
 ## 0.0.56 (2026-12-14)
 
 - **Replay:** report breakers named, wrong PRs named, breakers landed, and CI runs accounted for through a correct identification. Include the same counts for multi-PR batches.

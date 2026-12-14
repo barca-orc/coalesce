@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use client::GitHubClient as Api;
 use coalesce_effects::{
     BoxFuture, CiLogPort, CiPort, CiRunId, CiStatus, EffectsError, MergeRefSpec, NotifyPort,
-    PullRequestHead, PullRequestPort, RawCiLog, VcsPort,
+    PullRequestDiff, PullRequestHead, PullRequestPort, RawCiLog, VcsPort,
 };
 use coalesce_engine::reconcile::HostArmedPullRequest;
 use coalesce_engine::QueueItemStatus;
@@ -461,10 +461,30 @@ impl PullRequestPort for GitHubConnector {
     ) -> BoxFuture<'_, Result<ChangedFiles, EffectsError>> {
         let client = Arc::clone(&self.client);
         Box::pin(async move {
-            let paths = client.pull_changed_paths(pr.0).await?;
+            let files = client.pull_files(pr.0).await?;
             Ok(ChangedFiles::from_paths(
-                paths.into_iter().map(PathBuf::from),
+                files.into_iter().map(|file| PathBuf::from(file.filename)),
             ))
+        })
+    }
+
+    fn diff(&self, pr: PullRequestId) -> BoxFuture<'_, Result<PullRequestDiff, EffectsError>> {
+        Box::pin(async move {
+            let files = self.client.pull_files(pr.0).await?;
+            let changed_files =
+                ChangedFiles::from_paths(files.iter().map(|file| PathBuf::from(&file.filename)));
+            let patches = files
+                .into_iter()
+                .filter_map(|file| {
+                    file.patch
+                        .map(|patch| (PathBuf::from(file.filename), patch))
+                })
+                .collect();
+            Ok(PullRequestDiff {
+                pr,
+                changed_files,
+                patches,
+            })
         })
     }
 }

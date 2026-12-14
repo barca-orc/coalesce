@@ -376,6 +376,23 @@ fn file_change(before: &str, after: &str) -> FileChange {
     change
 }
 
+/// Recover changed lines and symbols from host-provided unified diff hunks.
+pub fn file_change_from_patch(patch: &str) -> Option<FileChange> {
+    let (_, hunks) = patch.split_once("@@ ")?;
+    let mut before = String::new();
+    let mut after = String::new();
+    for line in hunks.lines().skip(1) {
+        if let Some(code) = line.strip_prefix('-') {
+            before.push_str(code);
+            before.push('\n');
+        } else if let Some(code) = line.strip_prefix('+') {
+            after.push_str(code);
+            after.push('\n');
+        }
+    }
+    Some(file_change(&before, &after))
+}
+
 fn git_show(repo: &Path, sha: &str, rel: &Path) -> Option<String> {
     let out = Command::new("git")
         .args([
@@ -467,6 +484,16 @@ pub fn file_to_pr_map(case: &BatchBlameCase) -> std::collections::BTreeMap<PathB
 mod tests {
     use super::*;
     use crate::case::{ObservedFailures, PullRequestMeta};
+
+    #[test]
+    fn patch_extracts_code_changes_and_symbols_across_hunks() {
+        let patch = "@@ -1,2 +1,2 @@\n-def old():\n+def new():\n context\n@@ -10 +10 @@\n-# old comment\n+# new comment";
+        let change = file_change_from_patch(patch).unwrap();
+        assert_eq!(change.code_lines, 2);
+        assert_eq!(change.names, ["new".to_owned(), "old".to_owned()].into());
+        assert!(!change.body_edit);
+        assert!(file_change_from_patch("binary file").is_none());
+    }
 
     fn case_with(failed: &str, pr_files: &[&str]) -> BatchBlameCase {
         BatchBlameCase {

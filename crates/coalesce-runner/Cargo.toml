@@ -16,6 +16,7 @@ name = "coalesce"
 path = "src/main.rs"
 
 [dependencies]
+coalesce-attribution = { workspace = true }
 coalesce-blame = { workspace = true }
 coalesce-connectors = { workspace = true }
 coalesce-engine = { workspace = true }

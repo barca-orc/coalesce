@@ -385,7 +385,12 @@ pub async fn run_tick(
 
     let journal = store.read_journal()?;
     for pending in pending_decisions_from_journal(&journal) {
-        if !decision_still_applies(engine.snapshot(), pending.batch)
+        // Live eviction is emitted by the engine after corroborating isolated and target CI.
+        let engine_validates_rejects = runtime.is_some()
+            && opts.write_mode.dispatches_ci()
+            && !pending.decision.reject.is_empty();
+        if engine_validates_rejects
+            || !decision_still_applies(engine.snapshot(), pending.batch)
             || crate::command_exec::flake_confirmation_tests(&journal, pending.batch).is_some()
             || pending.decision.reject.iter().any(|pr| {
                 engine
@@ -403,7 +408,7 @@ pub async fn run_tick(
                 detail: serde_json::json!({
                     "batch": pending.batch.0,
                     "journal_index": pending.journal_index,
-                    "skipped": "batch settled",
+                    "skipped": if engine_validates_rejects { "live rejection requires engine validation" } else { "batch settled or held" },
                 }),
             })?;
             continue;
@@ -459,6 +464,38 @@ pub async fn run_tick(
                     crate::command_exec::batch_waiting_for_target_health(&journal, *batch);
                 if waiting_for_target || crate::command_exec::flake_retry_pending(&journal, *batch)
                 {
+                    continue;
+                }
+                if runtime.is_some() && crate::command_exec::isolated_pr(&engine, *batch).is_some()
+                {
+                    if let Some(revision) =
+                        engine
+                            .snapshot()
+                            .batches
+                            .iter()
+                            .find_map(|row| match &row.status {
+                                coalesce_engine::BatchStatus::Testing { revision }
+                                    if row.id == *batch =>
+                                {
+                                    Some(revision.clone())
+                                }
+                                _ => None,
+                            })
+                    {
+                        command_count += drain_after_step(
+                            &mut engine,
+                            store,
+                            host,
+                            opts,
+                            runtime,
+                            observe,
+                            vec![coalesce_engine::EngineCommand::RunCi {
+                                batch: *batch,
+                                revision,
+                            }],
+                        )
+                        .await?;
+                    }
                     continue;
                 }
             }

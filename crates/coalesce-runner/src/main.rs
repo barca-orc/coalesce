@@ -88,7 +88,7 @@ enum Commands {
         /// Directory of per-case `answer.json` overrides (case folder names match corpus).
         #[arg(long, value_name = "DIR")]
         answer_key: Option<PathBuf>,
-        /// CI minutes per run for cases whose `replay.json` has no `ci_minutes_per_run`.
+        /// Estimate CI minutes per run for the journal or corpus cases without a recorded rate.
         #[arg(long, value_name = "MINUTES")]
         minutes_per_run: Option<f64>,
         /// `json` (default) or `markdown` for journal scoreboard output.
@@ -375,7 +375,10 @@ fn main() {
                 }
             } else {
                 let store = StateStore::new(&state_dir);
-                let board = scoreboard_from_store(&store).expect("replay scoreboard");
+                let mut board = scoreboard_from_store(&store).expect("replay scoreboard");
+                board.ci_estimated_minutes = minutes_per_run
+                    .filter(|m| m.is_finite() && *m >= 0.0)
+                    .map(|m| m * board.ci_total_runs as f64);
                 if format.eq_ignore_ascii_case("markdown") {
                     print!("{}", format_scoreboard_markdown(&board));
                 } else {

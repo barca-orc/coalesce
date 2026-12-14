@@ -7,37 +7,42 @@
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+/// Counts supported by recorded runs. An absent retry count leaves room for a projection.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RecordedRuns {
+    pub batch_retries: Option<u32>,
+    pub solo_retries: Option<u32>,
+    pub target: u32,
+}
+
 /// What the replay knows about one batch failure when it scores cost.
 #[derive(Clone, Debug, Default)]
 pub struct RunAccountingInput<'a> {
-    /// PRs in the batch, in arming order.
     pub arming_order: &'a [u64],
-    /// PRs with a recorded solo-on-tip run.
     pub solo_run_prs: BTreeSet<u64>,
-    /// The decision asks for a batch retry.
+    pub failed_solo_prs: BTreeSet<u64>,
+    pub recorded: RecordedRuns,
+    pub batch_failed: bool,
     pub retry: bool,
-    /// The decision neither rejects nor lands anyone yet.
     pub deferred: bool,
-    /// PRs the graph keeps as suspects for any failing test.
-    pub survivors: BTreeSet<u64>,
-    /// Every failing test has a recorded target result.
-    pub target_known: bool,
-    /// Rank-ordered probes before the engine falls back to halving.
+    pub rejected: bool,
+    /// A repeated named solo failure can require two independent target passes.
+    pub requires_target_confirmation: bool,
     pub ranked_probe_budget: u32,
-    /// Wall-clock CI minutes for one run, when known.
     pub minutes_per_run: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct RunAccounting {
-    /// The failing batch run itself.
     pub batch_runs: u32,
+    /// All recorded and projected same-tree retries.
     pub retry_runs: u32,
-    /// Solo runs already in the evidence (multi-PR batches; a one-PR batch's solo is the batch).
+    pub recorded_retry_runs: u32,
+    pub projected_retry_runs: u32,
     pub recorded_solo_runs: u32,
-    /// Target runs a deferred decision still needs (unknown target, or the culprit's check).
     pub target_runs: u32,
-    /// Probe runs a deferred multi-PR decision may still need, at most.
+    pub recorded_target_runs: u32,
+    pub projected_target_runs: u32,
     pub projected_probe_runs: u32,
     pub total_runs: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,42 +70,70 @@ pub fn worst_case_probes(n: u32, budget: u32) -> u32 {
     }
 }
 
-/// Runs spent and still needed for one decision.
-///
-/// A retry is its own next run. A deferred decision needs a target run when any failing test
-/// has no target result, or when probes will reach a culprit (the engine checks the target
-/// before evicting it), and it always needs at least one more run.
+/// Include one same-tree retry for each projected failed probe. The graph can order the
+/// probes but cannot remove a PR from the fallback cost. This projects one isolation round.
 pub fn account_runs(input: &RunAccountingInput<'_>) -> RunAccounting {
     let multi_pr = input.arming_order.len() > 1;
     let recorded_solo_runs = if multi_pr {
-        input.solo_run_prs.len() as u32
+        input
+            .arming_order
+            .iter()
+            .filter(|pr| input.solo_run_prs.contains(pr))
+            .count() as u32
     } else {
         0
     };
-    let (target_runs, projected_probe_runs) = if !input.deferred || input.retry {
-        (0, 0)
-    } else if multi_pr {
-        let unprobed = input
-            .survivors
-            .iter()
-            .filter(|pr| !input.solo_run_prs.contains(pr))
-            .count() as u32;
-        let probes = worst_case_probes(unprobed, input.ranked_probe_budget);
-        let target = u32::from(!input.target_known || probes > 0);
-        (target.max(u32::from(probes == 0)), probes)
+    let projected_probe_runs = if input.deferred && !input.retry && multi_pr {
+        let unprobed = input.arming_order.len() as u32 - recorded_solo_runs;
+        worst_case_probes(unprobed, input.ranked_probe_budget)
     } else {
-        (1, 0)
+        0
     };
-    let retry_runs = u32::from(input.retry);
+
+    let recorded_retry_runs = input.recorded.batch_retries.unwrap_or_default()
+        + input.recorded.solo_retries.unwrap_or_default();
+    let projected_batch_retry = match input.recorded.batch_retries {
+        Some(0) => input.retry,
+        Some(_) => false,
+        None => input.batch_failed || input.retry,
+    };
+    let projected_solo_retries = if multi_pr && input.recorded.solo_retries.is_none() {
+        input
+            .arming_order
+            .iter()
+            .filter(|pr| input.failed_solo_prs.contains(pr))
+            .count() as u32
+    } else {
+        0
+    };
+    let projected_retry_runs =
+        u32::from(projected_batch_retry) + projected_solo_retries + projected_probe_runs;
+    let retry_runs = recorded_retry_runs + projected_retry_runs;
+
+    let needed_target_runs = if input.rejected || (input.deferred && !input.retry) {
+        // A shared failure checks the target before bisecting and again before eviction.
+        let shared_validation = multi_pr && (projected_probe_runs > 0 || input.rejected);
+        1 + u32::from(shared_validation || input.requires_target_confirmation)
+    } else {
+        0
+    };
+    let target_runs = input.recorded.target.max(needed_target_runs);
     let total_runs = 1 + retry_runs + recorded_solo_runs + target_runs + projected_probe_runs;
     RunAccounting {
         batch_runs: 1,
         retry_runs,
+        recorded_retry_runs,
+        projected_retry_runs,
         recorded_solo_runs,
         target_runs,
+        recorded_target_runs: input.recorded.target,
+        projected_target_runs: target_runs - input.recorded.target,
         projected_probe_runs,
         total_runs,
-        minutes: input.minutes_per_run.map(|m| m * f64::from(total_runs)),
+        minutes: input
+            .minutes_per_run
+            .filter(|m| m.is_finite() && *m >= 0.0)
+            .map(|m| m * f64::from(total_runs)),
     }
 }
 
@@ -108,10 +141,9 @@ pub fn account_runs(input: &RunAccountingInput<'_>) -> RunAccounting {
 mod tests {
     use super::*;
 
-    fn input(arming: &[u64], survivors: &[u64]) -> RunAccountingInput<'static> {
+    fn input(arming: &[u64]) -> RunAccountingInput<'_> {
         RunAccountingInput {
-            arming_order: Box::leak(arming.to_vec().into_boxed_slice()),
-            survivors: survivors.iter().copied().collect(),
+            arming_order: arming,
             ranked_probe_budget: 3,
             ..Default::default()
         }
@@ -128,7 +160,7 @@ mod tests {
 
     #[test]
     fn decided_batch_costs_only_its_runs() {
-        let mut i = input(&[1, 2, 3], &[2]);
+        let mut i = input(&[1, 2, 3]);
         i.solo_run_prs = BTreeSet::from([2]);
         i.minutes_per_run = Some(10.0);
         let got = account_runs(&i);
@@ -137,17 +169,18 @@ mod tests {
 
     #[test]
     fn deferred_multi_pr_counts_probes_and_the_target_run() {
-        let mut i = input(&[1, 2, 3, 4], &[1, 2, 3, 4]);
+        let mut i = input(&[1, 2, 3, 4]);
         i.deferred = true;
         let got = account_runs(&i);
         assert_eq!(got.projected_probe_runs, 4);
-        assert_eq!(got.target_runs, 1);
-        assert_eq!(got.total_runs, 6);
+        assert_eq!(got.target_runs, 2);
+        assert_eq!(got.projected_retry_runs, 4);
+        assert_eq!(got.total_runs, 11);
     }
 
     #[test]
     fn deferred_with_every_survivor_probed_needs_only_the_target() {
-        let mut i = input(&[1, 2], &[1]);
+        let mut i = input(&[1, 2]);
         i.deferred = true;
         i.solo_run_prs = BTreeSet::from([1, 2]);
         let got = account_runs(&i);
@@ -156,14 +189,48 @@ mod tests {
 
     #[test]
     fn deferred_one_pr_batch_needs_a_target_run() {
-        let mut i = input(&[7], &[7]);
+        let mut i = input(&[7]);
         i.deferred = true;
         assert_eq!(account_runs(&i).total_runs, 2);
     }
 
     #[test]
+    fn recorded_retries_and_target_runs_are_not_lost_or_counted_twice() {
+        let mut i = input(&[7]);
+        i.batch_failed = true;
+        i.retry = true;
+        i.recorded = RecordedRuns {
+            batch_retries: Some(1),
+            target: 1,
+            ..Default::default()
+        };
+        i.minutes_per_run = Some(5.0);
+        let got = account_runs(&i);
+        assert_eq!(got.recorded_retry_runs, 1);
+        assert_eq!(got.projected_retry_runs, 0);
+        assert_eq!(got.recorded_target_runs, 1);
+        assert_eq!(got.projected_target_runs, 0);
+        assert_eq!((got.total_runs, got.minutes), (3, Some(15.0)));
+    }
+
+    #[test]
+    fn shared_failure_reserves_reruns_for_all_failing_or_projected_runs() {
+        let mut i = input(&[1, 2, 3, 4, 5]);
+        i.batch_failed = true;
+        i.deferred = true;
+        i.solo_run_prs = BTreeSet::from([5]);
+        i.failed_solo_prs = BTreeSet::from([5]);
+        i.recorded.target = 1;
+        let got = account_runs(&i);
+        assert_eq!(got.projected_probe_runs, 4);
+        assert_eq!(got.projected_retry_runs, 6);
+        assert_eq!(got.projected_target_runs, 1);
+        assert_eq!(got.total_runs, 14);
+    }
+
+    #[test]
     fn retry_is_the_next_run() {
-        let mut i = input(&[1, 2], &[1, 2]);
+        let mut i = input(&[1, 2]);
         i.deferred = true;
         i.retry = true;
         let got = account_runs(&i);

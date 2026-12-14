@@ -202,7 +202,7 @@ pub fn deferred_failed_batches(lines: &[JournalLine]) -> Vec<(BatchId, ObservedC
 /// A target run that started and has no result in the journal yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingTipRun {
-    pub batch: u32,
+    pub batch: Option<u32>,
     pub run: String,
     pub revision: String,
     pub started_at: u64,
@@ -213,7 +213,7 @@ pub struct PendingTipRun {
 /// The latest started target run per batch with no `tip_validation_complete` or
 /// `tip_validation_unknown` after it.
 pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
-    let mut open: BTreeMap<u64, PendingTipRun> = BTreeMap::new();
+    let mut open = BTreeMap::new();
     let mut retries = HashMap::new();
     for line in lines {
         if line.kind == "tip_status_retry" {
@@ -227,11 +227,17 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
             }
             continue;
         }
-        let Some(batch) = line.detail.get("batch").and_then(|v| v.as_u64()) else {
-            continue;
+        let batch = line.detail["batch"]
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok());
+        let revision = line.detail["revision"].as_str().unwrap_or_default();
+        let key = match (line.kind.as_str(), batch) {
+            ("target_health_started" | "target_health_complete", None) => (None, revision),
+            (_, Some(id)) => (Some(id), ""),
+            _ => continue,
         };
         match line.kind.as_str() {
-            "tip_run_started" | "tip_run_joined" => {
+            "tip_run_started" | "tip_run_joined" | "target_health_started" => {
                 let text = |k: &str| {
                     line.detail
                         .get(k)
@@ -240,9 +246,9 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
                         .to_string()
                 };
                 open.insert(
-                    batch,
+                    key,
                     PendingTipRun {
-                        batch: batch as u32,
+                        batch,
                         run: text("run"),
                         revision: text("revision"),
                         started_at: line
@@ -255,8 +261,8 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
                     },
                 );
             }
-            "tip_validation_complete" | "tip_validation_unknown" => {
-                open.remove(&batch);
+            "tip_validation_complete" | "tip_validation_unknown" | "target_health_complete" => {
+                open.remove(&key);
             }
             _ => {}
         }
@@ -272,6 +278,35 @@ pub fn pending_tip_runs(lines: &[JournalLine]) -> Vec<PendingTipRun> {
         .collect()
 }
 
+pub(crate) const TARGET_HEALTH_STARTED: &str = "target_health_started";
+pub(crate) const TARGET_HEALTH_COMPLETE: &str = "target_health_complete";
+pub(crate) const MAX_TARGET_RECHECKS: usize = 5;
+
+pub(crate) fn last_target_health(lines: &[JournalLine], revision: &str) -> Option<bool> {
+    lines
+        .iter()
+        .rev()
+        .find(|line| {
+            line.kind == TARGET_HEALTH_COMPLETE
+                && line.detail["revision"].as_str() == Some(revision)
+        })
+        .and_then(|line| line.detail["passed"].as_bool())
+}
+
+pub(crate) fn target_recheck_attempts(lines: &[JournalLine], revision: &str) -> usize {
+    lines
+        .iter()
+        .rev()
+        .filter(|line| line.detail["revision"].as_str() == Some(revision))
+        .take_while(|line| {
+            line.kind != TARGET_HEALTH_COMPLETE || line.detail["passed"].as_bool() != Some(true)
+        })
+        .filter(|line| {
+            line.kind == TARGET_HEALTH_STARTED && line.detail["scheduled"].as_bool() == Some(true)
+        })
+        .count()
+}
+
 pub const TARGET_RECHECK: &str = "target_recheck";
 
 /// Held PRs are due for another try once `interval` seconds passed since the latest target
@@ -280,7 +315,10 @@ pub fn recheck_due(lines: &[JournalLine], now: u64, interval: u64) -> bool {
     let last = lines
         .iter()
         .filter_map(|l| match l.kind.as_str() {
-            "tip_run_started" => l.detail.get("started_at").and_then(|v| v.as_u64()),
+            "tip_run_started" | TARGET_HEALTH_STARTED => {
+                l.detail.get("started_at").and_then(|v| v.as_u64())
+            }
+            TARGET_HEALTH_COMPLETE => l.detail.get("at").and_then(|v| v.as_u64()),
             TARGET_RECHECK => l.detail.get("at").and_then(|v| v.as_u64()),
             _ => None,
         })
@@ -461,8 +499,29 @@ mod tests {
                 pending[0].run.as_str(),
                 pending[0].started_at
             ),
-            (3, "r1", 100)
+            (Some(3), "r1", 100)
         );
+    }
+
+    #[test]
+    fn scheduled_target_checks_are_counted_per_revision_until_a_pass() {
+        let mut lines: Vec<_> = (0..MAX_TARGET_RECHECKS)
+            .map(|_| JournalLine {
+                kind: TARGET_HEALTH_STARTED.into(),
+                detail: serde_json::json!({"revision": "tip", "scheduled": true}),
+            })
+            .collect();
+        assert_eq!(target_recheck_attempts(&lines, "tip"), MAX_TARGET_RECHECKS);
+        assert_eq!(target_recheck_attempts(&lines, "new-tip"), 0);
+        lines.push(JournalLine {
+            kind: TARGET_HEALTH_COMPLETE.into(),
+            detail: serde_json::json!({"revision": "tip", "passed": true, "at": 100}),
+        });
+        assert_eq!(target_recheck_attempts(&lines, "tip"), 0);
+        let interval = crate::run_loop::DEFAULT_TARGET_RECHECK_SECS;
+        assert_eq!(interval, 15 * 60);
+        assert!(!recheck_due(&lines, 100 + interval - 1, interval));
+        assert!(recheck_due(&lines, 100 + interval, interval));
     }
 
     #[test]

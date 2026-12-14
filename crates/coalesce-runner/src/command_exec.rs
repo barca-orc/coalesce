@@ -10,7 +10,8 @@ use crate::host_ci::HostCi;
 use crate::host_sync::tip_failed_tests_from_store;
 use crate::isolation_evidence::{
     apply_evidence, deferred_failed_batches, evidence_from_journal, isolating_run_line,
-    pending_tip_runs, target_run_line, PendingTipRun, RunResult,
+    last_target_health, pending_tip_runs, target_run_line, PendingTipRun, RunResult,
+    TARGET_HEALTH_COMPLETE, TARGET_HEALTH_STARTED,
 };
 use crate::run_loop::RunOptions;
 use crate::state_store::{JournalLine, StateStore};
@@ -817,6 +818,38 @@ async fn dispatch_run_ci(
             )
         }
         coalesce_effects::CiStatus::Failed { reason } => {
+            let first_batch_failure =
+                engine.snapshot().batches.iter().any(|row| {
+                    row.id == batch && !row.is_bisect_probe && row.pull_requests.len() > 1
+                });
+            if first_batch_failure {
+                let tip = &engine.snapshot().target_head_revision;
+                let journal = store
+                    .read_journal()
+                    .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                match last_target_health(&journal, &tip.0) {
+                    Some(true) => {}
+                    Some(false) => {
+                        return Ok(vec![EngineEvent::TargetHealthChecked {
+                            revision: tip.clone(),
+                            passed: false,
+                        }])
+                    }
+                    None => {
+                        store
+                            .append_journal(&JournalLine {
+                                kind: "ci_poll_deferred".into(),
+                                detail: serde_json::json!({
+                                    "batch": batch.0,
+                                    "run": run.0,
+                                    "waiting_for_target_health": tip.0,
+                                }),
+                            })
+                            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+                        return start_target_health_check(store, ci, tip, false).await;
+                    }
+                }
+            }
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;
             let tests = named_batch_tests(&log_text);
             let heads = batch_pr_heads_from_journal(store, batch)?;
@@ -1057,7 +1090,7 @@ async fn dispatch_run_tip_checks(
     let pending = pending_tip_runs(&journal);
     if pending
         .iter()
-        .any(|run| run.batch == batch.0 && run.revision == base_revision.0)
+        .any(|run| run.batch == Some(batch.0) && run.revision == base_revision.0)
     {
         return Ok(vec![]);
     }
@@ -1108,7 +1141,7 @@ async fn start_tip_run(
         })
         .map_err(|e| EffectsError::Ci(e.to_string()))?;
     Ok(PendingTipRun {
-        batch: batch.0,
+        batch: Some(batch.0),
         run: run.0,
         revision: base_revision.0,
         started_at,
@@ -1119,6 +1152,71 @@ async fn start_tip_run(
 
 pub(crate) const TIP_RUN_STARTED: &str = "tip_run_started";
 pub(crate) const DEFAULT_TARGET_RUN_LIMIT_SECS: u64 = 30 * 60;
+
+pub(crate) async fn start_target_health_check(
+    store: &StateStore,
+    ci: &HostCi<'_>,
+    revision: &Revision,
+    scheduled: bool,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    let journal = store
+        .read_journal()
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    let pending = pending_tip_runs(&journal);
+    if pending
+        .iter()
+        .any(|run| run.batch.is_none() && run.revision == revision.0)
+    {
+        return Ok(vec![]);
+    }
+    let (run, started_at) =
+        if let Some(shared) = pending.iter().find(|run| run.revision == revision.0) {
+            (shared.run.clone(), shared.started_at)
+        } else {
+            match ci.trigger_tip_check(revision.clone()).await {
+                Ok(run) => (run.0, unix_now()),
+                Err(err) => {
+                    tracing::warn!(%err, "could not start target-only CI");
+                    return finish_target_health(store, revision, None);
+                }
+            }
+        };
+    store
+        .append_journal(&JournalLine {
+            kind: TARGET_HEALTH_STARTED.into(),
+            detail: serde_json::json!({
+                "revision": revision.0,
+                "run": run,
+                "started_at": started_at,
+                "scheduled": scheduled,
+            }),
+        })
+        .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    Ok(vec![])
+}
+
+fn finish_target_health(
+    store: &StateStore,
+    revision: &Revision,
+    passed: Option<bool>,
+) -> Result<Vec<EngineEvent>, EffectsError> {
+    store.append_journal(&JournalLine {
+        kind: TARGET_HEALTH_COMPLETE.into(),
+        detail: serde_json::json!({ "revision": revision.0, "passed": passed, "at": unix_now() }),
+    }).map_err(|e| EffectsError::Ci(e.to_string()))?;
+    if passed == Some(true) {
+        store
+            .append_journal(&target_run_line(&revision.0, &RunResult::Passed))
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+    }
+    Ok(passed
+        .map(|passed| EngineEvent::TargetHealthChecked {
+            revision: revision.clone(),
+            passed,
+        })
+        .into_iter()
+        .collect())
+}
 
 fn target_run_limit(opts: &RunOptions<'_>) -> u64 {
     opts.target_run_limit_secs
@@ -1150,7 +1248,7 @@ async fn poll_tip_status(
     let run = CiRunId(pending.run.clone());
     let status = tokio::time::timeout(
         Duration::from_secs(remaining.min(60)),
-        ci.poll_until_complete(&run),
+        ci.poll_target_until_complete(&run),
     )
     .await;
     if unix_now() >= deadline {
@@ -1187,7 +1285,15 @@ async fn apply_tip_poll(
     pending: &PendingTipRun,
     poll: TipPoll,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
-    let batch = BatchId(pending.batch);
+    let Some(batch) = pending.batch.map(BatchId) else {
+        let passed = match poll {
+            TipPoll::Pending | TipPoll::Complete(CiStatus::Transient { .. }) => return Ok(vec![]),
+            TipPoll::Complete(CiStatus::Passed) => Some(true),
+            TipPoll::Complete(CiStatus::Failed { .. }) => Some(false),
+            TipPoll::Expired | TipPoll::Complete(CiStatus::Cancelled { .. }) => None,
+        };
+        return finish_target_health(store, &Revision(pending.revision.clone()), passed);
+    };
     let run = CiRunId(pending.run.clone());
     let mut events = match poll {
         TipPoll::Pending => Ok(vec![]),
@@ -1469,6 +1575,15 @@ async fn dispatch_one(
     opts: &RunOptions<'_>,
     cmd: EngineCommand,
 ) -> Result<Vec<EngineEvent>, EffectsError> {
+    let snapshot = engine.snapshot();
+    if snapshot.target_red_by_run.as_ref() == Some(&snapshot.target_head_revision)
+        && matches!(
+            cmd,
+            EngineCommand::StartBatch { .. } | EngineCommand::RunCi { .. }
+        )
+    {
+        return Ok(vec![]);
+    }
     match cmd {
         EngineCommand::StartBatch { batch, .. } if opts.write_mode.dispatches_commands() => {
             journal_batch_pr_heads(store, github, engine, batch).await?;
@@ -1519,6 +1634,15 @@ fn deferred_commands_from_journal(
     Ok(out)
 }
 
+pub(crate) fn batch_waiting_for_target_health(journal: &[JournalLine], batch: BatchId) -> bool {
+    journal
+        .iter()
+        .rev()
+        .find(|line| line.detail["batch"].as_u64() == Some(u64::from(batch.0)))
+        .and_then(|line| line.detail["waiting_for_target_health"].as_str())
+        .is_some_and(|tip| last_target_health(journal, tip) != Some(true))
+}
+
 fn deferred_ci_poll_commands(
     store: &StateStore,
     engine: &Engine,
@@ -1537,7 +1661,9 @@ fn deferred_ci_poll_commands(
                 continue;
             }
             if line.kind == "ci_poll_deferred" {
-                needs_poll = true;
+                needs_poll = line.detail["waiting_for_target_health"]
+                    .as_str()
+                    .is_none_or(|tip| last_target_health(&journal, tip).is_some());
             }
             break;
         }
@@ -1839,6 +1965,142 @@ mod tests {
             .unwrap(),
             None
         );
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn first_shared_failure_and_recheck_only_run_target_ci_until_it_passes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use wiremock::matchers::body_json;
+
+        let server = MockServer::start().await;
+        let mut config =
+            coalesce_connectors::DepotConfig::new("proj", "acme", "queue").with_token("test-token");
+        config.api_base = server.uri();
+        let depot = DepotConnector::new(config).unwrap();
+        let ci = HostCi::Depot(&depot);
+        let github = GitHubConnector::new(GitHubConfig {
+            api_base: server.uri(),
+            token: Some("test-token".into()),
+            ..GitHubConfig::new("acme", "queue")
+        })
+        .unwrap();
+        let dispatches = AtomicUsize::new(0);
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/DispatchWorkflow"))
+            .and(body_json(serde_json::json!({
+                "repo": "acme/queue", "workflow": ".depot/workflows/pr-checks.yml",
+                "ref": "tip", "inputs": { "batch_id": "0", "depot_project": "proj" },
+            })))
+            .respond_with(move |_: &wiremock::Request| {
+                let id = dispatches.fetch_add(1, Ordering::Relaxed);
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"runId": format!("target-{id}")}))
+            })
+            .expect(2)
+            .mount(&server)
+            .await;
+        for (run, status) in [
+            ("batch", "failed"),
+            ("target-0", "failed"),
+            ("target-1", "finished"),
+        ] {
+            Mock::given(method("POST"))
+                .and(path("/depot.ci.v1.CIService/GetRunStatus"))
+                .and(body_json(serde_json::json!({"runId": run})))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": status})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+
+        let tip = Revision("tip".into());
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 2,
+            ..EngineConfig::default()
+        });
+        engine
+            .step(EngineEvent::TargetBranchAdvanced {
+                revision: tip.clone(),
+                force: false,
+            })
+            .unwrap();
+        for number in [1, 2] {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(number),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on: vec![],
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        let batch = engine.snapshot().batches[0].id;
+        let revision = Revision("batch-tree".into());
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch,
+                revision: revision.clone(),
+            })
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path());
+        store.ensure_dir().unwrap();
+        store
+            .append_journal(&JournalLine {
+                kind: "ci_run_started".into(),
+                detail: serde_json::json!({"batch": batch.0, "run": "depot-run-batch"}),
+            })
+            .unwrap();
+        let opts = RunOptions {
+            write_mode: RunWriteMode::Live,
+            failure_fixture: None,
+            failure_workspace: None,
+            flake_redispatch: true,
+            target_run_limit_secs: None,
+            target_recheck_secs: None,
+        };
+        assert!(
+            dispatch_run_ci(&store, &github, &ci, &engine, batch, revision, &opts)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(deferred_ci_poll_commands(&store, &engine)
+            .unwrap()
+            .is_empty());
+        for expected_pass in [false, true] {
+            let events = resume_pending_tip_runs(&store, &github, &ci, &engine, &opts)
+                .await
+                .unwrap();
+            assert_eq!(
+                events,
+                vec![EngineEvent::TargetHealthChecked {
+                    revision: tip.clone(),
+                    passed: expected_pass
+                }]
+            );
+            let step = engine.step(events.into_iter().next().unwrap()).unwrap();
+            assert_eq!(step.snapshot.queue_halted, !expected_pass);
+            assert_eq!(
+                step.commands
+                    .iter()
+                    .any(|command| matches!(command, EngineCommand::StartBatch { .. })),
+                expected_pass,
+            );
+            if !expected_pass {
+                assert!(start_target_health_check(&store, &ci, &tip, true)
+                    .await
+                    .unwrap()
+                    .is_empty());
+            }
+        }
         server.verify().await;
     }
 

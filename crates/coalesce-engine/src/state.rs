@@ -423,16 +423,28 @@ impl Engine {
                 run_maybe_start_batch = self.bisect_idle_for_formation();
             }
             EngineEvent::TargetRecheckDue => {
-                let had_red_target_run = self.inner.target_red_by_run.take().is_some();
-                if had_red_target_run
-                    || self
-                        .inner
-                        .held_until_target_moves
-                        .iter()
-                        .any(|pr| !self.inner.flake_held.contains(pr))
-                {
-                    self.release_held_for_red_target();
-                    self.clear_target_red();
+                if self.inner.target_branch_red {
+                    self.inner.queue_halted = true;
+                }
+            }
+            EngineEvent::TargetHealthChecked { revision, passed } => {
+                if revision == self.inner.target_head_revision {
+                    if passed {
+                        let target_was_red = self.inner.target_branch_red;
+                        self.inner.target_red_by_run = None;
+                        self.release_held_for_red_target();
+                        if target_was_red {
+                            self.clear_target_red();
+                        }
+                    } else {
+                        let reason = "target-only CI did not pass";
+                        self.invalidate_testing_batches_for_reason(reason);
+                        if let Some(batch) = self.forming_batch_id() {
+                            self.abort_batch_stale(batch, reason)?;
+                        }
+                        self.mark_target_red();
+                        self.inner.target_red_by_run = Some(revision);
+                    }
                 }
             }
             EngineEvent::TipValidationUnknown { batch, .. } => {
@@ -689,6 +701,9 @@ impl Engine {
     /// Emit at most one land command per batch; only the earliest passed batch in queue order.
     fn dispatch_lands(&mut self, commands: &mut Vec<EngineCommand>) {
         self.close_terminal_passed_batches();
+        if self.target_known_red_by_run() {
+            return;
+        }
         let mut candidates: Vec<(usize, BatchId, Revision, Vec<PullRequestId>)> = self
             .inner
             .batches
@@ -4023,6 +4038,28 @@ mod tests {
         drive_bisect_of_five(&mut engine, |_| true, vec!["tests/t.py::t".into()]);
         assert!(!engine.snapshot().held_until_target_moves.is_empty());
         engine.step(EngineEvent::TargetRecheckDue).unwrap();
+        let revision = engine.snapshot().target_head_revision.clone();
+        engine
+            .step(EngineEvent::TargetHealthChecked {
+                revision: revision.clone(),
+                passed: false,
+            })
+            .unwrap();
+        assert!(engine.snapshot().queue_halted);
+        assert!(!engine.snapshot().held_until_target_moves.is_empty());
+        engine
+            .step(EngineEvent::TargetHealthChecked {
+                revision: Revision("stale".into()),
+                passed: true,
+            })
+            .unwrap();
+        assert!(engine.snapshot().queue_halted);
+        engine
+            .step(EngineEvent::TargetHealthChecked {
+                revision,
+                passed: true,
+            })
+            .unwrap();
         let snap = engine.snapshot();
         assert!(snap.held_until_target_moves.is_empty());
         assert!(!snap.queue_halted);

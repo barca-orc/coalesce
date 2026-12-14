@@ -267,6 +267,8 @@ impl HostRuntime {
     }
 }
 
+pub(crate) const DEFAULT_TARGET_RECHECK_SECS: u64 = 15 * 60;
+
 /// Advance engine toward `host`, persist snapshot, journal reconcile + classify + decision.
 pub async fn run_tick(
     store: &StateStore,
@@ -340,30 +342,43 @@ pub async fn run_tick(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let interval = opts.target_recheck_secs.unwrap_or(15 * 60);
-            if (engine.snapshot().target_red_by_run.is_some()
-                || engine
-                    .snapshot()
+            let interval = opts
+                .target_recheck_secs
+                .unwrap_or(DEFAULT_TARGET_RECHECK_SECS);
+            let snapshot = engine.snapshot();
+            let tip = &snapshot.target_head_revision;
+            let journal = store.read_journal()?;
+            let waiting_for_target = snapshot.batches.iter().any(|batch| {
+                matches!(batch.status, coalesce_engine::BatchStatus::Testing { .. })
+                    && crate::command_exec::batch_waiting_for_target_health(&journal, batch.id)
+            });
+            if (snapshot.target_branch_red
+                || waiting_for_target
+                || snapshot
                     .held_until_target_moves
                     .iter()
-                    .any(|pr| !engine.snapshot().flake_held.contains(pr)))
-                && crate::isolation_evidence::recheck_due(&store.read_journal()?, now, interval)
+                    .any(|pr| !snapshot.flake_held.contains(pr)))
+                && *tip == host.branch_tip
+                && crate::isolation_evidence::target_recheck_attempts(&journal, &tip.0)
+                    < crate::isolation_evidence::MAX_TARGET_RECHECKS
+                && crate::isolation_evidence::recheck_due(&journal, now, interval)
             {
-                store.append_journal(&JournalLine {
-                    kind: crate::isolation_evidence::TARGET_RECHECK.into(),
-                    detail: serde_json::json!({ "at": now }),
-                })?;
-                let step = engine.step(EngineEvent::TargetRecheckDue)?;
-                command_count += drain_after_step(
-                    &mut engine,
-                    store,
-                    host,
-                    opts,
-                    runtime,
-                    observe,
-                    step.commands,
-                )
-                .await?;
+                let events =
+                    crate::command_exec::start_target_health_check(store, &rt.ci(), tip, true)
+                        .await?;
+                for event in events {
+                    let step = engine.step(event)?;
+                    command_count += drain_after_step(
+                        &mut engine,
+                        store,
+                        host,
+                        opts,
+                        runtime,
+                        observe,
+                        step.commands,
+                    )
+                    .await?;
+                }
             }
         }
     }
@@ -439,7 +454,11 @@ pub async fn run_tick(
     for event in &plan.events {
         if opts.write_mode.dispatches_ci() {
             if let EngineEvent::BatchCiFailed { batch, .. } = event {
-                if crate::command_exec::flake_retry_pending(&store.read_journal()?, *batch) {
+                let journal = store.read_journal()?;
+                let waiting_for_target =
+                    crate::command_exec::batch_waiting_for_target_health(&journal, *batch);
+                if waiting_for_target || crate::command_exec::flake_retry_pending(&journal, *batch)
+                {
                     continue;
                 }
             }

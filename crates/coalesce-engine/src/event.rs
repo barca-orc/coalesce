@@ -104,9 +104,13 @@ pub enum EngineEvent {
         batch: BatchId,
         reason: String,
     },
-    /// PRs held for a red or unknown target have waited long enough: test them again even if
-    /// the target revision did not change (its CI may have turned green on a re-run).
+    /// A target-only health check is due. The holds stay in place while it runs.
     TargetRecheckDue,
+    /// Completion of a target-only health check. Only a pass releases target holds.
+    TargetHealthChecked {
+        revision: Revision,
+        passed: bool,
+    },
     /// CI never reported before deadline (catalog #28).
     BatchCiTimedOut {
         batch: BatchId,

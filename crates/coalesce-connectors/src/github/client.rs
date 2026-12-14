@@ -427,15 +427,56 @@ impl GitHubClient {
         let wf: Workflow = self
             .get_json(&format!("/actions/workflows/{workflow_file}"))
             .await?;
-        #[derive(Deserialize)]
-        struct Dispatched {}
-        let _r: Dispatched = self
-            .post_json(
-                &format!("/actions/workflows/{}/dispatches", wf.id),
-                json!({ "ref": git_ref }),
-            )
-            .await?;
+        let url = self.api_url(&format!("/actions/workflows/{}/dispatches", wf.id));
+        let response = retry::send_with_retry(
+            || self.authed(self.http.post(&url).json(&json!({ "ref": git_ref }))),
+            "POST",
+        )
+        .await?;
+        if !response.status().is_success() {
+            return Err(EffectsError::Ci(format!(
+                "GitHub workflow dispatch: {}",
+                response.status()
+            )));
+        }
         Ok(())
+    }
+
+    pub async fn dispatched_workflow_runs_at_head(
+        &self,
+        workflow: &str,
+        branch: &str,
+        revision: &Revision,
+    ) -> Result<Vec<u64>, EffectsError> {
+        #[derive(Deserialize)]
+        struct Runs {
+            workflow_runs: Vec<RunRow>,
+        }
+        #[derive(Deserialize)]
+        struct RunRow {
+            id: u64,
+            head_sha: String,
+        }
+        let url = self.api_url(&format!("/actions/workflows/{workflow}/runs"));
+        let query = [
+            ("branch", branch),
+            ("head_sha", revision.0.as_str()),
+            ("event", "workflow_dispatch"),
+            ("per_page", "10"),
+        ];
+        let response =
+            retry::send_with_retry(|| self.authed(self.http.get(&url).query(&query)), "GET")
+                .await?;
+        let runs: Runs = response
+            .json()
+            .await
+            .map_err(|err| EffectsError::Ci(err.to_string()))?;
+        Ok(runs
+            .workflow_runs
+            .into_iter()
+            .filter(|run| run.head_sha == revision.0)
+            .map(|run| run.id)
+            .collect())
     }
 
     pub async fn latest_workflow_run_id_for_branch(

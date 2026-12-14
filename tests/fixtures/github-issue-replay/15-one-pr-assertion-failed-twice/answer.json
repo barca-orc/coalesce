@@ -1,0 +1,32 @@
+{
+  "failures": [
+    {
+      "failed": "tests/test_probe.py::test_probe_salt",
+      "cause": "own_failure",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          31
+        ]
+      ]
+    },
+    {
+      "failed": "tests/test_probe.py::test_probe_light",
+      "cause": "own_failure",
+      "implicated_by_imports": [],
+      "invisible_to_imports": [],
+      "culprit_sets": [
+        [
+          31
+        ]
+      ]
+    }
+  ],
+  "reject": [
+    31
+  ],
+  "land": [],
+  "retry": false,
+  "notes": "The batch of one PR failed twice and the target passed the same tests: the PR is at fault. The graph clears the PR, but the graph only orders probes; it cannot overrule a repeated failure with a target pass."
+}

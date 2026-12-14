@@ -1,0 +1,14 @@
+{
+  "jobs": [
+    {
+      "name": "tests/test_probe.py::test_probe_salt",
+      "batch": "failed",
+      "tip": "passed"
+    },
+    {
+      "name": "tests/test_probe.py::test_probe_light",
+      "batch": "failed",
+      "tip": "passed"
+    }
+  ]
+}

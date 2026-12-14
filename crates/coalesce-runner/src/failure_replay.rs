@@ -382,6 +382,9 @@ fn overlay_production_observation(
     if infra_log_may_classify_as_flake(overlay.retry_passed, repeat, &log_text) {
         case.observed.deterministic = Some(false);
     }
+    if repeat.failed_twice() {
+        case.observed.repeat_failed = true;
+    }
     Ok(())
 }
 

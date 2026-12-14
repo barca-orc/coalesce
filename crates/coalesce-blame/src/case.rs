@@ -82,6 +82,9 @@ pub struct ObservedFailures {
     pub batch_failed: Vec<String>,
     #[serde(default)]
     pub deterministic: Option<bool>,
+    /// The failure was seen again on a second run (a failed retry, or two failed attempts).
+    #[serde(default)]
+    pub repeat_failed: bool,
     #[serde(default)]
     pub solo_on_tip_failed: HashMap<u64, Vec<String>>,
     #[serde(default)]

@@ -189,6 +189,92 @@ impl GitHubConnector {
             .await
     }
 
+    pub async fn trigger_tip_check(&self, revision: Revision) -> Result<CiRunId, EffectsError> {
+        let workflow = self.ci_workflow_file()?;
+        let branch = &self.config.target_branch;
+        if self.client.target_branch_tip().await? != revision {
+            return Err(EffectsError::Ci(
+                "target branch moved before CI dispatch".into(),
+            ));
+        }
+        let previous = self
+            .client
+            .dispatched_workflow_runs_at_head(workflow, branch, &revision)
+            .await?;
+        self.client
+            .dispatch_actions_workflow(workflow, branch)
+            .await?;
+        for _ in 0..30 {
+            let runs = self
+                .client
+                .dispatched_workflow_runs_at_head(workflow, branch, &revision)
+                .await?;
+            if let Some(id) = runs.into_iter().find(|id| !previous.contains(id)) {
+                return Ok(CiRunId(actions_ci::gha_ci_run_id(id)));
+            }
+            if self.client.target_branch_tip().await? != revision {
+                return Err(EffectsError::Ci(
+                    "target branch moved during CI dispatch".into(),
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        Err(EffectsError::Ci(
+            "target workflow run not found after dispatch".into(),
+        ))
+    }
+
+    pub fn poll_target_until_complete(
+        &self,
+        run: &CiRunId,
+    ) -> BoxFuture<'_, Result<CiStatus, EffectsError>> {
+        self.poll_workflow_run(run, false)
+    }
+
+    fn poll_workflow_run(
+        &self,
+        run: &CiRunId,
+        allow_other_checks: bool,
+    ) -> BoxFuture<'_, Result<CiStatus, EffectsError>> {
+        let client = Arc::clone(&self.client);
+        let run_key = run.0.clone();
+        Box::pin(async move {
+            let Some(run_id) = actions_ci::parse_gha_ci_run_id(&run_key) else {
+                return Err(EffectsError::Ci("bad gha run id".into()));
+            };
+            for _ in 0..240 {
+                #[derive(serde::Deserialize)]
+                struct RunSnap {
+                    status: String,
+                    conclusion: Option<String>,
+                    head_sha: String,
+                }
+                let snap: RunSnap = client.get_json(&format!("/actions/runs/{run_id}")).await?;
+                if snap.status == "completed" {
+                    return match snap.conclusion.as_deref() {
+                        Some("success") => Ok(CiStatus::Passed),
+                        Some("cancelled") => Ok(CiStatus::Cancelled {
+                            reason: "workflow cancelled".into(),
+                        }),
+                        Some("failure") | Some("timed_out") => Ok(CiStatus::Failed {
+                            reason: format!("workflow {}", snap.conclusion.unwrap_or_default()),
+                        }),
+                        _ if allow_other_checks => {
+                            actions_ci::poll_checks_for_sha(&client, &snap.head_sha).await
+                        }
+                        _ => Ok(CiStatus::Cancelled {
+                            reason: "target workflow gave no definitive result".into(),
+                        }),
+                    };
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            }
+            Ok(CiStatus::Transient {
+                reason: "workflow run timeout".into(),
+            })
+        })
+    }
+
     fn batch_ref_name(&self, batch: BatchId) -> String {
         format!("{}{}", self.config.batch_ref_prefix, batch.0)
     }
@@ -298,38 +384,7 @@ impl CiPort for GitHubConnector {
     }
 
     fn poll_until_complete(&self, run: &CiRunId) -> BoxFuture<'_, Result<CiStatus, EffectsError>> {
-        let client = Arc::clone(&self.client);
-        let run_key = run.0.clone();
-        Box::pin(async move {
-            let Some(run_id) = actions_ci::parse_gha_ci_run_id(&run_key) else {
-                return Err(EffectsError::Ci("bad gha run id".into()));
-            };
-            for _ in 0..240 {
-                #[derive(serde::Deserialize)]
-                struct RunSnap {
-                    status: String,
-                    conclusion: Option<String>,
-                    head_sha: String,
-                }
-                let snap: RunSnap = client.get_json(&format!("/actions/runs/{run_id}")).await?;
-                if snap.status == "completed" {
-                    return match snap.conclusion.as_deref() {
-                        Some("success") => Ok(CiStatus::Passed),
-                        Some("cancelled") => Ok(CiStatus::Cancelled {
-                            reason: "workflow cancelled".into(),
-                        }),
-                        Some("failure") | Some("timed_out") => Ok(CiStatus::Failed {
-                            reason: format!("workflow {}", snap.conclusion.unwrap_or_default()),
-                        }),
-                        _ => actions_ci::poll_checks_for_sha(&client, &snap.head_sha).await,
-                    };
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-            }
-            Ok(CiStatus::Transient {
-                reason: "workflow run timeout".into(),
-            })
-        })
+        self.poll_workflow_run(run, true)
     }
 }
 

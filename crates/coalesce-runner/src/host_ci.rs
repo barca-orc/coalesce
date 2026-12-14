@@ -28,6 +28,16 @@ impl<'a> HostCi<'a> {
         }
     }
 
+    pub async fn poll_target_until_complete(
+        &self,
+        run: &CiRunId,
+    ) -> Result<CiStatus, EffectsError> {
+        match self {
+            HostCi::Depot(d) => d.poll_until_complete(run).await,
+            HostCi::GitHubActions(g) => g.poll_target_until_complete(run).await,
+        }
+    }
+
     pub async fn fetch_run_log(&self, run: &CiRunId) -> Result<RawCiLog, EffectsError> {
         match self {
             HostCi::Depot(d) => d.fetch_run_log(run).await,
@@ -38,7 +48,7 @@ impl<'a> HostCi<'a> {
     pub async fn trigger_tip_check(&self, revision: Revision) -> Result<CiRunId, EffectsError> {
         match self {
             HostCi::Depot(d) => d.trigger_tip_check(revision).await,
-            HostCi::GitHubActions(g) => g.trigger_batch(BatchId(0), revision).await,
+            HostCi::GitHubActions(g) => g.trigger_tip_check(revision).await,
         }
     }
 }

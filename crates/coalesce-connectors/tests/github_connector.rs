@@ -248,3 +248,70 @@ async fn github_detects_merged_pull_for_land_ack() {
         .expect("merged list");
     assert_eq!(merged, vec![PullRequestId(77)]);
 }
+
+#[tokio::test]
+async fn target_ci_uses_target_branch_and_a_new_run_at_the_requested_sha() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wiremock::matchers::{body_json, query_param};
+
+    let server = MockServer::start().await;
+    let mut config = test_config(server.uri());
+    config.ci_workflow = Some("checks.yml".into());
+    let gh = GitHubConnector::new(config).unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/git/ref/heads/main"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "object": {"sha": "tip"}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/actions/workflows/checks.yml"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"id": 7})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/queue/actions/workflows/7/dispatches"))
+        .and(body_json(serde_json::json!({"ref": "main"})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let reads = AtomicUsize::new(0);
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/actions/workflows/checks.yml/runs"))
+        .and(query_param("head_sha", "tip"))
+        .and(query_param("branch", "main"))
+        .respond_with(move |_: &wiremock::Request| {
+            let runs = if reads.fetch_add(1, Ordering::Relaxed) == 0 {
+                serde_json::json!([{"id": 5, "head_sha": "tip"}])
+            } else {
+                serde_json::json!([
+                    {"id": 8, "head_sha": "other"},
+                    {"id": 7, "head_sha": "tip"},
+                    {"id": 5, "head_sha": "tip"}
+                ])
+            };
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"workflow_runs": runs}))
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/queue/actions/runs/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "completed", "head_sha": "tip", "conclusion": "skipped",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let run = gh.trigger_tip_check(Revision("tip".into())).await.unwrap();
+    assert_eq!(run.0, "gha-run-7");
+    assert!(matches!(
+        gh.poll_target_until_complete(&run).await.unwrap(),
+        coalesce_effects::CiStatus::Cancelled { .. }
+    ));
+}

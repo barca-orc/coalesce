@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.46 (2026-12-14)
+
+- **Queue:** check target CI before bisecting the first shared failure on a revision. Rechecks run target CI alone, and a pass releases held work. The runner schedules at most five rechecks per revision before a new target revision or a confirmed pass resets the count.
+
 ## 0.0.45 (2026-12-14)
 
 - **Queue:** record intermittent tests against tested PR heads and hold isolated repeats. A named flake in a shared batch goes through isolation. Repeated named solo failures require two distinct passing target runs before rejection.

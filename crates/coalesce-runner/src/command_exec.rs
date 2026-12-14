@@ -13,7 +13,9 @@ use crate::isolation_evidence::{
     last_target_health, pending_tip_runs, target_run_line, PendingTipRun, RunResult,
     TARGET_HEALTH_COMPLETE, TARGET_HEALTH_STARTED,
 };
-use crate::ordered_validation::{hold_for_order, order_prefix, order_receipt, verified_order};
+use crate::ordered_validation::{
+    hold_for_order, order_prefix, order_receipt, verified_order, MISSING_ORDERED_WORKFLOW,
+};
 use crate::run_loop::{RunOptions, DEFAULT_TARGET_RECHECK_SECS};
 use crate::state_store::{JournalLine, StateStore};
 use crate::write_mode::RunWriteMode;
@@ -1492,7 +1494,8 @@ async fn request_ordered_target(
                 && line.detail["batch"].as_u64() == Some(u64::from(batch.0))
         })
         .and_then(|line| serde_json::from_value(line.detail["files"].clone()).ok());
-    if *ordinary_result == RunResult::Passed {
+    let configured = ci.has_ordered_ci_workflow();
+    if configured && *ordinary_result == RunResult::Passed {
         if let Some(files) = files {
             let tests = batch_failed_from_journal(store, batch)?;
             let request = serde_json::json!({ "files": files, "tests": tests }).to_string();
@@ -1519,10 +1522,24 @@ async fn request_ordered_target(
             }
         }
     }
-    let events = hold_for_order(store, github, opts.write_mode.writes_github_outcomes(), batch, pr, &tested,
-        unix_now(), opts.target_recheck_secs.unwrap_or(DEFAULT_TARGET_RECHECK_SECS),
-        "The dependency graph cleared this PR and CI could not run the target in the PR's test order",
-    ).await?;
+    let reason = if configured {
+        "The dependency graph cleared this PR and CI could not run the target in the PR's test order"
+    } else {
+        MISSING_ORDERED_WORKFLOW
+    };
+    let events = hold_for_order(
+        store,
+        github,
+        opts.write_mode.writes_github_outcomes(),
+        batch,
+        pr,
+        &tested,
+        unix_now(),
+        opts.target_recheck_secs
+            .unwrap_or(DEFAULT_TARGET_RECHECK_SECS),
+        reason,
+    )
+    .await?;
     store.append_journal(&JournalLine {
         kind: "tip_validation_unknown".into(),
         detail: serde_json::json!({ "batch": batch.0, "reason": "ordered target CI unavailable" }),
@@ -2931,6 +2948,7 @@ mod tests {
                     &store,
                     engine.snapshot(),
                     unix_now(),
+                    true,
                 )
                 .unwrap();
                 if target_passed {

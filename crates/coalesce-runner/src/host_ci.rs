@@ -10,6 +10,17 @@ pub enum HostCi<'a> {
 }
 
 impl<'a> HostCi<'a> {
+    pub fn has_ordered_ci_workflow(&self) -> bool {
+        match self {
+            Self::Depot(depot) => depot.has_ordered_ci_workflow(),
+            Self::GitHubActions(github) => github
+                .config()
+                .ordered_ci_workflow
+                .as_deref()
+                .is_some_and(|workflow| !workflow.trim().is_empty()),
+        }
+    }
+
     pub async fn trigger_batch(
         &self,
         batch: BatchId,

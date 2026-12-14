@@ -61,6 +61,7 @@ enum Commands {
         /// Dispatch coalesce batch CI only; skip land and eviction side effects.
         #[arg(long, conflicts_with = "dry_run")]
         shadow_simulate: bool,
+        /// Allow a flake rerun of shared batches. Isolated failures always require confirmation.
         #[arg(long, default_value_t = true)]
         flake_redispatch: bool,
         /// Seconds to keep reading an unfinished target run before its result counts as

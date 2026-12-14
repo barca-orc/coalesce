@@ -498,51 +498,6 @@ async fn comment_on_flake(
     Ok(())
 }
 
-async fn test_linked_to_batch(
-    github: &GitHubConnector,
-    engine: &Engine,
-    batch: BatchId,
-    observed: &coalesce_connectors::ObservedCiFailure,
-    tests: &[String],
-    workspace: Option<&std::path::Path>,
-) -> bool {
-    if tests.is_empty() {
-        return false;
-    }
-    let Ok(case) = crate::failure_attribution::build_blame_case_for_batch(
-        github,
-        engine.snapshot(),
-        batch,
-        observed,
-        &[],
-        workspace,
-    )
-    .await
-    else {
-        return false;
-    };
-    let touches_test = tests.iter().any(|name| {
-        let reference = coalesce_parser::parse_failure_reference(name);
-        let Some(path) = coalesce_parser::failure_entry_file(&reference) else {
-            return false;
-        };
-        case.prs
-            .iter()
-            .flat_map(|pr| &pr.changed_files)
-            .any(|file| file.ends_with(path))
-    });
-    if touches_test {
-        return true;
-    }
-    workspace.is_some_and(|root| {
-        coalesce_blame::blame_by_imports(root, &case).is_ok_and(|rows| {
-            rows.iter().any(|row| {
-                tests.contains(&row.failure) && row.rank_details.iter().any(|rank| rank.score > 0.0)
-            })
-        })
-    })
-}
-
 pub(crate) fn flake_retry_pending(journal: &[JournalLine], batch: BatchId) -> bool {
     journal
         .iter()
@@ -683,7 +638,7 @@ fn apply_journal_evidence(
 }
 
 /// A batch of one PR with no speculative base, tested on the target tip, is that PR alone.
-fn isolated_pr(engine: &Engine, batch: BatchId) -> Option<u64> {
+pub(crate) fn isolated_pr(engine: &Engine, batch: BatchId) -> Option<u64> {
     let row = engine.snapshot().batches.iter().find(|b| b.id == batch)?;
     (row.pull_requests.len() == 1 && row.speculative_base.is_empty())
         .then(|| row.pull_requests[0].0)
@@ -866,18 +821,9 @@ async fn dispatch_run_ci(
                     }]);
                 }
             }
-            let retry_allowed = opts.flake_redispatch
-                && !recurring
-                && !test_linked_to_batch(
-                    github,
-                    engine,
-                    batch,
-                    &observed,
-                    &tests,
-                    opts.failure_workspace,
-                )
-                .await;
-            let Some((observed, log_text, active_run)) = maybe_redispatch_for_flake(
+            let solo = isolated_pr(engine, batch);
+            let retry_allowed = solo.is_some() || (opts.flake_redispatch && !recurring);
+            let Some((mut observed, log_text, active_run)) = maybe_redispatch_for_flake(
                 store,
                 ci,
                 batch,
@@ -891,8 +837,8 @@ async fn dispatch_run_ci(
             else {
                 return Ok(vec![]);
             };
-            journal_failure_observed(store, batch, &active_run, &observed)?;
             if observed.deterministic == Some(false) {
+                journal_failure_observed(store, batch, &active_run, &observed)?;
                 // The same tree passed on the rerun: the batch passed. Nothing is blamed, no
                 // target run is started, and the PRs land on the tested revision.
                 store
@@ -919,35 +865,38 @@ async fn dispatch_run_ci(
                 journal_isolating_run(store, engine, batch, Some(RunResult::Passed))?;
                 return Ok(vec![EngineEvent::BatchCiPassed { batch }]);
             }
-            if active_run != run && isolated_pr(engine, batch).is_some() {
+            if let Some(pr) = solo {
+                let retry_tests = if active_run != run {
+                    named_batch_tests(&log_text)
+                } else {
+                    vec![]
+                };
                 let repeated: Vec<_> = tests
                     .iter()
-                    .filter(|name| observed.batch_failed.contains(name))
+                    .filter(|name| retry_tests.contains(name))
+                    .cloned()
                     .collect();
-                if repeated.is_empty() && !tests.is_empty() {
-                    let retry_tests = named_batch_tests(&log_text);
-                    if let Some(pr) = isolated_pr(engine, batch).filter(|_| !retry_tests.is_empty())
-                    {
-                        let all_tests: Vec<_> = tests.into_iter().chain(retry_tests).collect();
-                        comment_on_flake(store, github, opts, pr, &all_tests, &journal).await?;
-                        return Ok(vec![EngineEvent::BatchFlakeHeld {
-                            batch,
-                            reason: format!(
-                                "CI runs failed on different tests: {}",
-                                all_tests.join(", ")
-                            ),
-                        }]);
-                    }
+                if repeated.is_empty() {
+                    let mut unconfirmed = tests;
+                    unconfirmed.extend(retry_tests);
+                    unconfirmed.sort();
+                    unconfirmed.dedup();
+                    comment_on_flake(store, github, opts, pr, &unconfirmed, &journal).await?;
+                    return Ok(vec![EngineEvent::BatchFlakeHeld {
+                        batch,
+                        reason: "two isolated CI runs did not confirm the same named failure"
+                            .into(),
+                    }]);
                 }
-                if !repeated.is_empty() {
-                    store
-                        .append_journal(&JournalLine {
-                            kind: "flake_target_confirmation_required".into(),
-                            detail: serde_json::json!({ "batch": batch.0, "tests": repeated }),
-                        })
-                        .map_err(|e| EffectsError::Ci(e.to_string()))?;
-                }
+                observed.batch_failed.clone_from(&repeated);
+                store
+                    .append_journal(&JournalLine {
+                        kind: "flake_target_confirmation_required".into(),
+                        detail: serde_json::json!({ "batch": batch.0, "tests": repeated }),
+                    })
+                    .map_err(|e| EffectsError::Ci(e.to_string()))?;
             }
+            journal_failure_observed(store, batch, &active_run, &observed)?;
             journal_isolating_run(
                 store,
                 engine,
@@ -1000,6 +949,9 @@ async fn dispatch_run_ci(
             )
         }
         coalesce_effects::CiStatus::Cancelled { reason } => {
+            if isolated_pr(engine, batch).is_some() {
+                return Ok(vec![EngineEvent::BatchFlakeHeld { batch, reason }]);
+            }
             let (observed, log_text) = ci_observed_failure(ci, &run).await?;
             journal_failure_observed(store, batch, &run, &observed)?;
             (
@@ -1492,6 +1444,39 @@ async fn finish_tip_run(
                 .iter()
                 .any(|tip| pytest_node_ids_match(tip, failed))
         });
+    if &engine.snapshot().target_head_revision != base_revision {
+        return tip_validation_unknown(
+            store,
+            batch,
+            run,
+            "target revision changed during validation",
+        );
+    }
+    if !all_failed_on_target {
+        let journal = store
+            .read_journal()
+            .map_err(|e| EffectsError::Ci(e.to_string()))?;
+        let Some(pr) = isolated_pr(engine, batch)
+            .filter(|_| flake_confirmation_tests(&journal, batch).is_some())
+        else {
+            return tip_validation_unknown(
+                store,
+                batch,
+                run,
+                "no repeated named failure was confirmed on the PR's isolated tree",
+            );
+        };
+        let tested = batch_pr_heads_from_journal(store, batch)?.remove(&pr);
+        let current = github.pull_head_sha(PullRequestId(pr)).await.ok();
+        if tested.is_none() || current != tested {
+            return tip_validation_unknown(
+                store,
+                batch,
+                run,
+                "current PR head could not be verified against the tested tree",
+            );
+        }
+    }
     if let Some(pr) = isolated_pr(engine, batch) {
         if !all_failed_on_target && graph_cleared_isolated_failure(store, batch, pr, &batch_failed)?
         {
@@ -1908,6 +1893,146 @@ mod tests {
         assert!(!recurring_flake(&journal, BatchId(8), &heads, &tests));
         let new_heads = HashMap::from([(1, Revision("new".into())), (2, Revision("old".into()))]);
         assert!(!recurring_flake(&journal, BatchId(9), &new_heads, &tests));
+    }
+
+    #[tokio::test]
+    async fn a_flake_in_the_prs_own_test_is_rerun_and_can_land() {
+        use wiremock::matchers::body_json;
+
+        let server = MockServer::start().await;
+        let mut config =
+            coalesce_connectors::DepotConfig::new("proj", "acme", "queue").with_token("test-token");
+        config.api_base = server.uri();
+        let depot = DepotConnector::new(config).unwrap();
+        let ci = HostCi::Depot(&depot);
+        let github = GitHubConnector::new(GitHubConfig {
+            api_base: server.uri(),
+            token: Some("test-token".into()),
+            ..GitHubConfig::new("acme", "queue")
+        })
+        .unwrap();
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/queue/pulls/1/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"filename": "tests/test_linked.py"}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/GetRunStatus"))
+            .and(body_json(serde_json::json!({"runId": "first"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status": "failed",
+                "workflows": [{"jobs": [{"jobId": "pytest", "status": "failed"}]}]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/GetJobAttemptLogs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "lines": [{"body": "FAILED tests/test_linked.py::test_owned - AssertionError"}],
+                "hasMore": false,
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/DispatchWorkflow"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"runId": "retry"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/depot.ci.v1.CIService/GetRunStatus"))
+            .and(body_json(serde_json::json!({"runId": "retry"})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "finished"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/repos/acme/queue/issues/1/comments"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
+        let pr = PullRequestId(1);
+        engine
+            .step(EngineEvent::Enqueue {
+                pr,
+                priority: 0,
+                integration_deferred: false,
+                prerequisites_met: true,
+                depends_on: vec![],
+                lane: String::new(),
+                arm_generation: 0,
+                max_batch_size_override: None,
+            })
+            .unwrap();
+        let batch = engine.snapshot().batches[0].id;
+        let revision = Revision("tested-tree".into());
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch,
+                revision: revision.clone(),
+            })
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path());
+        store.ensure_dir().unwrap();
+        store
+            .append_journal(&JournalLine {
+                kind: "ci_run_started".into(),
+                detail: serde_json::json!({"batch": batch.0, "run": "depot-run-first"}),
+            })
+            .unwrap();
+        let opts = RunOptions {
+            write_mode: RunWriteMode::Live,
+            failure_fixture: None,
+            failure_workspace: None,
+            flake_redispatch: true,
+            target_run_limit_secs: None,
+            target_recheck_secs: None,
+        };
+        let events = dispatch_run_ci(&store, &github, &ci, &engine, batch, revision, &opts)
+            .await
+            .unwrap();
+        assert_eq!(events, vec![EngineEvent::BatchCiPassed { batch }]);
+        let step = engine.step(events.into_iter().next().unwrap()).unwrap();
+        assert!(step
+            .commands
+            .iter()
+            .any(|command| matches!(command, EngineCommand::LandTestedRevision { .. })));
+        assert!(!store
+            .read_journal()
+            .unwrap()
+            .iter()
+            .any(|line| line.kind == "tip_run_started"));
+        let unconfirmed_target = finish_tip_run(
+            &store,
+            &github,
+            &ci,
+            &engine,
+            &opts,
+            batch,
+            &engine.snapshot().target_head_revision,
+            &CiRunId("unconfirmed-target".into()),
+            CiStatus::Passed,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            unconfirmed_target.as_slice(),
+            [EngineEvent::TipValidationUnknown { .. }]
+        ));
+        server.verify().await;
     }
 
     #[tokio::test]

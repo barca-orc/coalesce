@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.49 (2026-12-14)
+
+- **Queue:** verify that the same named test fails on two runs of the PR alone before rejecting it. Graph links still help rank probes. A passing isolated rerun allows the PR to land.
+
 ## 0.0.48 (2026-12-14)
 
 - **CI logs:** read colored pytest and Vitest failures, preserve nested pytest parameters, and recognize CI timestamps, pytest worker prefixes, and Vitest project tags.

@@ -1,0 +1,24 @@
+{
+  "id": "12-one-pr-assertion-tip-passed",
+  "language": "python",
+  "summary": "One harmless PR; a test fails once with a plain assertion and passes on the target. The PR touches nothing the failing tests reach.",
+  "arming_order": [
+    31
+  ],
+  "prs": [
+    {
+      "number": 31,
+      "title": "say what a step means in barnacle",
+      "changed_files": [
+        "tidepool/barnacle.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_probe.py::test_probe_salt",
+      "tests/test_probe.py::test_probe_light"
+    ]
+  }
+}

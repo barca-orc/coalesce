@@ -1,0 +1,24 @@
+{
+  "id": "13-one-pr-no-log-tip-passed",
+  "language": "python",
+  "summary": "One harmless PR; tests fail once with no log and pass on the target. The PR touches nothing the failing tests reach.",
+  "arming_order": [
+    31
+  ],
+  "prs": [
+    {
+      "number": 31,
+      "title": "say what a step means in barnacle",
+      "changed_files": [
+        "tidepool/barnacle.py"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_probe.py::test_probe_salt",
+      "tests/test_probe.py::test_probe_light"
+    ]
+  }
+}

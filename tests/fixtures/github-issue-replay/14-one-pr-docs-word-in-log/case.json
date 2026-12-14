@@ -1,0 +1,25 @@
+{
+  "id": "14-one-pr-docs-word-in-log",
+  "language": "python",
+  "summary": "One docs-only PR; the log quotes a word that is also the docs file name; the target passes.",
+  "arming_order": [
+    31
+  ],
+  "prs": [
+    {
+      "number": 31,
+      "title": "say what a step means in barnacle",
+      "changed_files": [
+        "docs/light.md"
+      ]
+    }
+  ],
+  "observed": {
+    "develop_failed": [],
+    "batch_failed": [
+      "tests/test_probe.py::test_probe_salt",
+      "tests/test_probe.py::test_probe_light"
+    ],
+    "target": "passed"
+  }
+}

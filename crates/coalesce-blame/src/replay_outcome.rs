@@ -346,6 +346,23 @@ fn single_pr_batch_outcome(
         });
     }
 
+    // In a one-PR batch the only failed run is the batch itself. When the graph (sound with
+    // no solo run) says the PR cannot reach any failing test, one failure against a target
+    // pass cannot tell a flake from a fault: run again (once, see the run loop), reject nobody.
+    let graph_clears_pr = failures.iter().all(|f| {
+        blamed
+            .iter()
+            .find(|b| b.failure == *f)
+            .is_some_and(|b| b.eliminated_prs.contains(&pr))
+    });
+    if graph_clears_pr {
+        return Some(BatchOutcomeDecision {
+            reject: vec![],
+            land: vec![],
+            retry: true,
+        });
+    }
+
     let solo_fails: BTreeSet<&str> = case
         .observed
         .solo_on_tip_failed
@@ -612,6 +629,28 @@ mod tests {
         let d = decide_with_replay_rules(&case, &analyses, &blamed);
         assert_eq!(d.reject, vec![1], "{d:?}");
         assert!(d.land.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn one_pr_the_graph_clears_is_retried_not_rejected() {
+        let case = minimal_case(
+            ObservedFailures {
+                target: crate::case::TargetResult::Passed,
+                batch_failed: vec!["tests/a.py::test_x".into()],
+                solo_on_tip_failed: [(101, vec!["tests/a.py::test_x".into()])].into(),
+                ..Default::default()
+            },
+            vec![101],
+        );
+        let blamed = vec![BlameResult {
+            failure: "tests/a.py::test_x".into(),
+            implicated_prs: vec![],
+            eliminated_prs: vec![101],
+            rank_details: vec![],
+        }];
+        let analyses = analyses_from_blame(&case, &blamed);
+        let d = decide_with_replay_rules(&case, &analyses, &blamed);
+        assert!(d.reject.is_empty() && d.land.is_empty() && d.retry, "{d:?}");
     }
 
     #[test]

@@ -185,17 +185,20 @@ fn shares_a_module(input: &EliminationRankInput<'_>, test: &Path) -> bool {
         .any(|f| f != test && !is_test_file(f) && input.reachable_files.contains(f))
 }
 
+/// A recorded solo failure of this PR on this test. In a one-PR batch that record is the
+/// batch run itself, not a separate run, so it proves nothing beyond the batch failure.
 fn solo_on_tip_failed_for(pr: u64, input: &EliminationRankInput<'_>) -> bool {
-    input
-        .case
-        .observed
-        .solo_on_tip_failed
-        .get(&pr)
-        .is_some_and(|failures| {
-            failures
-                .iter()
-                .any(|f| pytest_node_ids_match(f, input.failure_raw))
-        })
+    input.case.arming_order.len() > 1
+        && input
+            .case
+            .observed
+            .solo_on_tip_failed
+            .get(&pr)
+            .is_some_and(|failures| {
+                failures
+                    .iter()
+                    .any(|f| pytest_node_ids_match(f, input.failure_raw))
+            })
 }
 
 pub fn is_unmodeled_change_path(path: &Path) -> bool {

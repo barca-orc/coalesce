@@ -1,4 +1,4 @@
-use coalesce_parser::{ImportGraph, ParseError, WorkspaceRoot};
+use coalesce_parser::{normalize_path, ImportGraph, ParseError, WorkspaceRoot};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use syn::{Item, ItemMod, UseTree};
@@ -15,9 +15,18 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
             .strip_prefix(&root.0)
             .map_err(|e| ParseError::IoMessage(e.to_string()))?
             .to_path_buf();
-        let source =
-            std::fs::read_to_string(path).map_err(|e| ParseError::IoMessage(e.to_string()))?;
-        let imported = imports_in_rust_source(&rel, &source)?;
+        let Ok(source) = std::fs::read_to_string(path) else {
+            graph.unparseable.insert(rel);
+            continue;
+        };
+        let imported = match imports_in_rust_source(&rel, &source) {
+            Ok(imported) => imported,
+            Err(ParseError::SyntaxMessage(_)) => {
+                graph.unparseable.insert(rel);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         if !imported.is_empty() {
             graph.edges.insert(rel, imported);
         }
@@ -36,6 +45,16 @@ pub fn imports_in_rust_source(
         match item {
             Item::Use(item_use) => collect_use_tree(crate_root, &item_use.tree, &mut out),
             Item::Mod(ItemMod {
+                content: None,
+                ident,
+                ..
+            }) => {
+                let dir = module_dir(relative_file);
+                let name = ident.to_string();
+                out.insert(normalize_path(&dir.join(format!("{name}.rs"))));
+                out.insert(normalize_path(&dir.join(&name).join("mod.rs")));
+            }
+            Item::Mod(ItemMod {
                 content: Some((_, items)),
                 ..
             }) => {
@@ -49,6 +68,16 @@ pub fn imports_in_rust_source(
         }
     }
     Ok(out)
+}
+
+/// Where `mod x;` declared in `file` looks for `x.rs`: beside a crate root or `mod.rs`,
+/// otherwise in a folder named after the file.
+fn module_dir(file: &Path) -> PathBuf {
+    let parent = file.parent().unwrap_or_else(|| Path::new(""));
+    match file.file_stem().and_then(|s| s.to_str()) {
+        Some("main" | "lib" | "mod") | None => parent.to_path_buf(),
+        Some(stem) => parent.join(stem),
+    }
 }
 
 fn collect_use_tree(base: &Path, tree: &UseTree, out: &mut BTreeSet<PathBuf>) {
@@ -78,4 +107,18 @@ fn resolve_crate_relative(base: &Path, module: &str) -> Option<PathBuf> {
         path = path.join(part);
     }
     Some(path.with_extension("rs"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mod_declaration_is_an_edge() {
+        let got =
+            imports_in_rust_source(Path::new("crates/tier/src/main.rs"), "mod limits;\n").unwrap();
+        assert!(got.contains(Path::new("crates/tier/src/limits.rs")));
+        let nested = imports_in_rust_source(Path::new("src/net.rs"), "mod tcp;\n").unwrap();
+        assert!(nested.contains(Path::new("src/net/tcp.rs")));
+    }
 }

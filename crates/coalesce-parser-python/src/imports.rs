@@ -322,7 +322,10 @@ pub fn build_import_graph(root: &WorkspaceRoot) -> Result<ImportGraph, ParseErro
             .to_path_buf();
         let source = match std::fs::read_to_string(path) {
             Ok(s) => s,
-            Err(_) => continue,
+            Err(_) => {
+                graph.unparseable.insert(rel);
+                continue;
+            }
         };
         let imported = match imports_in_python_source(workspace, &roots, &rel, &source) {
             Ok(v) => v,

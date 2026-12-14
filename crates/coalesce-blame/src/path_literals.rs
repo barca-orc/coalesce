@@ -34,12 +34,16 @@ impl DiskReads {
 pub fn disk_reads_named_in(workspace: &Path, files: &BTreeSet<PathBuf>) -> DiskReads {
     let mut out = DiskReads::default();
     let mut tree: Option<Vec<PathBuf>> = None;
-    for rel in files {
+    for rel in files.iter().filter(|f| is_code(f)) {
         let Ok(source) = std::fs::read_to_string(workspace.join(rel)) else {
             continue;
         };
         let dir = rel.parent().unwrap_or(Path::new(""));
         for literal in quoted_literals(&source) {
+            if let Some(module) = python_module_named(workspace, dir, literal) {
+                out.paths.insert(module);
+                continue;
+            }
             if !looks_like_path(literal) {
                 continue;
             }
@@ -84,6 +88,56 @@ fn tree_files(workspace: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_file())
         .filter_map(|e| e.path().strip_prefix(workspace).ok().map(Path::to_path_buf))
         .collect()
+}
+
+/// Only code runs what it names; a data file that lists paths does not.
+fn is_code(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("py" | "ts" | "tsx" | "mts" | "js" | "mjs" | "cjs" | "rs" | "sh")
+    )
+}
+
+fn is_dotted_identifiers(s: &str) -> bool {
+    !s.is_empty()
+        && s.split('.').all(|part| {
+            part.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// A Python module named by a string: `'support.orders'` (a plugin list, `import_module`)
+/// resolves to its file; a prefix completed at run time (`'handlers.'`, `f'handlers.{kind}'`)
+/// resolves to the package folder, since any module in it may load.
+fn python_module_named(workspace: &Path, dir: &Path, literal: &str) -> Option<PathBuf> {
+    let fixed = literal.split('{').next().unwrap_or(literal);
+    let (dotted, prefix_only) = match fixed.strip_suffix('.') {
+        Some(stem) => (stem, true),
+        None if fixed.len() == literal.len() && fixed.contains('.') => (fixed, false),
+        None => return None,
+    };
+    if !is_dotted_identifiers(dotted) {
+        return None;
+    }
+    let rel = PathBuf::from(dotted.replace('.', "/"));
+    let candidates: Vec<PathBuf> = if prefix_only {
+        vec![rel]
+    } else {
+        vec![rel.with_extension("py"), rel.join("__init__.py")]
+    };
+    dir.ancestors().find_map(|base| {
+        candidates.iter().find_map(|c| {
+            let found = coalesce_parser::normalize_path(&base.join(c));
+            let hit = if prefix_only {
+                workspace.join(&found).is_dir()
+            } else {
+                workspace.join(&found).is_file()
+            };
+            hit.then_some(found)
+        })
+    })
 }
 
 fn looks_like_path(literal: &str) -> bool {
@@ -241,6 +295,23 @@ mod tests {
         .unwrap();
         let reads = disk_reads_named_in(dir.path(), &files(&["tests/test_doc.py"]));
         assert_eq!(reads.paths, files(&["docs/states.md"]));
+    }
+
+    #[test]
+    fn dotted_module_names_and_run_time_prefixes() {
+        let dir = tempdir().unwrap();
+        for f in ["support/orders.py", "handlers/refund.py", "time_utils.py"] {
+            let path = dir.path().join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        std::fs::write(
+            dir.path().join("conftest.py"),
+            "pytest_plugins = ['support.orders']\nm = import_module(f'handlers.{kind}')\nN = 'time.' + 'sleep('\n",
+        )
+        .unwrap();
+        let reads = disk_reads_named_in(dir.path(), &files(&["conftest.py"]));
+        assert_eq!(reads.paths, files(&["handlers", "support/orders.py"]));
     }
 
     #[test]

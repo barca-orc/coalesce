@@ -12,6 +12,14 @@ pub struct ImportGraph {
 }
 
 impl ImportGraph {
+    /// Union of two graphs (e.g. one per language over the same tree).
+    pub fn merge(&mut self, other: ImportGraph) {
+        for (from, to) in other.edges {
+            self.edges.entry(from).or_default().extend(to);
+        }
+        self.unparseable.extend(other.unparseable);
+    }
+
     pub fn closure_from(&self, entry: &Path) -> BTreeSet<PathBuf> {
         let entry = normalize_path(entry);
         let mut seen = BTreeSet::new();

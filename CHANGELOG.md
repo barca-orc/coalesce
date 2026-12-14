@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.24 (2026-12-14)
+
+- **Graph (sound without solo runs):** the graph alone now keeps every real breaker in the DAG corpus; it no longer relies on the recorded solo run. New rules, none keyed on names:
+  - One import graph over Python, TypeScript and Rust; the closure follows every source file a reachable file names by path, into its own imports, until nothing new appears (a Python test over a TypeScript emitter or a Rust binary).
+  - Strings that name Python modules count: `'support.orders'` resolves to its file, and a prefix completed at run time (`'handlers.'`, `f'handlers.{kind}'`) to its package folder.
+  - Rust `mod x;` is an edge. TypeScript resolves workspace packages through `package.json` names.
+  - An unreadable or unparseable file on the reachable path blocks elimination for that failure (what lies behind it is unknown).
+  - A changed test file that imports a non-test module the failing test reaches stays a suspect (shared process state).
+  - Only code files are scanned for path strings; a data file that lists paths does not run them.
+- **DAG suite:** new checks `keep_unproven` (elimination with solo runs withheld) and `unknown_target` (with the target result withheld, reject and land nobody). **35/42** pass every check (was 26/42).
+- **Fixtures:** batch case 06 now expects PR 601 as a suspect (shared module `shop.columns`); its decision is unchanged.
+
 ## 0.0.23 (2026-12-14)
 
 - **Live (bar D):** the CI host now records the evidence the reject rule needs. Each run of a one-PR batch with no speculative base journals an `isolating_run` (PR, target revision, passed or failing tests). Each tip check journals a `target_run`. A failure that names no tests, or a run whose retry passed, records nothing.

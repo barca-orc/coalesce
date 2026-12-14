@@ -11,6 +11,7 @@ use coalesce_blame::{
 };
 use coalesce_connectors::{depot::JobStatus, observed_from_depot_jobs};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -324,9 +325,9 @@ struct ProductionObservationOverlay {
     tip_failed_tests: Vec<String>,
     #[serde(default)]
     retry_passed: bool,
-    /// A rerun of the batch failed again.
+    /// Tests reported as failures in the retry.
     #[serde(default)]
-    retry_failed: bool,
+    retry_failed_tests: Vec<String>,
     /// Explicit target result from the production record.
     #[serde(default)]
     target: Option<TargetResult>,
@@ -373,11 +374,19 @@ fn overlay_production_observation(
     overlay_job_file(case_dir, "observed_jobs.json", case)?;
     overlay_job_file(case_dir, "tip_jobs.json", case)?;
     let log_text = fs::read_to_string(case_dir.join("log.txt")).unwrap_or_default();
+    let batch_failures = &case.observed.batch_failed;
+    let matches_batch = |test: &String| batch_failures.iter().any(|failed| same_test(test, failed));
+    let retry_repeated_test = overlay.retry_failed_tests.iter().any(matches_batch);
     let repeat = RepeatEvidence {
-        retry_failed: overlay.retry_failed,
-        failed_attempts: failed_attempt_count(&overlay.jobs),
+        retry_repeated_test,
+        job_repeated_test: job_repeated_test(&overlay.jobs, batch_failures),
         independent_solo_failed: case.arming_order.len() > 1
-            && !case.observed.solo_on_tip_failed.is_empty(),
+            && case
+                .observed
+                .solo_on_tip_failed
+                .values()
+                .flatten()
+                .any(matches_batch),
     };
     if infra_log_may_classify_as_flake(overlay.retry_passed, repeat, &log_text) {
         case.observed.deterministic = Some(false);
@@ -391,8 +400,8 @@ fn overlay_production_observation(
 /// Evidence that a failure happens again on a second, independent run.
 #[derive(Clone, Copy, Debug, Default)]
 struct RepeatEvidence {
-    retry_failed: bool,
-    failed_attempts: usize,
+    retry_repeated_test: bool,
+    job_repeated_test: bool,
     /// A PR failed alone on the tip in a run separate from the batch (multi-PR batches only;
     /// in a one-PR batch the "solo" record is the batch run itself).
     independent_solo_failed: bool,
@@ -400,7 +409,7 @@ struct RepeatEvidence {
 
 impl RepeatEvidence {
     fn failed_twice(self) -> bool {
-        self.retry_failed || self.failed_attempts >= 2 || self.independent_solo_failed
+        self.retry_repeated_test || self.job_repeated_test || self.independent_solo_failed
     }
 }
 
@@ -417,16 +426,36 @@ fn infra_log_may_classify_as_flake(
     log_suggests_infrastructure_flake(log_text) && !repeat.failed_twice()
 }
 
-fn failed_attempt_count(depot_jobs: &[JobStatus]) -> usize {
-    depot_jobs
-        .iter()
-        .filter(|j| {
-            matches!(
-                j.status.to_lowercase().as_str(),
+fn same_test(a: &str, b: &str) -> bool {
+    a == b && a.contains("::")
+}
+
+fn job_repeated_test(jobs: &[JobStatus], batch_failures: &[String]) -> bool {
+    let mut seen = HashMap::new();
+    for job in jobs {
+        if job.job_id.is_empty()
+            || job.job_key.is_empty()
+            || !matches!(
+                job.status.to_ascii_lowercase().as_str(),
                 "failed" | "failure" | "error"
             )
-        })
-        .count()
+        {
+            continue;
+        }
+        if !batch_failures
+            .iter()
+            .any(|test| same_test(&job.job_display_name, test))
+        {
+            continue;
+        }
+        let first = seen
+            .entry((&job.job_key, &job.job_display_name))
+            .or_insert(&job.job_id);
+        if *first != &job.job_id {
+            return true;
+        }
+    }
+    false
 }
 
 fn log_suggests_infrastructure_flake(log: &str) -> bool {
@@ -626,11 +655,11 @@ mod tests {
     fn double_failure_outranks_infra_string() {
         let cases = [
             RepeatEvidence {
-                retry_failed: true,
+                retry_repeated_test: true,
                 ..Default::default()
             },
             RepeatEvidence {
-                failed_attempts: 2,
+                job_repeated_test: true,
                 ..Default::default()
             },
             RepeatEvidence {
@@ -643,6 +672,57 @@ mod tests {
                 !infra_log_may_classify_as_flake(false, repeat, REFUSED),
                 "{repeat:?}"
             );
+        }
+    }
+
+    #[test]
+    fn job_failures_require_distinct_attempts_of_the_same_test_and_job() {
+        let job = |id: &str, key: &str, test: &str| JobStatus {
+            job_id: id.into(),
+            job_key: key.into(),
+            job_display_name: test.into(),
+            status: "failed".into(),
+        };
+        let salt = "tests/test_probe.py::test_probe_salt";
+        let light = "tests/test_probe.py::test_probe_light";
+        let failures = [salt.into(), light.into()];
+        let first = job("1", "pytest", salt);
+        for unrelated in [
+            first.clone(),
+            job("2", "pytest", light),
+            job("2", "pytest", "tests/test_probe.py::test_probe_salt[1]"),
+            job("2", "workflow", salt),
+            job("2", "pytest", "workflow"),
+        ] {
+            assert!(!job_repeated_test(&[first.clone(), unrelated], &failures));
+        }
+        assert!(job_repeated_test(
+            &[first, job("2", "pytest", salt)],
+            &failures
+        ));
+    }
+
+    #[test]
+    fn retry_must_name_a_test_from_the_original_failure() {
+        let fixture = include_str!(
+            "../../../tests/fixtures/github-issue-replay/15-one-pr-assertion-failed-twice/case.json"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        for (overlay, expected) in [
+            (serde_json::json!({"retry_failed": true}), false),
+            (
+                serde_json::json!({"retry_failed_tests": ["tests/other.py::test_other"]}),
+                false,
+            ),
+            (
+                serde_json::json!({"retry_failed_tests": ["tests/test_probe.py::test_probe_salt"]}),
+                true,
+            ),
+        ] {
+            let mut case: BatchBlameCase = serde_json::from_str(fixture).unwrap();
+            fs::write(dir.path().join("observed_depot.json"), overlay.to_string()).unwrap();
+            overlay_production_observation(dir.path(), &mut case).unwrap();
+            assert_eq!(case.observed.repeat_failed, expected);
         }
     }
 

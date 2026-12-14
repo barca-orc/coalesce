@@ -2,6 +2,7 @@
 
 use crate::state_store::{JournalLine, StateStore, StateStoreError};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +20,10 @@ pub struct ReplayScoreboard {
     pub command_shadow_skipped: usize,
     pub snapshot_saves: usize,
     pub ci_runs_started: usize,
+    #[serde(default)]
+    pub ci_total_runs: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_estimated_minutes: Option<f64>,
     pub tip_validation_started: usize,
     pub tip_validation_complete: usize,
     pub failure_observed: usize,
@@ -53,6 +58,8 @@ pub fn scoreboard_from_journal(lines: &[JournalLine]) -> ReplayScoreboard {
         command_shadow_skipped: 0,
         snapshot_saves: 0,
         ci_runs_started: 0,
+        ci_total_runs: 0,
+        ci_estimated_minutes: None,
         tip_validation_started: 0,
         tip_validation_complete: 0,
         failure_observed: 0,
@@ -63,8 +70,19 @@ pub fn scoreboard_from_journal(lines: &[JournalLine]) -> ReplayScoreboard {
         last_decision: None,
         queue_len_at_save: None,
     };
+    let mut run_ids = HashSet::new();
     for line in lines {
         tally_line(&mut board, line);
+        if matches!(
+            line.kind.as_str(),
+            "ci_run_started" | "ci_retry_started" | "tip_run_started" | "target_health_started"
+        ) && line.detail["run"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .is_none_or(|id| run_ids.insert(id))
+        {
+            board.ci_total_runs += 1;
+        }
     }
     board
 }
@@ -111,6 +129,15 @@ pub fn format_scoreboard_markdown(board: &ReplayScoreboard) -> String {
     writeln!(out, "| Metric | Count |").unwrap();
     writeln!(out, "|--------|------:|").unwrap();
     writeln!(out, "| Journal lines | {} |", board.journal_lines).unwrap();
+    writeln!(
+        out,
+        "| CI runs including retries and target checks | {} |",
+        board.ci_total_runs
+    )
+    .unwrap();
+    if let Some(minutes) = board.ci_estimated_minutes {
+        writeln!(out, "| Estimated CI minutes | {minutes:.2} |").unwrap();
+    }
     writeln!(out, "| Run loop ticks | {} |", board.run_loop_ticks).unwrap();
     writeln!(out, "| Reconcile plans | {} |", board.reconcile_plans).unwrap();
     writeln!(
@@ -194,6 +221,12 @@ pub fn format_scoreboard_delta(before: &ReplayScoreboard, after: &ReplayScoreboa
         &mut out,
     );
     d(
+        "ci_total_runs",
+        before.ci_total_runs,
+        after.ci_total_runs,
+        &mut out,
+    );
+    d(
         "failure_attribution",
         before.failure_attribution,
         after.failure_attribution,
@@ -215,6 +248,24 @@ pub fn format_scoreboard_delta(before: &ReplayScoreboard, after: &ReplayScoreboa
 mod tests {
     use super::*;
     use crate::state_store::JournalLine;
+
+    #[test]
+    fn total_ci_counts_retries_and_deduplicates_shared_target_runs() {
+        let lines = [
+            ("ci_run_started", "batch"),
+            ("ci_retry_started", "retry"),
+            ("tip_validation_started", "intent"),
+            ("tip_run_started", "target"),
+            ("target_health_started", "target"),
+            ("tip_run_joined", "target"),
+            ("target_health_started", "next-target"),
+        ]
+        .map(|(kind, run)| JournalLine {
+            kind: kind.into(),
+            detail: serde_json::json!({"run": run}),
+        });
+        assert_eq!(scoreboard_from_journal(&lines).ci_total_runs, 4);
+    }
 
     #[test]
     fn markdown_includes_retry_and_tip_counts() {

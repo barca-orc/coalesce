@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.47 (2026-12-14)
+
+- **Replay:** count recorded same-tree reruns and target runs. Cost projections allow a rerun for each failed probe, including probes of PRs the graph cleared. Journal replay reports the total of distinct run IDs and can estimate CI minutes from a supplied rate.
+
 ## 0.0.46 (2026-12-14)
 
 - **Queue:** check target CI before bisecting the first shared failure on a revision. Rechecks run target CI alone, and a pass releases held work. The runner schedules at most five rechecks per revision before a new target revision or a confirmed pass resets the count.

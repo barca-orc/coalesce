@@ -1,4 +1,6 @@
-use coalesce_runner::failure_replay::{replay_failure_corpus, FailureReplayConfig};
+use coalesce_runner::failure_replay::{
+    replay_failure_case, replay_failure_corpus, FailureReplayConfig,
+};
 use std::path::PathBuf;
 
 fn blame_fixtures_cases() -> PathBuf {
@@ -83,6 +85,24 @@ fn github_issues_replay_corpus_matches_answers() {
             .collect::<Vec<_>>()
     );
     assert_eq!(report.no_fix_violations, 0);
+}
+
+#[test]
+fn a_recorded_batch_rerun_and_two_target_runs_contribute_to_minutes() {
+    let case = github_issue_replay_corpus().join("15-one-pr-assertion-failed-twice");
+    let report = replay_failure_case(
+        &case,
+        &FailureReplayConfig {
+            minutes_per_run: Some(5.0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(report.matches_answer);
+    assert_eq!(report.runs.recorded_retry_runs, 1);
+    assert_eq!(report.runs.recorded_target_runs, 2);
+    assert_eq!(report.runs.total_runs, 4);
+    assert_eq!(report.runs.minutes, Some(20.0));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use crate::failure_pipeline::{
     run_failure_pipeline_on_case, FailurePipelineError, FailurePipelineResult,
 };
-use crate::run_accounting::{account_runs, RunAccounting, RunAccountingInput};
+use crate::run_accounting::{account_runs, RecordedRuns, RunAccounting, RunAccountingInput};
 use coalesce_blame::{
     expected_halving_runs, expected_isolation_runs, materialize_batch_tree, merge_job_observations,
     merge_solo_from_job_records, normalize_failure_ids, prepare_fixture_case, BatchBlameAnswer,
@@ -237,20 +237,25 @@ fn graph_rank_metrics(
 
 fn runs_for_decision(
     pipeline: &FailurePipelineResult,
+    recorded: RecordedRuns,
     minutes_per_run: Option<f64>,
 ) -> RunAccounting {
     let observed = &pipeline.case.observed;
     account_runs(&RunAccountingInput {
         arming_order: &pipeline.case.arming_order,
         solo_run_prs: observed.solo_on_tip_failed.keys().copied().collect(),
+        failed_solo_prs: observed
+            .solo_on_tip_failed
+            .iter()
+            .filter_map(|(&pr, failed)| (!failed.is_empty()).then_some(pr))
+            .collect(),
+        recorded,
+        batch_failed: !observed.batch_failed.is_empty(),
         retry: pipeline.decision.retry,
         deferred: outcome_kind_from_decision(&pipeline.decision) == FailureOutcomeKind::Defer,
-        survivors: pipeline
-            .blamed
-            .iter()
-            .flat_map(|b| b.implicated_prs.iter().copied())
-            .collect(),
-        target_known: observed.target_known(),
+        rejected: !pipeline.decision.reject.is_empty(),
+        requires_target_confirmation: pipeline.case.arming_order.len() == 1
+            && observed.repeat_failed,
         ranked_probe_budget: coalesce_engine::EngineConfig::default()
             .attribution
             .max_ranked_probes,
@@ -263,6 +268,7 @@ fn row_from_pipeline(
     answer: &BatchBlameAnswer,
     meta: &FailureReplayMeta,
     config: &FailureReplayConfig,
+    recorded: RecordedRuns,
 ) -> FailureReplayCaseRow {
     let expected_outcome = expected_outcome_from_answer(answer);
     let mut expected_reject = answer.reject.clone();
@@ -313,7 +319,11 @@ fn row_from_pipeline(
         eliminated_true_breaker,
         expected_isolation_runs,
         expected_halving_runs,
-        runs: runs_for_decision(pipeline, meta.ci_minutes_per_run.or(config.minutes_per_run)),
+        runs: runs_for_decision(
+            pipeline,
+            recorded,
+            meta.ci_minutes_per_run.or(config.minutes_per_run),
+        ),
     }
 }
 
@@ -328,6 +338,13 @@ struct ProductionObservationOverlay {
     /// Tests reported as failures in the retry.
     #[serde(default)]
     retry_failed_tests: Vec<String>,
+    /// Older overlays record a retry failure without its test IDs. It still costs a run.
+    #[serde(default)]
+    retry_failed: bool,
+    /// Optional observed whole-run totals, separate from job status rows.
+    batch_reruns: Option<u32>,
+    solo_reruns: Option<u32>,
+    target_runs: Option<u32>,
     /// Explicit target result from the production record.
     #[serde(default)]
     target: Option<TargetResult>,
@@ -337,7 +354,7 @@ struct ProductionObservationOverlay {
 fn overlay_production_observation(
     case_dir: &Path,
     case: &mut BatchBlameCase,
-) -> Result<(), FailureReplayError> {
+) -> Result<RecordedRuns, FailureReplayError> {
     let overlay_path = case_dir.join("observed_depot.json");
     let overlay: ProductionObservationOverlay = if overlay_path.is_file() {
         let text = fs::read_to_string(&overlay_path)?;
@@ -373,6 +390,22 @@ fn overlay_production_observation(
     }
     overlay_job_file(case_dir, "observed_jobs.json", case)?;
     overlay_job_file(case_dir, "tip_jobs.json", case)?;
+    let observed = &case.observed;
+    let ordinary_target_run = observed.target != TargetResult::Unknown
+        || !observed.target_passed.is_empty()
+        || !observed.develop_failed.is_empty();
+    let ordered_target_run = !observed.target_passed_in_pr_order.is_empty()
+        || !observed.target_failed_in_pr_order.is_empty();
+    let recorded = RecordedRuns {
+        batch_retries: overlay.batch_reruns.or_else(|| {
+            (overlay.retry_passed || overlay.retry_failed || !overlay.retry_failed_tests.is_empty())
+                .then_some(1)
+        }),
+        solo_retries: overlay.solo_reruns,
+        target: overlay
+            .target_runs
+            .unwrap_or(u32::from(ordinary_target_run) + u32::from(ordered_target_run)),
+    };
     let log_text = fs::read_to_string(case_dir.join("log.txt")).unwrap_or_default();
     let batch_failures = &case.observed.batch_failed;
     let matches_batch = |test: &String| batch_failures.iter().any(|failed| same_test(test, failed));
@@ -394,7 +427,7 @@ fn overlay_production_observation(
     if repeat.failed_twice() {
         case.observed.repeat_failed = true;
     }
-    Ok(())
+    Ok(recorded)
 }
 
 /// Evidence that a failure happens again on a second, independent run.
@@ -490,7 +523,7 @@ pub fn replay_failure_case(
     let case_json = fs::read_to_string(case_dir.join("case.json"))?;
     let mut case: BatchBlameCase = serde_json::from_str(&case_json)?;
     prepare_fixture_case(case_dir, &mut case);
-    overlay_production_observation(case_dir, &mut case)?;
+    let recorded = overlay_production_observation(case_dir, &mut case)?;
     let use_overlay = case_dir.join("observed_depot.json").is_file()
         || case_dir.join("log.txt").is_file()
         || case_dir.join("observed_jobs.json").is_file()
@@ -512,7 +545,9 @@ pub fn replay_failure_case(
     let answer_json = fs::read_to_string(answer_json_path(case_dir, config))?;
     let answer: BatchBlameAnswer = serde_json::from_str(&answer_json)?;
     let meta = load_replay_meta(case_dir);
-    Ok(row_from_pipeline(&pipeline, &answer, &meta, config))
+    Ok(row_from_pipeline(
+        &pipeline, &answer, &meta, config, recorded,
+    ))
 }
 
 fn validate_answer_key_root(root: &Path, case_dirs: &[PathBuf]) -> Result<(), FailureReplayError> {
@@ -721,7 +756,8 @@ mod tests {
         ] {
             let mut case: BatchBlameCase = serde_json::from_str(fixture).unwrap();
             fs::write(dir.path().join("observed_depot.json"), overlay.to_string()).unwrap();
-            overlay_production_observation(dir.path(), &mut case).unwrap();
+            let recorded = overlay_production_observation(dir.path(), &mut case).unwrap();
+            assert_eq!(recorded.batch_retries, Some(1));
             assert_eq!(case.observed.repeat_failed, expected);
         }
     }

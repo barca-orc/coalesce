@@ -35,6 +35,11 @@
     "develop_failed": [],
     "batch_failed": [
       "tests/test_licence_line.py::test_every_file_has_the_licence_line"
-    ]
+    ],
+    "solo_on_tip_failed": {
+      "63": [
+        "tests/test_licence_line.py::test_every_file_has_the_licence_line"
+      ]
+    }
   }
 }

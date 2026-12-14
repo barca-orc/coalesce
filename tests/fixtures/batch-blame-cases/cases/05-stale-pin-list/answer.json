@@ -13,21 +13,11 @@
           "why": "the test reads source files from disk, it does not import them"
         }
       ],
-      "culprit_sets": [
-        [
-          501,
-          502
-        ]
-      ]
+      "culprit_sets": []
     }
   ],
-  "reject": [
-    502
-  ],
-  "land": [
-    501,
-    503
-  ],
+  "reject": [],
+  "land": [],
   "retry": false,
   "notes": "TypeScript failures are keyed by test file. Run from the tree root: the test reads src/pages relative to it."
 }

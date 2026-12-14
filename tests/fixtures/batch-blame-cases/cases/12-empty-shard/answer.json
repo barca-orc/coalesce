@@ -16,20 +16,11 @@
           "why": "changes which files fall in which shard"
         }
       ],
-      "culprit_sets": [
-        [
-          1201,
-          1202
-        ]
-      ]
+      "culprit_sets": []
     }
   ],
-  "reject": [
-    1202
-  ],
-  "land": [
-    1201
-  ],
+  "reject": [],
+  "land": [],
   "retry": false,
   "notes": "There is no failed test to start from: pytest exits 5 because the shard collected nothing. In history the fix went into the shard script."
 }

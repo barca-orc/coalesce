@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.26 (2026-12-14)
+
+- **Engine (bar A):** a prior or posterior mass is never enough to evict a PR from a multi-PR set. Where the planner used to evict at `evict_threshold`, it now probes the top suspect alone; only a failed one-PR probe evicts. A graph/log prior can no longer reject anyone without a run.
+- **Engine (bar D):** rank-ordered bisect is bounded. After `max_ranked_probes` (default 3) replans in a session, the belief becomes uniform over the PRs not yet cleared, and the session continues by plain halving. A misleading prior costs at most the budget in extra runs, and the bisect always ends.
+
 ## 0.0.25 (2026-12-14)
 
 - **Ranking (probe order only):** new hand-set signals; elimination is unchanged.

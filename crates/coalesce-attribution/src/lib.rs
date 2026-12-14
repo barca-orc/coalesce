@@ -16,4 +16,4 @@ pub use explain::{
 pub use plan::{
     mass_aware_split, plan_from_belief, AttributionAction, AttributionConfig, PlanContext,
 };
-pub use update::{incorporate_log_odds, observe_probe_fail, observe_probe_pass};
+pub use update::{halving_fallback, incorporate_log_odds, observe_probe_fail, observe_probe_pass};

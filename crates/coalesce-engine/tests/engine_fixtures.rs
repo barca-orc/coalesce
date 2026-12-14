@@ -198,6 +198,10 @@ fn parse_scenario(path: &Path) -> Scenario {
                 .get("attribution_solo_probe_margin")
                 .and_then(|v| v.as_float())
                 .unwrap_or(1.75),
+            max_ranked_probes: config_table
+                .get("attribution_max_ranked_probes")
+                .and_then(|v| v.as_integer())
+                .unwrap_or(3) as u32,
         },
         solo_unknown_tip_validation: config_table
             .get("solo_unknown_tip_validation")

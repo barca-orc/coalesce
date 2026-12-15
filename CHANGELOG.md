@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.80 (2026-12-14)
+
+- **Queue:** passing isolated CI clears graph suspicion unless the same head also failed alone on a verified healthy target. Release these holds when new target or culprit evidence supersedes them.
+
 ## 0.0.79 (2026-12-14)
 
 - **Queue:** let passing prerequisites proceed to normal landing CI instead of repeatedly substituting their cached solo probe for a dependent.

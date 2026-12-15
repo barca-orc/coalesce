@@ -182,6 +182,9 @@ pub(crate) async fn held_pull_request_events(
 ) -> Result<Vec<EngineEvent>, EffectsError> {
     let snapshot = engine.snapshot();
     let mut events = Vec::new();
+    let journal = store
+        .read_journal()
+        .map_err(|error| EffectsError::Ci(error.to_string()))?;
     for &pr in &snapshot.held_until_target_moves {
         let Ok((closed, merged, head)) = github.pull_state_and_head(pr).await else {
             // A failed read is retried next tick. It is not evidence of a changed PR.
@@ -194,6 +197,8 @@ pub(crate) async fn held_pull_request_events(
                 pr,
                 reason: "held pull request closed".into(),
             });
+        } else if ranked_hold_resolved(snapshot, pr, &journal) {
+            events.push(EngineEvent::HeldPullRequestUpdated { pr });
         } else if let Some(batch) = snapshot
             .batches
             .iter()
@@ -575,6 +580,149 @@ fn ranked_failed_tests(journal: &[JournalLine], pr: u64, head: &Revision) -> Vec
     tests
 }
 
+fn proven_ranked_isolated_failures(
+    journal: &[JournalLine],
+    pr: u64,
+    head: &Revision,
+    target: &Revision,
+) -> Vec<String> {
+    let target_passed = journal
+        .iter()
+        .rev()
+        .find(|line| {
+            (line.kind == TARGET_HEALTH_COMPLETE
+                && line.detail["revision"].as_str() == Some(&target.0))
+                || (line.kind == crate::isolation_evidence::TARGET_RUN
+                    && line.detail["target_revision"].as_str() == Some(&target.0))
+        })
+        .and_then(|line| line.detail["passed"].as_bool())
+        == Some(true);
+    if !target_passed {
+        return Vec::new();
+    }
+    let failed_tests: std::collections::HashSet<_> = journal
+        .iter()
+        .filter(|line| {
+            line.kind == "ranked_solo_failure"
+                && line.detail["pr"].as_u64() == Some(pr)
+                && line.detail["head"].as_str() == Some(&head.0)
+                && line.detail["target"].as_str() == Some(&target.0)
+        })
+        .filter_map(|line| line.detail["tests"].as_array())
+        .flatten()
+        .filter_map(|test| test.as_str())
+        .collect();
+    ranked_failed_tests(journal, pr, head)
+        .into_iter()
+        .filter(|test| failed_tests.contains(test.as_str()))
+        .collect()
+}
+
+fn journal_ranked_solo_failure(
+    store: &StateStore,
+    engine: &Engine,
+    batch: BatchId,
+    run: &CiRunId,
+    heads: &HashMap<u64, Revision>,
+    tests: &[String],
+    journal: &[JournalLine],
+) -> Result<(), EffectsError> {
+    let Some(pr) = isolated_pr(engine, batch) else {
+        return Ok(());
+    };
+    let Some(head) = heads.get(&pr) else {
+        return Ok(());
+    };
+    let Some(target) = engine
+        .snapshot()
+        .batches
+        .iter()
+        .find(|row| row.id == batch)
+        .and_then(|row| row.tested_base_revision.as_ref())
+    else {
+        return Ok(());
+    };
+    let tests: Vec<_> = tests
+        .iter()
+        .filter(|test| is_repeatable_failure_identity(test))
+        .collect();
+    if tests.is_empty()
+        || journal.iter().any(|line| {
+            line.kind == "ranked_solo_failure" && line.detail["run"].as_str() == Some(&run.0)
+        })
+    {
+        return Ok(());
+    }
+    store.append_journal(&JournalLine {
+        kind: "ranked_solo_failure".into(),
+        detail: serde_json::json!({"pr": pr, "head": head, "target": target, "run": run.0, "tests": tests}),
+    }).map_err(|error| EffectsError::Ci(error.to_string()))
+}
+
+fn ranked_hold_resolved(
+    snapshot: &coalesce_engine::EngineSnapshot,
+    pr: PullRequestId,
+    journal: &[JournalLine],
+) -> bool {
+    let Some(row) = snapshot
+        .batches
+        .iter()
+        .rev()
+        .find(|row| row.pull_requests.contains(&pr))
+    else {
+        return false;
+    };
+    if !matches!(&row.status, coalesce_engine::BatchStatus::Failed { reason }
+        if reason.starts_with("Passing isolated CI did not resolve a ranked failure"))
+    {
+        return false;
+    }
+    let Some((index, context)) = journal.iter().enumerate().rev().find(|(_, line)| {
+        line.kind == "ranked_flake_hold"
+            && line.detail["batch"].as_u64() == Some(u64::from(row.id.0))
+    }) else {
+        // Older rank-only holds lacked proof; let their PRs return to normal CI.
+        return true;
+    };
+    if context.detail["target"].as_str() != Some(&snapshot.target_head_revision.0) {
+        return true;
+    }
+    let Some(tests) = context.detail["tests"].as_array() else {
+        return false;
+    };
+    let overlaps = |names: &[String]| {
+        tests
+            .iter()
+            .filter_map(|test| test.as_str())
+            .any(|test| names.iter().any(|name| name == test))
+    };
+    let later_hold = journal[index + 1..].iter().any(|line| {
+        line.kind == "ranked_flake_hold"
+            && line.detail["target"] == context.detail["target"]
+            && line.detail["pr"].as_u64().is_some_and(|other| {
+                other != pr.0 && snapshot.flake_held.contains(&PullRequestId(other))
+            })
+            && serde_json::from_value::<Vec<String>>(line.detail["tests"].clone())
+                .is_ok_and(|names| overlaps(&names))
+    });
+    later_hold
+        || snapshot.queue.iter().any(|item| {
+            if item.pr == pr
+                || !matches!(&item.status, coalesce_engine::QueueItemStatus::Evicted { reason }
+            if reason.starts_with("tip validation:"))
+            {
+                return false;
+            }
+            snapshot
+                .batches
+                .iter()
+                .rev()
+                .find(|row| row.pull_requests == [item.pr])
+                .and_then(|row| flake_confirmation_tests(journal, row.id))
+                .is_some_and(|names| overlaps(&names))
+        })
+}
+
 pub(crate) async fn isolated_pass_hold(
     store: &StateStore,
     github: &GitHubConnector,
@@ -591,10 +739,15 @@ pub(crate) async fn isolated_pass_hold(
     let journal = store
         .read_journal()
         .map_err(|error| EffectsError::Ci(error.to_string()))?;
-    let tests = ranked_failed_tests(&journal, pr, &head);
+    let target = &engine.snapshot().target_head_revision;
+    let tests = proven_ranked_isolated_failures(&journal, pr, &head, target);
     if tests.is_empty() {
         return Ok(None);
     }
+    store.append_journal(&JournalLine {
+        kind: "ranked_flake_hold".into(),
+        detail: serde_json::json!({"batch": batch.0, "pr": pr, "target": target, "tests": tests}),
+    }).map_err(|error| EffectsError::Ci(error.to_string()))?;
     comment_on_flake(store, github, opts, pr, &tests, &journal).await?;
     Ok(Some(EngineEvent::BatchFlakeHeld {
         batch,
@@ -1227,6 +1380,7 @@ async fn dispatch_run_ci(
             let journal = store
                 .read_journal()
                 .map_err(|e| EffectsError::Ci(e.to_string()))?;
+            journal_ranked_solo_failure(store, engine, batch, &run, &heads, &tests, &journal)?;
             let recurring = recurring_flake(&journal, batch, &heads, &tests);
             if recurring {
                 if let Some(pr) = isolated_pr(engine, batch) {
@@ -2874,6 +3028,93 @@ mod tests {
         assert!(!verified_scoped_probe(
             &format!("{receipt}\n{receipt}"),
             &probe
+        ));
+    }
+
+    #[tokio::test]
+    async fn graph_rank_alone_cannot_hold_a_passing_isolated_pr() {
+        use coalesce_connectors::GitHubConfig;
+        use coalesce_engine::EngineConfig;
+        let github = GitHubConnector::new(GitHubConfig {
+            token: Some("local-test".into()),
+            ..GitHubConfig::new("example", "queue")
+        })
+        .unwrap();
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
+        let pr = PullRequestId(1);
+        engine
+            .step(EngineEvent::Enqueue {
+                pr,
+                priority: 0,
+                integration_deferred: false,
+                prerequisites_met: true,
+                depends_on: vec![],
+                lane: String::new(),
+                arm_generation: 0,
+                max_batch_size_override: None,
+            })
+            .unwrap();
+        let batch = engine.snapshot().batches[0].id;
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path());
+        store.ensure_dir().unwrap();
+        for (kind, detail) in [
+            (
+                "batch_pr_heads",
+                serde_json::json!({"batch": 12, "heads": {"1":"current","2":"other"}}),
+            ),
+            (
+                "graph_suspect_rank",
+                serde_json::json!({
+                    "batch": 12, "failed": "tests/queue.test.ts > example",
+                    "suspects": [{"pr": 1, "score": 5.0}, {"pr": 2, "score": 1.0}],
+                }),
+            ),
+            (
+                "batch_pr_heads",
+                serde_json::json!({"batch": batch.0, "heads": {"1":"current"}}),
+            ),
+        ] {
+            store
+                .append_journal(&JournalLine {
+                    kind: kind.into(),
+                    detail,
+                })
+                .unwrap();
+        }
+        let opts = RunOptions {
+            write_mode: RunWriteMode::ShadowSimulate,
+            failure_fixture: None,
+            failure_workspace: None,
+            flake_redispatch: false,
+            target_run_limit_secs: None,
+            target_recheck_secs: None,
+        };
+        assert!(isolated_pass_hold(&store, &github, &engine, &opts, batch)
+            .await
+            .unwrap()
+            .is_none());
+        let target = &engine.snapshot().target_head_revision;
+        store
+            .append_journal(&target_run_line(&target.0, &RunResult::Passed))
+            .unwrap();
+        store
+            .append_journal(&JournalLine {
+                kind: "ranked_solo_failure".into(),
+                detail: serde_json::json!({
+                    "pr": 1, "head": "current", "target": target, "run": "isolated",
+                    "tests": ["tests/queue.test.ts > example"],
+                }),
+            })
+            .unwrap();
+        assert!(matches!(
+            isolated_pass_hold(&store, &github, &engine, &opts, batch)
+                .await
+                .unwrap(),
+            Some(EngineEvent::BatchFlakeHeld { .. })
         ));
     }
 

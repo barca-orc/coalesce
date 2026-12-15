@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.83 (2026-12-14)
+
+- **Queue:** keep a dependent out of the landing batch for a prerequisite that has already passed in isolation.
+
 ## 0.0.82 (2026-12-14)
 
 - **Queue:** let unrelated PRs land past dependency chains blocked by a rejected prerequisite and notify the waiting PRs.

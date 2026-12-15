@@ -3645,6 +3645,12 @@ impl Engine {
                     self.may_join_batch_formation(q.pr)
                         && q.lane == lane
                         && q.max_batch_size_override != Some(1)
+                        // A prerequisite that passed alone must land before its dependent
+                        // rejoins it. Otherwise landing formation recreates the failed stack.
+                        && !q.depends_on.iter().any(|dependency| {
+                            batch_prs.contains(dependency)
+                                && self.inner.bisect.has_cached_pass(&[*dependency])
+                        })
                         && batch_dependencies_satisfied(q.pr, &batch_prs, &self.inner.queue)
                 })
                 .map(|q| q.pr)
@@ -4490,6 +4496,65 @@ mod tests {
         assert!(Engine::dependency_waiter_not_blocking_land(
             leaf, queue, unrelated
         ));
+    }
+
+    #[test]
+    fn a_passing_prerequisite_lands_without_rebuilding_the_failed_stack() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 2,
+            ..EngineConfig::default()
+        });
+        let parent = PullRequestId(1);
+        let child = PullRequestId(2);
+        for (pr, depends_on) in [(parent, vec![]), (child, vec![parent])] {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr,
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on,
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        let shared = engine.snapshot().batches[0].id;
+        engine
+            .abort_batch_stale(shared, "shared CI failure")
+            .unwrap();
+        let mut commands = Vec::new();
+        engine.start_probe_batch(vec![child], &mut commands);
+        let probe = engine.snapshot().batches.last().unwrap().id;
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: probe,
+                revision: Revision("parent-probe".into()),
+            })
+            .unwrap();
+        let result = engine
+            .step(EngineEvent::BatchCiPassed { batch: probe })
+            .unwrap();
+        commands = result.commands;
+        commands.extend(
+            engine
+                .step(EngineEvent::FlushBatchFormation)
+                .unwrap()
+                .commands,
+        );
+        let landing_batches: Vec<_> = commands
+            .iter()
+            .filter_map(|command| match command {
+                EngineCommand::StartBatch { pull_requests, .. } => Some(pull_requests.as_slice()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            landing_batches,
+            vec![&[parent][..]],
+            "retesting the failed stack would restart the search"
+        );
     }
 
     #[test]

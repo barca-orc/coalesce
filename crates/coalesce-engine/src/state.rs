@@ -3146,6 +3146,12 @@ impl Engine {
             if !candidates.contains(&item.pr) || !self.pr_may_enter_bisect_probe(item.pr) {
                 continue;
             }
+            // A passing prerequisite must go through ordinary landing CI. Substituting
+            // its cached solo pass again leaves the selected dependent untested and
+            // replays the same bisect segment. The dependent can run once it lands.
+            if !original.contains(&item.pr) && item.status == QueueItemStatus::ReadyToMerge {
+                continue;
+            }
             if stack_dependencies_satisfied(item, &pull_requests, &self.inner.queue) {
                 // Keep a prerequisite probe isolated when the selected PR needs it.
                 if original.contains(&item.pr) {
@@ -4431,6 +4437,59 @@ mod tests {
         for pr in [1u64, 3, 4, 5] {
             assert_eq!(status(pr), Some(QueueItemStatus::Merged), "pr {pr}");
         }
+    }
+
+    #[test]
+    fn a_passing_prerequisite_is_not_reprobed_for_its_dependent() {
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 2,
+            ..EngineConfig::default()
+        });
+        let parent = PullRequestId(1);
+        let child = PullRequestId(2);
+        for (pr, depends_on) in [(parent, vec![]), (child, vec![parent])] {
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr,
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on,
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        let shared = engine.snapshot().batches[0].id;
+        engine
+            .abort_batch_stale(shared, "shared CI failure")
+            .unwrap();
+        let mut commands = Vec::new();
+        engine.start_probe_batch(vec![child], &mut commands);
+        let probe = engine.snapshot().batches.last().unwrap().id;
+        assert_eq!(engine.batch_pull_requests(probe), vec![parent]);
+        engine
+            .step(EngineEvent::BatchRevisionReady {
+                batch: probe,
+                revision: Revision("parent-probe".into()),
+            })
+            .unwrap();
+        commands.clear();
+        engine.batch_passed(probe, &mut commands).unwrap();
+        let before = engine.snapshot().batches.len();
+        engine.start_probe_batch(vec![child], &mut commands);
+        assert_eq!(
+            engine.snapshot().batches.len(),
+            before,
+            "the passing prerequisite should proceed to landing rather than start another probe"
+        );
+        assert!(commands.is_empty());
+        assert!(engine
+            .snapshot()
+            .queue
+            .iter()
+            .any(|item| item.pr == parent && item.status == QueueItemStatus::ReadyToMerge));
     }
 
     #[test]

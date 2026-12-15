@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.79 (2026-12-14)
+
+- **Queue:** let passing prerequisites proceed to normal landing CI instead of repeatedly substituting their cached solo probe for a dependent.
+
 ## 0.0.78 (2026-12-14)
 
 - **Queue:** resume after a passing target-only recheck at the same commit, even when the host still lists an earlier failure at that SHA.

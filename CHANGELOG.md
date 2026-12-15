@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.82 (2026-12-14)
+
+- **Queue:** let unrelated PRs land past dependency chains blocked by a rejected prerequisite and notify the waiting PRs.
+
 ## 0.0.81 (2026-12-14)
 
 - **Queue:** retry an isolated PR after target CI recovers if its original base could not be verified healthy.

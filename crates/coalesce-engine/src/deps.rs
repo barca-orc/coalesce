@@ -77,21 +77,31 @@ pub fn would_create_cycle(
     false
 }
 
-/// First dependency in `depends_on` that is already evicted (blocks the dependent forever).
+/// First rejected prerequisite anywhere in the unmerged dependency chain.
 pub fn evicted_dependency(item: &QueueItem, queue: &[QueueItem]) -> Option<PullRequestId> {
-    item.depends_on.iter().find_map(|dep| {
-        queue
-            .iter()
-            .find(|q| q.pr == *dep)
-            .and_then(|d| match &d.status {
-                QueueItemStatus::Evicted { .. } => Some(*dep),
-                _ => None,
-            })
-    })
+    let mut stack: Vec<_> = item.depends_on.iter().rev().copied().collect();
+    let mut seen = HashSet::new();
+    while let Some(pr) = stack.pop() {
+        if !seen.insert(pr) {
+            continue;
+        }
+        let Some(dependency) = queue.iter().find(|queued| queued.pr == pr) else {
+            continue;
+        };
+        match dependency.status {
+            QueueItemStatus::Evicted { .. } => return Some(pr),
+            QueueItemStatus::Merged => {}
+            _ => stack.extend(dependency.depends_on.iter().rev().copied()),
+        }
+    }
+    None
 }
 
 /// Whether `item` may sit in `Pending` (dependencies enqueued and ordered, or merged).
 pub fn dependencies_ready_for_pending(item: &QueueItem, queue: &[QueueItem]) -> bool {
+    if evicted_dependency(item, queue).is_some() {
+        return false;
+    }
     let item_index = queue.iter().position(|q| q.pr == item.pr);
     let Some(item_index) = item_index else {
         return false;

@@ -1014,6 +1014,9 @@ impl Engine {
         if item.depends_on.is_empty() {
             return false;
         }
+        if evicted_dependency(item, queue).is_some() {
+            return true;
+        }
         item.depends_on.iter().all(|dep| {
             let Some(dep_idx) = queue.iter().position(|q| q.pr == *dep) else {
                 return true;
@@ -2593,9 +2596,18 @@ impl Engine {
             let reason: String =
                 "tip validation: failure not reproduced on target branch alone".into();
             for pr in prs {
-                for (evicted_pr, cascade_reason) in
-                    self.evict_confirmed_breaker(pr, reason.clone())?
-                {
+                let evictions = self.evict_confirmed_breaker(pr, reason.clone())?;
+                if !evictions.is_empty() {
+                    for waiting in transitive_dependents(&self.inner.queue, pr) {
+                        if !self.pr_is_terminal(waiting) {
+                            commands.push(EngineCommand::NotifyUser {
+                                pr: waiting,
+                                reason: format!("Waiting for rejected prerequisite #{} to land before testing this PR.", pr.0),
+                            });
+                        }
+                    }
+                }
+                for (evicted_pr, cascade_reason) in evictions {
                     commands.push(EngineCommand::NotifyEvicted {
                         pr: evicted_pr,
                         reason: cascade_reason,
@@ -4437,6 +4449,47 @@ mod tests {
         for pr in [1u64, 3, 4, 5] {
             assert_eq!(status(pr), Some(QueueItemStatus::Merged), "pr {pr}");
         }
+    }
+
+    #[test]
+    fn transitive_rejection_does_not_block_an_unrelated_landing() {
+        let mut engine = Engine::new(EngineConfig::default());
+        for number in 1..=4 {
+            let depends_on = if matches!(number, 2 | 3) {
+                vec![PullRequestId(number - 1)]
+            } else {
+                vec![]
+            };
+            engine
+                .step(EngineEvent::Enqueue {
+                    pr: PullRequestId(number),
+                    priority: 0,
+                    integration_deferred: false,
+                    prerequisites_met: true,
+                    depends_on,
+                    lane: String::new(),
+                    arm_generation: 0,
+                    max_batch_size_override: None,
+                })
+                .unwrap();
+        }
+        engine
+            .evict_confirmed_breaker(PullRequestId(1), "confirmed failure".into())
+            .unwrap();
+        engine.refresh_dependency_status();
+        let queue = &engine.snapshot().queue;
+        let leaf = queue
+            .iter()
+            .find(|item| item.pr == PullRequestId(3))
+            .unwrap();
+        let unrelated = queue
+            .iter()
+            .position(|item| item.pr == PullRequestId(4))
+            .unwrap();
+        assert_eq!(leaf.status, QueueItemStatus::WaitingForDependencies);
+        assert!(Engine::dependency_waiter_not_blocking_land(
+            leaf, queue, unrelated
+        ));
     }
 
     #[test]

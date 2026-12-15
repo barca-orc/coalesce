@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.81 (2026-12-14)
+
+- **Queue:** retry an isolated PR after target CI recovers if its original base could not be verified healthy.
+
 ## 0.0.80 (2026-12-14)
 
 - **Queue:** passing isolated CI clears graph suspicion unless the same head also failed alone on a verified healthy target. Release these holds when new target or culprit evidence supersedes them.

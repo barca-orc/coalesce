@@ -1764,9 +1764,12 @@ async fn dispatch_run_tip_checks(
             })
             .and_then(|line| line.detail["passed"].as_bool());
         if last_target_health(&journal, &original_base.0).or(recorded_pass) != Some(true) {
-            return Ok(vec![EngineEvent::TipValidationExhausted {
+            // The isolated failure belongs to an older base whose health is unknown.
+            // Re-enter normal CI after the current target is verified, preserving the
+            // recorded attempts without blaming the PR on an incomparable base.
+            return Ok(vec![EngineEvent::TipValidationUnknown {
                 batch,
-                reason: "Held because CI could not verify the original target revision. Push a new commit to retry.".into(),
+                reason: "The original target revision was not verified healthy; retry after target CI passes".into(),
             }]);
         }
     }
@@ -3028,6 +3031,65 @@ mod tests {
         assert!(!verified_scoped_probe(
             &format!("{receipt}\n{receipt}"),
             &probe
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_unverified_original_target_uses_a_recoverable_hold() {
+        use coalesce_connectors::GitHubConfig;
+        use coalesce_engine::EngineConfig;
+        let github = GitHubConnector::new(GitHubConfig {
+            token: Some("local-test".into()),
+            ..GitHubConfig::new("example", "queue")
+        })
+        .unwrap();
+        let mut engine = Engine::new(EngineConfig {
+            max_batch_size: 1,
+            ..EngineConfig::default()
+        });
+        let pr = PullRequestId(9);
+        engine
+            .step(EngineEvent::Enqueue {
+                pr,
+                priority: 0,
+                integration_deferred: false,
+                prerequisites_met: true,
+                depends_on: vec![],
+                lane: String::new(),
+                arm_generation: 0,
+                max_batch_size_override: None,
+            })
+            .unwrap();
+        let mut snapshot = engine.snapshot().clone();
+        let batch = snapshot.batches[0].id;
+        let current = Revision("current".into());
+        snapshot.target_head_revision = current.clone();
+        snapshot.batches[0].tested_base_revision = Some(Revision("previous".into()));
+        let engine = Engine::from_snapshot(snapshot);
+        let dir = tempfile::tempdir().unwrap();
+        let store = StateStore::new(dir.path());
+        store.ensure_dir().unwrap();
+        let opts = RunOptions {
+            write_mode: RunWriteMode::ShadowSimulate,
+            failure_fixture: None,
+            failure_workspace: None,
+            flake_redispatch: false,
+            target_run_limit_secs: None,
+            target_recheck_secs: None,
+        };
+        let events = dispatch_run_tip_checks(
+            &store,
+            &github,
+            &HostCi::GitHubActions(&github),
+            &engine,
+            &opts,
+            batch,
+            current,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(events.as_slice(),
+            [EngineEvent::TipValidationUnknown { batch: held, .. }] if *held == batch
         ));
     }
 
